@@ -7,15 +7,40 @@ import android.content.Intent
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.MainActivity
+import dev.calarm.app.data.local.CalarmDao
+import dev.calarm.app.data.local.toDomain
+import dev.calarm.app.data.local.toEntity
+import dev.calarm.app.data.local.toExistingRecord
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
+import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.ItemPriorityOverrides
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
+import dev.calarm.app.domain.model.SafetyNetState
+import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.TriggerKind
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import dev.calarm.app.domain.scheduler.PlannedTrigger
+import dev.calarm.app.domain.scheduler.TriggerPlanner
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private val payloadJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    isLenient = true
+}
+
+@Serializable
 data class AlarmTriggerPayload(
     val requestCode: Int,
     val templateId: String,
@@ -34,9 +59,47 @@ data class AlarmTriggerPayload(
     val snoozeMinutes: Int,
     val maxSnoozeCount: Int,
     val snoozeCountUsed: Int,
-    val dismissChallenge: DismissChallenge
+    val dismissChallenge: DismissChallenge,
+    val priorityTier: PriorityTier = PriorityTier.HIGH,
+    val effectivePolicy: EffectiveAlertPolicy? = null,
+    val targetTriggerEpochMs: Long = 0L,
+    val preReminderLeadMinutes: Int = 0,
+    val safetyNetAttempt: Int = 0,
+    val isSafetyNetRetrigger: Boolean = false
 ) {
+    val instanceKey: String get() = "${itemId}_$scheduledDateIso"
     val upcomingNotificationId: Int get() = (requestCode xor 0x5A5A5) and 0x7FFFFFFF
+
+    val resolvedPolicy: EffectiveAlertPolicy
+        get() = effectivePolicy ?: EffectiveAlertPolicyResolver.resolve(
+            item = TemplateItem(
+                id = itemId,
+                templateId = templateId,
+                title = title,
+                note = note,
+                entryType = entryType,
+                hour = 0,
+                minute = 0,
+                alertMode = alertMode,
+                vibrationPattern = vibrationPattern,
+                crescendoEnabled = crescendoEnabled,
+                snoozeDurationMin = snoozeMinutes,
+                maxSnoozeCount = maxSnoozeCount,
+                dismissChallenge = dismissChallenge,
+                priorityTier = priorityTier,
+                useGlobalTierDefaults = false,
+                overrides = ItemPriorityOverrides(
+                    alertMode = alertMode,
+                    vibrationPattern = vibrationPattern,
+                    crescendoEnabled = crescendoEnabled,
+                    snoozeDurationMin = snoozeMinutes,
+                    maxSnoozeCount = maxSnoozeCount,
+                    highDismissChallenge = dismissChallenge
+                )
+            )
+        )
+
+    fun toJson(): String = payloadJson.encodeToString(serializer(), this)
 
     fun writeToIntent(intent: Intent) {
         intent.putExtra(KEY_REQUEST_CODE, requestCode)
@@ -57,6 +120,17 @@ data class AlarmTriggerPayload(
         intent.putExtra(KEY_MAX_SNOOZE, maxSnoozeCount)
         intent.putExtra(KEY_SNOOZE_USED, snoozeCountUsed)
         intent.putExtra(KEY_DISMISS_CHALLENGE, dismissChallenge.name)
+        intent.putExtra(KEY_PRIORITY_TIER, priorityTier.name)
+        effectivePolicy?.let { policy ->
+            intent.putExtra(
+                KEY_POLICY_JSON,
+                payloadJson.encodeToString(EffectiveAlertPolicy.serializer(), policy)
+            )
+        }
+        intent.putExtra(KEY_TARGET_EPOCH_MS, targetTriggerEpochMs)
+        intent.putExtra(KEY_PRE_LEAD_MIN, preReminderLeadMinutes)
+        intent.putExtra(KEY_SAFETY_NET_ATTEMPT, safetyNetAttempt)
+        intent.putExtra(KEY_IS_RETRIGGER, isSafetyNetRetrigger)
     }
 
     companion object {
@@ -78,33 +152,122 @@ data class AlarmTriggerPayload(
         private const val KEY_MAX_SNOOZE = "calarm_max_snooze"
         private const val KEY_SNOOZE_USED = "calarm_snooze_used"
         private const val KEY_DISMISS_CHALLENGE = "calarm_challenge"
+        private const val KEY_PRIORITY_TIER = "calarm_priority_tier"
+        private const val KEY_POLICY_JSON = "calarm_policy_json"
+        private const val KEY_TARGET_EPOCH_MS = "calarm_target_epoch_ms"
+        private const val KEY_PRE_LEAD_MIN = "calarm_pre_lead_min"
+        private const val KEY_SAFETY_NET_ATTEMPT = "calarm_safety_net_attempt"
+        private const val KEY_IS_RETRIGGER = "calarm_is_retrigger"
 
         private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-        fun fromInstance(instance: ResolvedAlarmInstance): AlarmTriggerPayload = AlarmTriggerPayload(
-            requestCode = instance.requestCode,
-            templateId = instance.template.id,
-            templateName = instance.template.name,
-            accentColorArgb = instance.template.accentColorArgb,
-            itemId = instance.item.id,
-            scheduledDateIso = instance.scheduledDate.toString(),
-            title = instance.item.title,
-            note = instance.item.note,
-            formattedTime = instance.effectiveTime.format(timeFormatter),
-            entryType = instance.item.entryType,
-            alertMode = instance.item.alertMode,
-            vibrationPattern = instance.item.vibrationPattern,
-            ringtoneUri = instance.item.ringtoneUri,
-            crescendoEnabled = instance.item.crescendoEnabled,
-            snoozeMinutes = instance.item.snoozeDurationMin,
-            maxSnoozeCount = instance.item.maxSnoozeCount,
-            snoozeCountUsed = instance.snoozeCountUsed,
-            dismissChallenge = instance.item.dismissChallenge
-        )
+        fun fromJson(raw: String): AlarmTriggerPayload? {
+            if (raw.isBlank()) return null
+            return runCatching { payloadJson.decodeFromString(serializer(), raw) }.getOrNull()
+        }
+
+        fun fromInstance(
+            instance: ResolvedAlarmInstance,
+            requestCode: Int = instance.requestCode,
+            preReminderLeadMinutes: Int = 0,
+            safetyNetAttempt: Int = 0,
+            isSafetyNetRetrigger: Boolean = false
+        ): AlarmTriggerPayload {
+            val policy = instance.effectivePolicy
+            return AlarmTriggerPayload(
+                requestCode = requestCode,
+                templateId = instance.template.id,
+                templateName = instance.template.name,
+                accentColorArgb = instance.template.accentColorArgb,
+                itemId = instance.item.id,
+                scheduledDateIso = instance.scheduledDate.toString(),
+                title = instance.item.title,
+                note = instance.item.note,
+                formattedTime = instance.effectiveTime.format(timeFormatter),
+                entryType = if (policy.tier == PriorityTier.LOW) EntryType.REMINDER else EntryType.ALARM,
+                alertMode = policy.alertMode,
+                vibrationPattern = policy.vibrationPattern,
+                ringtoneUri = instance.item.ringtoneUri,
+                crescendoEnabled = policy.crescendoEnabled,
+                snoozeMinutes = policy.snoozeDurationMin,
+                maxSnoozeCount = policy.maxSnoozeCount,
+                snoozeCountUsed = instance.snoozeCountUsed,
+                dismissChallenge = policy.highDismissChallenge,
+                priorityTier = policy.tier,
+                effectivePolicy = policy,
+                targetTriggerEpochMs = instance.effectiveEpochMs,
+                preReminderLeadMinutes = preReminderLeadMinutes,
+                safetyNetAttempt = safetyNetAttempt,
+                isSafetyNetRetrigger = isSafetyNetRetrigger
+            )
+        }
+
+        fun fromTierPreview(
+            tier: PriorityTier,
+            accentColorArgb: Long,
+            prioritySettings: PrioritySettings,
+            formattedTime: String
+        ): AlarmTriggerPayload {
+            val previewItem = TemplateItem(
+                id = "preview_${tier.name.lowercase()}",
+                templateId = "preview",
+                title = "${tier.displayName} Priority Preview",
+                note = when (tier) {
+                    PriorityTier.LOW -> "Standard quiet reminder notification"
+                    PriorityTier.MEDIUM -> "Persistent vibration until manually turned off"
+                    PriorityTier.HIGH -> "Full-screen alarm with looping audio & vibration"
+                    PriorityTier.VERY_HIGH -> "Escalating takeover with anti-ignore safety net"
+                },
+                hour = 7,
+                minute = 0,
+                priorityTier = tier,
+                useGlobalTierDefaults = true
+            )
+            val policy = EffectiveAlertPolicyResolver.resolve(previewItem, prioritySettings)
+            return AlarmTriggerPayload(
+                requestCode = 999900 + tier.rank,
+                templateId = "preview",
+                templateName = "Calarm Preview",
+                accentColorArgb = accentColorArgb,
+                itemId = previewItem.id,
+                scheduledDateIso = LocalDate.now().toString(),
+                title = previewItem.title,
+                note = previewItem.note,
+                formattedTime = formattedTime,
+                entryType = if (tier == PriorityTier.LOW) EntryType.REMINDER else EntryType.ALARM,
+                alertMode = policy.alertMode,
+                vibrationPattern = policy.vibrationPattern,
+                ringtoneUri = null,
+                crescendoEnabled = policy.crescendoEnabled,
+                snoozeMinutes = policy.snoozeDurationMin,
+                maxSnoozeCount = policy.maxSnoozeCount,
+                snoozeCountUsed = 0,
+                dismissChallenge = policy.highDismissChallenge,
+                priorityTier = tier,
+                effectivePolicy = policy,
+                targetTriggerEpochMs = System.currentTimeMillis()
+            )
+        }
 
         fun fromIntent(intent: Intent): AlarmTriggerPayload? {
             val itemId = intent.getStringExtra(KEY_ITEM_ID) ?: return null
             val dateIso = intent.getStringExtra(KEY_DATE_ISO) ?: return null
+            val entryType = intent.getStringExtra(KEY_ENTRY_TYPE)
+                ?.let { runCatching { EntryType.valueOf(it) }.getOrNull() }
+                ?: EntryType.ALARM
+            val alertMode = intent.getStringExtra(KEY_ALERT_MODE)
+                ?.let { runCatching { AlertMode.valueOf(it) }.getOrNull() }
+                ?: AlertMode.SOUND_AND_VIBRATE
+            val parsedPolicy = intent.getStringExtra(KEY_POLICY_JSON)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { payloadJson.decodeFromString(EffectiveAlertPolicy.serializer(), raw) }.getOrNull()
+                }
+            val parsedTier = intent.getStringExtra(KEY_PRIORITY_TIER)
+                ?.let { runCatching { PriorityTier.valueOf(it) }.getOrNull() }
+                ?: parsedPolicy?.tier
+                ?: EffectiveAlertPolicyResolver.inferTierFromLegacy(entryType, alertMode)
+
             return AlarmTriggerPayload(
                 requestCode = intent.getIntExtra(KEY_REQUEST_CODE, itemId.hashCode() and 0x7FFFFFFF),
                 templateId = intent.getStringExtra(KEY_TEMPLATE_ID).orEmpty(),
@@ -115,12 +278,8 @@ data class AlarmTriggerPayload(
                 title = intent.getStringExtra(KEY_TITLE) ?: "Calarm",
                 note = intent.getStringExtra(KEY_NOTE).orEmpty(),
                 formattedTime = intent.getStringExtra(KEY_FORMATTED_TIME) ?: "",
-                entryType = intent.getStringExtra(KEY_ENTRY_TYPE)
-                    ?.let { runCatching { EntryType.valueOf(it) }.getOrNull() }
-                    ?: EntryType.ALARM,
-                alertMode = intent.getStringExtra(KEY_ALERT_MODE)
-                    ?.let { runCatching { AlertMode.valueOf(it) }.getOrNull() }
-                    ?: AlertMode.SOUND_AND_VIBRATE,
+                entryType = entryType,
+                alertMode = alertMode,
                 vibrationPattern = intent.getStringExtra(KEY_VIB_PATTERN)
                     ?.let { runCatching { VibrationPattern.valueOf(it) }.getOrNull() }
                     ?: VibrationPattern.ESCALATING,
@@ -131,7 +290,13 @@ data class AlarmTriggerPayload(
                 snoozeCountUsed = intent.getIntExtra(KEY_SNOOZE_USED, 0),
                 dismissChallenge = intent.getStringExtra(KEY_DISMISS_CHALLENGE)
                     ?.let { runCatching { DismissChallenge.valueOf(it) }.getOrNull() }
-                    ?: DismissChallenge.SLIDE
+                    ?: DismissChallenge.SLIDE,
+                priorityTier = parsedTier,
+                effectivePolicy = parsedPolicy,
+                targetTriggerEpochMs = intent.getLongExtra(KEY_TARGET_EPOCH_MS, 0L),
+                preReminderLeadMinutes = intent.getIntExtra(KEY_PRE_LEAD_MIN, 0),
+                safetyNetAttempt = intent.getIntExtra(KEY_SAFETY_NET_ATTEMPT, 0),
+                isSafetyNetRetrigger = intent.getBooleanExtra(KEY_IS_RETRIGGER, false)
             )
         }
     }
@@ -139,14 +304,12 @@ data class AlarmTriggerPayload(
 
 @Singleton
 class AlarmScheduler @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val dao: CalarmDao,
+    private val directBootSnapshotStore: DirectBootSnapshotStore
 ) {
     private val alarmManager: AlarmManager
         get() = context.getSystemService(AlarmManager::class.java)
-
-    private val prefs by lazy {
-        context.getSharedPreferences("calarm_scheduled_codes", Context.MODE_PRIVATE)
-    }
 
     fun canScheduleExactAlarms(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -156,130 +319,156 @@ class AlarmScheduler @Inject constructor(
         }
     }
 
-    fun scheduleUpcoming(upcoming: List<ResolvedAlarmInstance>) {
-        cancelPreviouslyScheduled()
+    suspend fun scheduleUpcoming(upcoming: List<ResolvedAlarmInstance>) {
+        val safetyNets = dao.getAllSafetyNets().map { it.toDomain() }
+        syncSchedule(upcoming = upcoming, activeSafetyNets = safetyNets)
+    }
 
-        val nowMs = System.currentTimeMillis()
-        val window = upcoming.take(MAX_SCHEDULED_SLOTS)
-        val newMainCodes = mutableSetOf<String>()
-        val newPreCodes = mutableSetOf<String>()
+    suspend fun syncSchedule(
+        upcoming: List<ResolvedAlarmInstance>,
+        activeSafetyNets: List<SafetyNetState>,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ) {
+        val existingRecords = dao.getAllScheduledTriggers().map { it.toExistingRecord() }
+        val planned = TriggerPlanner.plan(
+            nowEpochMs = nowEpochMs,
+            zoneId = zoneId,
+            upcomingInstances = upcoming,
+            activeSafetyNets = activeSafetyNets,
+            existingTriggers = existingRecords
+        )
+        val diff = TriggerPlanner.diff(existingRecords, planned)
+
+        for (stale in diff.toCancel) {
+            cancelPendingTrigger(stale.action, stale.requestCode)
+        }
 
         val exactAllowed = canScheduleExactAlarms()
+        val payloadByTriggerId = mutableMapOf<String, AlarmTriggerPayload?>()
 
-        for (instance in window) {
-            val payload = AlarmTriggerPayload.fromInstance(instance)
-            val mainIntent = buildPendingIntent(AlarmReceiver.ACTION_ALARM_TRIGGER, payload, payload.requestCode)
-            newMainCodes += payload.requestCode.toString()
-
-            if (instance.item.entryType == EntryType.ALARM && exactAllowed) {
-                val showIntent = PendingIntent.getActivity(
-                    context,
-                    0,
-                    Intent(context, MainActivity::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val info = AlarmManager.AlarmClockInfo(instance.effectiveEpochMs, showIntent)
-                alarmManager.setAlarmClock(info, mainIntent)
-            } else if (exactAllowed) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    instance.effectiveEpochMs,
-                    mainIntent
-                )
-            } else {
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    instance.effectiveEpochMs,
-                    mainIntent
-                )
-            }
-
-            // Schedule pre-ring notification for quick Delay / Skip actions
-            if (instance.item.preNotifyMinutes > 0 && !instance.isSnoozed) {
-                val preTriggerMs = instance.effectiveEpochMs - instance.item.preNotifyMinutes * 60_000L
-                if (preTriggerMs > nowMs + 15_000L) {
-                    val preCode = (payload.requestCode xor 0x33333) and 0x7FFFFFFF
-                    val preIntent = buildPendingIntent(AlarmReceiver.ACTION_PRE_NOTIFY, payload, preCode)
-                    newPreCodes += preCode.toString()
-                    if (exactAllowed) {
-                        alarmManager.setExactAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            preTriggerMs,
-                            preIntent
-                        )
-                    } else {
-                        alarmManager.setAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            preTriggerMs,
-                            preIntent
-                        )
-                    }
-                }
-            }
+        for (trigger in planned) {
+            payloadByTriggerId[trigger.triggerId] = buildPayloadForTrigger(trigger)
         }
 
-        prefs.edit()
-            .putStringSet(KEY_MAIN_CODES, newMainCodes)
-            .putStringSet(KEY_PRE_CODES, newPreCodes)
-            .apply()
+        for (trigger in diff.toSchedule) {
+            val payload = payloadByTriggerId[trigger.triggerId]
+            scheduleSingleTrigger(trigger, payload, exactAllowed)
+        }
+
+        dao.syncScheduledTriggers(
+            toDeleteIds = diff.toCancel.map { it.triggerId },
+            toUpsert = diff.toSchedule.map { it.toEntity() }
+        )
+
+        val directBootRecords = planned.map { trigger ->
+            DirectBootTriggerRecord(
+                triggerId = trigger.triggerId,
+                requestCode = trigger.requestCode,
+                triggerEpochMs = trigger.triggerEpochMs,
+                action = trigger.action,
+                useAlarmClock = trigger.useAlarmClock,
+                payload = payloadByTriggerId[trigger.triggerId]
+            )
+        }
+        directBootSnapshotStore.saveSnapshot(directBootRecords, nowEpochMs)
     }
 
-    private fun cancelPreviouslyScheduled() {
-        val oldMain = prefs.getStringSet(KEY_MAIN_CODES, emptySet()).orEmpty()
-        for (raw in oldMain) {
-            val code = raw.toIntOrNull() ?: continue
-            val pi = PendingIntent.getBroadcast(
-                context,
-                code,
-                Intent(context, AlarmReceiver::class.java).apply {
-                    action = AlarmReceiver.ACTION_ALARM_TRIGGER
-                },
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+    private fun buildPayloadForTrigger(trigger: PlannedTrigger): AlarmTriggerPayload? = when (trigger.kind) {
+        TriggerKind.HORIZON_REFILL -> null
+
+        TriggerKind.SAFETY_NET_RETRIGGER -> {
+            val safetyNet = trigger.safetyNetState
+            val decoded = safetyNet?.payloadSnapshotJson?.let { AlarmTriggerPayload.fromJson(it) }
+            decoded?.copy(
+                requestCode = trigger.requestCode,
+                targetTriggerEpochMs = trigger.triggerEpochMs,
+                safetyNetAttempt = trigger.safetyNetAttempt,
+                isSafetyNetRetrigger = true
             )
-            if (pi != null) {
-                alarmManager.cancel(pi)
-                pi.cancel()
-            }
         }
 
-        val oldPre = prefs.getStringSet(KEY_PRE_CODES, emptySet()).orEmpty()
-        for (raw in oldPre) {
-            val code = raw.toIntOrNull() ?: continue
-            val pi = PendingIntent.getBroadcast(
-                context,
-                code,
-                Intent(context, AlarmReceiver::class.java).apply {
-                    action = AlarmReceiver.ACTION_PRE_NOTIFY
-                },
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            )
-            if (pi != null) {
-                alarmManager.cancel(pi)
-                pi.cancel()
+        TriggerKind.MAIN,
+        TriggerKind.PRE_REMINDER,
+        TriggerKind.LIVE_COUNTDOWN_START -> {
+            trigger.instance?.let { inst ->
+                AlarmTriggerPayload.fromInstance(
+                    instance = inst,
+                    requestCode = trigger.requestCode,
+                    preReminderLeadMinutes = trigger.preReminderLeadMinutes
+                )
             }
         }
     }
 
-    private fun buildPendingIntent(
-        action: String,
-        payload: AlarmTriggerPayload,
-        requestCode: Int
-    ): PendingIntent {
+    private fun scheduleSingleTrigger(
+        trigger: PlannedTrigger,
+        payload: AlarmTriggerPayload?,
+        exactAllowed: Boolean
+    ) {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
-            this.action = action
-            payload.writeToIntent(this)
+            action = trigger.action
+            payload?.writeToIntent(this)
         }
-        return PendingIntent.getBroadcast(
+        val pendingIntent = PendingIntent.getBroadcast(
             context,
-            requestCode,
+            trigger.requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        runCatching {
+            when {
+                trigger.kind == TriggerKind.HORIZON_REFILL -> {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        trigger.triggerEpochMs,
+                        pendingIntent
+                    )
+                }
+
+                trigger.useAlarmClock && exactAllowed -> {
+                    val showIntent = PendingIntent.getActivity(
+                        context,
+                        0,
+                        Intent(context, MainActivity::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val info = AlarmManager.AlarmClockInfo(trigger.triggerEpochMs, showIntent)
+                    alarmManager.setAlarmClock(info, pendingIntent)
+                }
+
+                exactAllowed -> {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        trigger.triggerEpochMs,
+                        pendingIntent
+                    )
+                }
+
+                else -> {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        trigger.triggerEpochMs,
+                        pendingIntent
+                    )
+                }
+            }
+        }
     }
 
-    companion object {
-        private const val MAX_SCHEDULED_SLOTS = 12
-        private const val KEY_MAIN_CODES = "main_codes"
-        private const val KEY_PRE_CODES = "pre_codes"
+    private fun cancelPendingTrigger(action: String, requestCode: Int) {
+        val pi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, AlarmReceiver::class.java).apply {
+                this.action = action
+            },
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            runCatching { alarmManager.cancel(pi) }
+            pi.cancel()
+        }
     }
 }

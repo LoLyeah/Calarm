@@ -73,6 +73,7 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
 import dev.calarm.app.domain.model.VibrationPattern
@@ -512,7 +513,8 @@ fun TemplateEditorScreen(
                                     hour = 12,
                                     minute = 0,
                                     alertMode = AlertMode.VIBRATE_ONLY,
-                                    vibrationPattern = VibrationPattern.PULSE
+                                    vibrationPattern = VibrationPattern.PULSE,
+                                    priorityTier = PriorityTier.LOW
                                 )
                             }
                             .padding(horizontal = 10.dp, vertical = 7.dp),

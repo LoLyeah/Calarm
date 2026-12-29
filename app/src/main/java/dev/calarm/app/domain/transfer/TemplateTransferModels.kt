@@ -4,9 +4,16 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.ItemPriorityOverrides
+import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VeryHighDismissalMode
+import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import kotlinx.serialization.Serializable
 import java.time.DayOfWeek
 import java.time.Instant
@@ -32,10 +39,11 @@ data class TemplateExportBundle(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val exportedAt: String = Instant.now().toString(),
     val app: String = "Calarm",
+    val priorityDefaults: PrioritySettings? = null,
     val templates: List<ExportedTemplate>
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -62,6 +70,27 @@ data class ExportedSchedule(
 )
 
 @Serializable
+data class ExportedVeryHighConfig(
+    val escalationDelaySec: Int = 30,
+    val rampDurationSec: Int = 60,
+    val initialVolumeFraction: Float = 0.30f,
+    val maxVolumeFraction: Float = 1.0f,
+    val boostAlarmStream: Boolean = true,
+    val minStreamPct: Int = 85,
+    val bypassDnd: Boolean = true,
+    val escalateVibration: Boolean = true,
+    val dismissalMode: String = VeryHighDismissalMode.PRESS_AND_HOLD.name,
+    val holdSec: Int = 3,
+    val confirmationPhrase: String = "ON IT",
+    val mathProblemCount: Int = 1,
+    val patternNodeCount: Int = 4,
+    val safetyNetEnabled: Boolean = true,
+    val safetyNetIntervalMin: Int = 4,
+    val safetyNetMaxRetriggers: Int = 6,
+    val ringCycleTimeoutMin: Int = 5
+)
+
+@Serializable
 data class ExportedItem(
     val title: String,
     val note: String = "",
@@ -75,22 +104,33 @@ data class ExportedItem(
     val snoozeMinutes: Int = 10,
     val maxSnoozes: Int = 3,
     val dismissChallenge: String = DismissChallenge.SLIDE.name,
-    val preNotifyMinutes: Int = 15
+    val preNotifyMinutes: Int = 15,
+    val priorityTier: String? = null,
+    val useGlobalTierDefaults: Boolean = true,
+    val preReminderMinutes: List<Int>? = null,
+    val liveCountdown: Boolean? = null,
+    val liveCountdownLeadMinutes: Int? = null,
+    val veryHighConfig: ExportedVeryHighConfig? = null
 )
 
 data class ImportPreview(
     val format: TemplateTransferFormat,
     val schemaVersion: Int,
     val templates: List<AlarmTemplate>,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val priorityDefaults: PrioritySettings? = null
 )
 
 object TemplateTransferMapper {
 
-    fun toExportBundle(templates: List<AlarmTemplate>): TemplateExportBundle =
+    fun toExportBundle(
+        templates: List<AlarmTemplate>,
+        priorityDefaults: PrioritySettings? = null
+    ): TemplateExportBundle =
         TemplateExportBundle(
             schemaVersion = TemplateExportBundle.CURRENT_SCHEMA_VERSION,
             exportedAt = Instant.now().toString(),
+            priorityDefaults = priorityDefaults,
             templates = templates.map(::toExportedTemplate)
         )
 
@@ -115,6 +155,8 @@ object TemplateTransferMapper {
             items = template.items
                 .sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute })
                 .map { item ->
+                    val overrides = if (item.useGlobalTierDefaults) null else item.overrides
+                    val overridePre = overrides?.preReminders
                     ExportedItem(
                         title = item.title,
                         note = item.note,
@@ -128,7 +170,13 @@ object TemplateTransferMapper {
                         snoozeMinutes = item.snoozeDurationMin,
                         maxSnoozes = item.maxSnoozeCount,
                         dismissChallenge = item.dismissChallenge.name,
-                        preNotifyMinutes = item.preNotifyMinutes
+                        preNotifyMinutes = item.preNotifyMinutes,
+                        priorityTier = item.priorityTier.name,
+                        useGlobalTierDefaults = item.useGlobalTierDefaults,
+                        preReminderMinutes = overridePre?.leadMinutes,
+                        liveCountdown = overridePre?.enableLiveCountdown,
+                        liveCountdownLeadMinutes = overridePre?.liveCountdownLeadMinutes,
+                        veryHighConfig = overrides?.veryHighConfig?.toExported()
                     )
                 }
         )
@@ -144,6 +192,9 @@ object TemplateTransferMapper {
         if (bundle.templates.isEmpty()) {
             throw IllegalArgumentException("No templates found in import file.")
         }
+
+        var migratedLegacyV1 = false
+        val defaultSettings = bundle.priorityDefaults ?: PrioritySettings()
 
         val domainTemplates = bundle.templates.mapIndexed { idx, exported ->
             val cleanName = exported.name.trim().ifBlank { "Imported Template ${idx + 1}" }
@@ -168,24 +219,139 @@ object TemplateTransferMapper {
                     return@mapIndexedNotNull null
                 }
                 val (hour, minute) = parsedTime
+                val entryType = parseEnumOrDefault(expItem.entryType, EntryType.ALARM)
+                val alertMode = parseEnumOrDefault(expItem.alertMode, AlertMode.SOUND_AND_VIBRATE)
+                val vibrationPattern = parseEnumOrDefault(expItem.vibrationPattern, VibrationPattern.ESCALATING)
+                val dismissChallenge = parseEnumOrDefault(expItem.dismissChallenge, DismissChallenge.SLIDE)
+                val snoozeMin = expItem.snoozeMinutes.coerceIn(1, 60)
+                val maxSnooze = expItem.maxSnoozes.coerceIn(0, 10)
+                val legacyPreNotify = expItem.preNotifyMinutes.coerceIn(0, 1440)
+
+                val isLegacyV1Item = bundle.schemaVersion <= 1 || expItem.priorityTier.isNullOrBlank()
+                val resolvedTier: PriorityTier
+                val resolvedUseGlobalDefaults: Boolean
+                val resolvedOverrides: ItemPriorityOverrides?
+
+                if (isLegacyV1Item) {
+                    migratedLegacyV1 = true
+                    resolvedTier = EffectiveAlertPolicyResolver.inferTierFromLegacy(entryType, alertMode)
+                    val profile = defaultSettings.profileFor(resolvedTier)
+                    val legacyPre = if (legacyPreNotify > 0) {
+                        PreReminderConfig(
+                            leadMinutes = listOf(legacyPreNotify),
+                            enableLiveCountdown = false
+                        )
+                    } else {
+                        null
+                    }
+                    val customAlert = if (resolvedTier == PriorityTier.HIGH && alertMode != profile.alertMode) {
+                        alertMode
+                    } else {
+                        null
+                    }
+                    val customVib = if (vibrationPattern != profile.vibrationPattern) vibrationPattern else null
+                    val customCresc = if (resolvedTier == PriorityTier.HIGH && expItem.crescendo != profile.crescendoEnabled) {
+                        expItem.crescendo
+                    } else {
+                        null
+                    }
+                    val customSnooze = if (snoozeMin != profile.snoozeDurationMin) snoozeMin else null
+                    val customMaxSnooze = if (maxSnooze != profile.maxSnoozeCount) maxSnooze else null
+                    val customChallenge = if (resolvedTier == PriorityTier.HIGH && dismissChallenge != profile.highDismissChallenge) {
+                        dismissChallenge
+                    } else {
+                        null
+                    }
+
+                    val hasOverrides = legacyPre != null ||
+                        customAlert != null ||
+                        customVib != null ||
+                        customCresc != null ||
+                        customSnooze != null ||
+                        customMaxSnooze != null ||
+                        customChallenge != null
+
+                    resolvedUseGlobalDefaults = !hasOverrides
+                    resolvedOverrides = if (hasOverrides) {
+                        ItemPriorityOverrides(
+                            preReminders = legacyPre,
+                            alertMode = customAlert,
+                            vibrationPattern = customVib,
+                            crescendoEnabled = customCresc,
+                            snoozeDurationMin = customSnooze,
+                            maxSnoozeCount = customMaxSnooze,
+                            highDismissChallenge = customChallenge
+                        )
+                    } else {
+                        null
+                    }
+                } else {
+                    resolvedTier = parseEnumOrDefault(expItem.priorityTier!!, PriorityTier.HIGH) {
+                        warnings += "Unknown priorityTier '${expItem.priorityTier}' in '${expItem.title}', defaulted to HIGH."
+                    }
+                    val profile = defaultSettings.profileFor(resolvedTier)
+                    val hasExplicitV2CustomData = expItem.preReminderMinutes != null ||
+                        expItem.liveCountdown != null ||
+                        expItem.liveCountdownLeadMinutes != null ||
+                        expItem.veryHighConfig != null
+                    resolvedUseGlobalDefaults = expItem.useGlobalTierDefaults && !hasExplicitV2CustomData
+
+                    resolvedOverrides = if (!resolvedUseGlobalDefaults) {
+                        val preConfig = if (
+                            expItem.preReminderMinutes != null ||
+                            expItem.liveCountdown != null ||
+                            expItem.liveCountdownLeadMinutes != null
+                        ) {
+                            EffectiveAlertPolicyResolver.sanitizePreReminders(
+                                PreReminderConfig(
+                                    leadMinutes = expItem.preReminderMinutes ?: profile.preReminders.leadMinutes,
+                                    enableLiveCountdown = expItem.liveCountdown ?: profile.preReminders.enableLiveCountdown,
+                                    liveCountdownLeadMinutes = expItem.liveCountdownLeadMinutes
+                                        ?: profile.preReminders.liveCountdownLeadMinutes
+                                ),
+                                allowLiveCountdown = resolvedTier == PriorityTier.HIGH || resolvedTier == PriorityTier.VERY_HIGH
+                            )
+                        } else {
+                            null
+                        }
+
+                        val vhConfig = expItem.veryHighConfig?.toDomain()
+                        ItemPriorityOverrides(
+                            preReminders = preConfig,
+                            alertMode = if (resolvedTier == PriorityTier.HIGH) alertMode else null,
+                            vibrationPattern = vibrationPattern,
+                            crescendoEnabled = expItem.crescendo,
+                            snoozeDurationMin = snoozeMin,
+                            maxSnoozeCount = maxSnooze,
+                            highDismissChallenge = if (resolvedTier == PriorityTier.HIGH) dismissChallenge else null,
+                            veryHighConfig = vhConfig
+                        )
+                    } else {
+                        null
+                    }
+                }
+
                 TemplateItem(
                     id = UUID.randomUUID().toString(),
                     templateId = templateId,
                     title = expItem.title.trim().ifBlank { "Alarm ${itemIdx + 1}" },
                     note = expItem.note.trim(),
-                    entryType = parseEnumOrDefault(expItem.entryType, EntryType.ALARM),
+                    entryType = entryType,
                     hour = hour,
                     minute = minute,
                     isEnabled = expItem.enabled,
-                    alertMode = parseEnumOrDefault(expItem.alertMode, AlertMode.SOUND_AND_VIBRATE),
-                    vibrationPattern = parseEnumOrDefault(expItem.vibrationPattern, VibrationPattern.ESCALATING),
-                    ringtoneUri = null, // Device-local URIs are never imported blindly
+                    alertMode = alertMode,
+                    vibrationPattern = vibrationPattern,
+                    ringtoneUri = null,
                     ringtoneTitle = expItem.ringtoneTitle,
                     crescendoEnabled = expItem.crescendo,
-                    snoozeDurationMin = expItem.snoozeMinutes.coerceIn(1, 60),
-                    maxSnoozeCount = expItem.maxSnoozes.coerceIn(0, 10),
-                    dismissChallenge = parseEnumOrDefault(expItem.dismissChallenge, DismissChallenge.SLIDE),
-                    preNotifyMinutes = expItem.preNotifyMinutes.coerceIn(0, 120)
+                    snoozeDurationMin = snoozeMin,
+                    maxSnoozeCount = maxSnooze,
+                    dismissChallenge = dismissChallenge,
+                    preNotifyMinutes = legacyPreNotify.coerceAtMost(120),
+                    priorityTier = resolvedTier,
+                    useGlobalTierDefaults = resolvedUseGlobalDefaults,
+                    overrides = resolvedOverrides
                 )
             }
 
@@ -207,13 +373,61 @@ object TemplateTransferMapper {
             )
         }
 
+        if (migratedLegacyV1) {
+            warnings += "Imported legacy schema v1 template; mapped to 4-tier priorities."
+        }
+
         return ImportPreview(
             format = format,
             schemaVersion = bundle.schemaVersion,
             templates = domainTemplates,
-            warnings = warnings
+            warnings = warnings,
+            priorityDefaults = bundle.priorityDefaults
         )
     }
+
+    private fun VeryHighEscalationConfig.toExported(): ExportedVeryHighConfig = ExportedVeryHighConfig(
+        escalationDelaySec = escalationDelaySeconds,
+        rampDurationSec = rampDurationSeconds,
+        initialVolumeFraction = initialVolumeFraction,
+        maxVolumeFraction = maxVolumeFraction,
+        boostAlarmStream = boostSystemAlarmStream,
+        minStreamPct = minSystemAlarmVolumePercent,
+        bypassDnd = bypassDndWhenPermitted,
+        escalateVibration = escalateVibrationCadence,
+        dismissalMode = dismissalMode.name,
+        holdSec = holdDurationSeconds,
+        confirmationPhrase = confirmationPhrase,
+        mathProblemCount = mathProblemCount,
+        patternNodeCount = patternNodeCount,
+        safetyNetEnabled = safetyNetEnabled,
+        safetyNetIntervalMin = safetyNetIntervalMinutes,
+        safetyNetMaxRetriggers = safetyNetMaxRetriggers,
+        ringCycleTimeoutMin = ringCycleTimeoutMinutes
+    )
+
+    private fun ExportedVeryHighConfig.toDomain(): VeryHighEscalationConfig =
+        EffectiveAlertPolicyResolver.sanitizeVeryHighConfig(
+            VeryHighEscalationConfig(
+                escalationDelaySeconds = escalationDelaySec,
+                rampDurationSeconds = rampDurationSec,
+                initialVolumeFraction = initialVolumeFraction,
+                maxVolumeFraction = maxVolumeFraction,
+                boostSystemAlarmStream = boostAlarmStream,
+                minSystemAlarmVolumePercent = minStreamPct,
+                bypassDndWhenPermitted = bypassDnd,
+                escalateVibrationCadence = escalateVibration,
+                dismissalMode = parseEnumOrDefault(dismissalMode, VeryHighDismissalMode.PRESS_AND_HOLD),
+                holdDurationSeconds = holdSec,
+                confirmationPhrase = confirmationPhrase,
+                mathProblemCount = mathProblemCount,
+                patternNodeCount = patternNodeCount,
+                safetyNetEnabled = safetyNetEnabled,
+                safetyNetIntervalMinutes = safetyNetIntervalMin,
+                safetyNetMaxRetriggers = safetyNetMaxRetriggers,
+                ringCycleTimeoutMinutes = ringCycleTimeoutMin
+            )
+        )
 
     fun argbToHex(argb: Long): String {
         val rgb = argb and 0x00FFFFFFL

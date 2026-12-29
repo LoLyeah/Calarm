@@ -9,6 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.calarm.app.data.local.CalarmDao
 import dev.calarm.app.data.local.CalarmDatabase
+import dev.calarm.app.data.local.CalarmMigrations
 import javax.inject.Singleton
 
 @Module
@@ -22,7 +23,8 @@ object AppModule {
             context,
             CalarmDatabase::class.java,
             "calarm.db"
-        ).fallbackToDestructiveMigration(dropAllTables = false)
+        )
+            .addMigrations(CalarmMigrations.MIGRATION_1_2)
             .build()
 
     @Provides

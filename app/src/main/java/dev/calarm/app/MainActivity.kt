@@ -59,22 +59,16 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.domain.model.AlarmTemplate
-import dev.calarm.app.domain.model.AlertMode
-import dev.calarm.app.domain.model.DismissChallenge
-import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
-import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
-import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmScheduler
-import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.LiveIslandManager
 import dev.calarm.app.ui.CalarmViewModel
 import dev.calarm.app.ui.calendar.CalendarScreen
 import dev.calarm.app.ui.components.CalarmTab
 import dev.calarm.app.ui.components.FloatingGlassNavBar
 import dev.calarm.app.ui.components.NextUpMiniBar
-import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import dev.calarm.app.ui.settings.SettingsScreen
 import dev.calarm.app.ui.templates.TemplateEditorScreen
 import dev.calarm.app.ui.templates.TemplatesScreen
@@ -95,8 +89,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.Duration
 import java.time.LocalDate
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -127,6 +119,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshSystemHealth()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
@@ -143,34 +140,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchTestAlarm(vibrateOnly: Boolean) {
-        val payload = AlarmTriggerPayload(
-            requestCode = 999999,
-            templateId = "preview",
-            templateName = "Calarm Preview",
-            accentColorArgb = viewModel.uiState.value.activeAccentColorArgb,
-            itemId = "preview_item",
-            scheduledDateIso = LocalDate.now().toString(),
-            title = if (vibrateOnly) "Vibrate-Only Test Alarm" else "Liquid Glass Test Alarm",
-            note = "Swipe or solve to dismiss • Snooze chips ready",
-            formattedTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")),
-            entryType = EntryType.ALARM,
-            alertMode = if (vibrateOnly) AlertMode.VIBRATE_ONLY else AlertMode.SOUND_AND_VIBRATE,
-            vibrationPattern = VibrationPattern.ESCALATING,
-            ringtoneUri = null,
-            crescendoEnabled = true,
-            snoozeMinutes = viewModel.uiState.value.preferences.defaultSnoozeMinutes,
-            maxSnoozeCount = 3,
-            snoozeCountUsed = 0,
-            dismissChallenge = DismissChallenge.SLIDE
+        viewModel.triggerTierTestAlert(
+            if (vibrateOnly) PriorityTier.MEDIUM else PriorityTier.HIGH
         )
-        val serviceIntent = Intent(this, AlarmRingingService::class.java).apply {
-            payload.writeToIntent(this)
-        }
-        ContextCompat.startForegroundService(this, serviceIntent)
-        val uiIntent = Intent(this, AlarmRingingActivity::class.java).apply {
-            payload.writeToIntent(this)
-        }
-        startActivity(uiIntent)
     }
 
     private fun shareExportText(filename: String, mimeType: String, content: String) {

@@ -14,9 +14,13 @@ import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.GradientPreset
 import dev.calarm.app.domain.model.LiveIslandWindow
+import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.ThemePolarity
+import dev.calarm.app.domain.model.TierDefaultProfile
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,13 +40,21 @@ data class UserPreferences(
     val liveIslandEnabled: Boolean = true,
     val liveIslandWindow: LiveIslandWindow = LiveIslandWindow.WITHIN_2_HOURS,
     val dynamicTemplateAmbient: Boolean = true,
-    val hasSeededDefaults: Boolean = false
+    val hasSeededDefaults: Boolean = false,
+    val prioritySettings: PrioritySettings = PrioritySettings(),
+    val savedAlarmStreamVolume: Int = -1
 )
 
 @Singleton
 class UserPreferencesRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        isLenient = true
+    }
+
     private object Keys {
         val BLUR_QUALITY = stringPreferencesKey("blur_quality")
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
@@ -58,6 +70,8 @@ class UserPreferencesRepository @Inject constructor(
         val LIVE_ISLAND_WINDOW = stringPreferencesKey("live_island_window")
         val DYNAMIC_AMBIENT = booleanPreferencesKey("dynamic_ambient")
         val SEEDED_DEFAULTS = booleanPreferencesKey("seeded_defaults")
+        val PRIORITY_SETTINGS_JSON = stringPreferencesKey("priority_settings_json")
+        val SAVED_ALARM_STREAM_VOLUME = intPreferencesKey("saved_alarm_stream_vol")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -85,8 +99,47 @@ class UserPreferencesRepository @Inject constructor(
                 ?.let { runCatching { LiveIslandWindow.valueOf(it) }.getOrNull() }
                 ?: LiveIslandWindow.WITHIN_2_HOURS,
             dynamicTemplateAmbient = prefs[Keys.DYNAMIC_AMBIENT] ?: true,
-            hasSeededDefaults = prefs[Keys.SEEDED_DEFAULTS] ?: false
+            hasSeededDefaults = prefs[Keys.SEEDED_DEFAULTS] ?: false,
+            prioritySettings = decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON]),
+            savedAlarmStreamVolume = prefs[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1
         )
+    }
+
+    val prioritySettings: Flow<PrioritySettings> = context.dataStore.data.map { prefs ->
+        decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON])
+    }
+
+    private fun decodePrioritySettings(raw: String?): PrioritySettings {
+        if (raw.isNullOrBlank()) return PrioritySettings()
+        return runCatching {
+            json.decodeFromString(PrioritySettings.serializer(), raw)
+        }.getOrDefault(PrioritySettings())
+    }
+
+    suspend fun getPrioritySettings(): PrioritySettings = prioritySettings.first()
+
+    suspend fun setPrioritySettings(settings: PrioritySettings) {
+        val encoded = json.encodeToString(PrioritySettings.serializer(), settings)
+        context.dataStore.edit { it[Keys.PRIORITY_SETTINGS_JSON] = encoded }
+    }
+
+    suspend fun updateTierDefault(profile: TierDefaultProfile) {
+        context.dataStore.edit { prefs ->
+            val current = decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON])
+            val updated = current.withProfile(profile)
+            prefs[Keys.PRIORITY_SETTINGS_JSON] = json.encodeToString(PrioritySettings.serializer(), updated)
+        }
+    }
+
+    suspend fun getSavedAlarmStreamVolume(): Int =
+        context.dataStore.data.first()[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1
+
+    suspend fun setSavedAlarmStreamVolume(volume: Int) {
+        context.dataStore.edit { it[Keys.SAVED_ALARM_STREAM_VOLUME] = volume }
+    }
+
+    suspend fun clearSavedAlarmStreamVolume() {
+        context.dataStore.edit { it.remove(Keys.SAVED_ALARM_STREAM_VOLUME) }
     }
 
     suspend fun setBlurQuality(quality: BlurQuality) {

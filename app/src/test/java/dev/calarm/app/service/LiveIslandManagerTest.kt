@@ -1,5 +1,6 @@
 package dev.calarm.app.service
 
+import dev.calarm.app.domain.model.PriorityTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,5 +83,35 @@ class LiveIslandManagerTest {
         assertTrue(json.contains("param_island"))
         assertTrue(json.contains("""Wake \"Early\" Routine"""))
         assertTrue(json.toByteArray(Charsets.UTF_8).size < 3072)
+    }
+
+    @Test
+    fun `priority and safety net chips always fit seven-char limit and use priority colors`() {
+        val veryHighChips = listOf(
+            LiveIslandFormatter.priorityChipText(PriorityTier.VERY_HIGH, 0, "08:00", isRinging = true),
+            LiveIslandFormatter.priorityChipText(PriorityTier.VERY_HIGH, 5, "08:00", isSnoozed = true),
+            LiveIslandFormatter.priorityChipText(PriorityTier.VERY_HIGH, 0, "08:00"),
+            LiveIslandFormatter.priorityChipText(PriorityTier.VERY_HIGH, 45, "08:00"),
+            LiveIslandFormatter.priorityChipText(PriorityTier.VERY_HIGH, 135, "08:00"),
+            LiveIslandFormatter.priorityChipText(PriorityTier.VERY_HIGH, 900, "08:00"),
+            LiveIslandFormatter.safetyNetPendingChipText(0),
+            LiveIslandFormatter.safetyNetPendingChipText(4),
+            LiveIslandFormatter.safetyNetPendingChipText(90)
+        )
+        veryHighChips.forEach { chip ->
+            assertTrue("Critical chip '$chip' exceeds 7 chars", chip.length <= 7)
+        }
+
+        assertEquals(LiveIslandFormatter.VERY_HIGH_ACCENT_ARGB, LiveIslandFormatter.priorityAccentArgb(PriorityTier.VERY_HIGH, 0xFF112233L))
+        assertEquals(LiveIslandFormatter.HIGH_ACCENT_ARGB, LiveIslandFormatter.priorityAccentArgb(PriorityTier.HIGH, 0xFF112233L))
+        assertEquals(LiveIslandFormatter.MEDIUM_ACCENT_ARGB, LiveIslandFormatter.priorityAccentArgb(PriorityTier.MEDIUM, 0xFF112233L))
+        assertEquals(0xFF112233L, LiveIslandFormatter.priorityAccentArgb(PriorityTier.LOW, 0xFF112233L))
+
+        val escalatedHyperJson = LiveIslandFormatter.buildHyperOsFocusJson(
+            title = "Confirm: Take Heart Medication Immediately",
+            subtitle = "Confirm required • Re-triggers in 4m (Attempt #2)",
+            shortChip = LiveIslandFormatter.safetyNetPendingChipText(4)
+        )
+        assertTrue(escalatedHyperJson.toByteArray(Charsets.UTF_8).size < 3072)
     }
 }

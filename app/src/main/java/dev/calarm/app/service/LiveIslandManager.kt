@@ -14,9 +14,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.MainActivity
 import dev.calarm.app.R
 import dev.calarm.app.domain.model.AlertMode
-import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.LiveIslandWindow
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
+import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,10 +40,6 @@ data class DeviceIslandInfo(
     val supportsHyperOsFocusExtras: Boolean = false
 )
 
-/**
- * Pure Kotlin OEM detector mapping device manufacturer/brand to its native
- * live status capsule feature (Origin Island, Hyper Island, Now Bar, Live Alerts, etc.).
- */
 object DeviceIslandDetector {
 
     fun detect(
@@ -115,14 +112,19 @@ object DeviceIslandDetector {
     }
 }
 
-/**
- * Pure formatting helpers for Android 16 Live Updates chips & Xiaomi HyperOS Focus extras.
- */
 object LiveIslandFormatter {
 
-    /**
-     * Returns a compact chip label strictly <= 7 chars to fit Android 16's 96dp status bar chip limit.
-     */
+    const val VERY_HIGH_ACCENT_ARGB = 0xFFFF5C72L
+    const val HIGH_ACCENT_ARGB = 0xFFFFB347L
+    const val MEDIUM_ACCENT_ARGB = 0xFF7AA2FFL
+
+    fun priorityAccentArgb(tier: PriorityTier, fallbackAccentArgb: Long): Long = when (tier) {
+        PriorityTier.VERY_HIGH -> VERY_HIGH_ACCENT_ARGB
+        PriorityTier.HIGH -> HIGH_ACCENT_ARGB
+        PriorityTier.MEDIUM -> MEDIUM_ACCENT_ARGB
+        PriorityTier.LOW -> fallbackAccentArgb
+    }
+
     fun compactChipText(
         minutesRemaining: Long,
         formatted24hTime: String,
@@ -137,6 +139,32 @@ object LiveIslandFormatter {
         else -> formatted24hTime.take(7)
     }
 
+    fun priorityChipText(
+        tier: PriorityTier,
+        minutesRemaining: Long,
+        formatted24hTime: String,
+        isSnoozed: Boolean = false,
+        isRinging: Boolean = false
+    ): String {
+        if (tier != PriorityTier.VERY_HIGH) {
+            return compactChipText(minutesRemaining, formatted24hTime, isSnoozed, isRinging)
+        }
+        return when {
+            isRinging -> "! Ring"
+            isSnoozed -> if (minutesRemaining <= 60) "! ${minutesRemaining.coerceAtLeast(1)}m" else "! Zzz"
+            minutesRemaining < 1 -> "! <1m"
+            minutesRemaining < 60 -> "! ${minutesRemaining}m"
+            minutesRemaining < 600 -> "!${minutesRemaining / 60}h${minutesRemaining % 60}m".take(7)
+            else -> "! ${formatted24hTime.take(5)}".take(7)
+        }
+    }
+
+    fun safetyNetPendingChipText(minutesRemaining: Long): String = when {
+        minutesRemaining < 1 -> "! <1m"
+        minutesRemaining < 60 -> "! ${minutesRemaining}m"
+        else -> "! 1h+"
+    }
+
     fun computeProgressPercent(minutesRemaining: Long, windowMinutes: Long): Int {
         if (windowMinutes <= 0L) return 50
         val clamped = minutesRemaining.coerceIn(0L, windowMinutes)
@@ -144,9 +172,6 @@ object LiveIslandFormatter {
         return ((elapsed.toDouble() / windowMinutes.toDouble()) * 100.0).toInt().coerceIn(4, 100)
     }
 
-    /**
-     * Builds a compact Xiaomi HyperOS Focus / Hyper Island JSON payload (`miui.focus.param`, < 3072 bytes).
-     */
     fun buildHyperOsFocusJson(
         title: String,
         subtitle: String,
@@ -154,7 +179,7 @@ object LiveIslandFormatter {
     ): String {
         val escTitle = jsonEsc(title.take(40))
         val escSub = jsonEsc(subtitle.take(64))
-        val escChip = jsonEsc(shortChip.take(12))
+        val escChip = jsonEsc(shortChip.take(7))
         return """{"param_v2":{"protocol":1,"business":"alarm","enableFloat":true,"updatable":true,"cancel":false,"ticker":"$escTitle • $escChip","param_island":{"islandProperty":1,"bigIslandArea":{"imageTextInfoLeft":{"type":1,"title":"$escTitle","content":"$escSub"}},"smallIslandArea":{"picInfo":{"key":"pic.app.icon"}}}}}"""
     }
 
@@ -171,14 +196,6 @@ object LiveIslandFormatter {
     }
 }
 
-/**
- * Unified Live Island manager supporting:
- * - Vivo / iQOO Origin Island (OriginOS 6+ via Android 16 Live Updates)
- * - Samsung Now Bar (One UI 7/8 via Android 16 Live Updates)
- * - OPPO / OnePlus / Realme Live Alerts / Fluid Cloud (ColorOS / OxygenOS 16+)
- * - Xiaomi / Redmi / POCO Hyper Island (Android 16 Live Updates + HyperOS `miui.focus.param`)
- * - Honor Magic Capsule, Pixel & Stock Android 16+ Live Updates
- */
 @Singleton
 class LiveIslandManager @Inject constructor(
     @ApplicationContext private val context: Context
@@ -192,7 +209,7 @@ class LiveIslandManager @Inject constructor(
         val channel = NotificationChannel(
             CHANNEL_LIVE_CAPSULE,
             context.getString(R.string.channel_live_capsule_name),
-            NotificationManager.IMPORTANCE_DEFAULT // Must NOT be IMPORTANCE_MIN for Android 16 promotion
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = context.getString(R.string.channel_live_capsule_desc)
             setSound(null, null)
@@ -200,7 +217,7 @@ class LiveIslandManager @Inject constructor(
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
-        manager.createNotificationChannel(channel)
+        runCatching { manager.createNotificationChannel(channel) }
     }
 
     fun isAndroid16OrHigher(): Boolean = Build.VERSION.SDK_INT >= 36
@@ -226,10 +243,6 @@ class LiveIslandManager @Inject constructor(
         }
     }
 
-    /**
-     * Synchronizes the live island capsule with the next upcoming scheduled alarm/reminder
-     * according to the user's configured LiveIslandWindow.
-     */
     fun syncUpcoming(
         nextUpcoming: ResolvedAlarmInstance?,
         enabled: Boolean,
@@ -237,19 +250,29 @@ class LiveIslandManager @Inject constructor(
         defaultDelayMinutes: Int,
         nowEpochMs: Long = System.currentTimeMillis()
     ) {
-        if (!enabled || window == LiveIslandWindow.OFF || nextUpcoming == null) {
+        if (nextUpcoming == null) {
             clearCapsule()
             return
         }
 
+        val policy = nextUpcoming.effectivePolicy
         val minutesUntil = ((nextUpcoming.effectiveEpochMs - nowEpochMs) / 60_000L).coerceAtLeast(0L)
-        val shouldShow = when (window) {
-            LiveIslandWindow.OFF -> false
-            LiveIslandWindow.ALWAYS_NEXT -> true
-            LiveIslandWindow.WITHIN_2_HOURS -> nextUpcoming.isSnoozed || minutesUntil <= 120L
-            LiveIslandWindow.PRE_RING_AND_SNOOZE -> {
-                val preMin = nextUpcoming.item.preNotifyMinutes.coerceAtLeast(15).toLong()
-                nextUpcoming.isSnoozed || minutesUntil <= preMin
+        val inPriorityLiveWindow = policy.preReminders.enableLiveCountdown &&
+            minutesUntil <= policy.preReminders.liveCountdownLeadMinutes.toLong()
+
+        val shouldShow = if (inPriorityLiveWindow) {
+            true
+        } else if (!enabled || window == LiveIslandWindow.OFF) {
+            false
+        } else {
+            when (window) {
+                LiveIslandWindow.OFF -> false
+                LiveIslandWindow.ALWAYS_NEXT -> true
+                LiveIslandWindow.WITHIN_2_HOURS -> nextUpcoming.isSnoozed || minutesUntil <= 120L
+                LiveIslandWindow.PRE_RING_AND_SNOOZE -> {
+                    val preMin = (policy.preReminders.leadMinutes.maxOrNull() ?: 15).coerceAtLeast(15).toLong()
+                    nextUpcoming.isSnoozed || minutesUntil <= preMin
+                }
             }
         }
 
@@ -260,10 +283,15 @@ class LiveIslandManager @Inject constructor(
 
         ensureChannel()
         val payload = AlarmTriggerPayload.fromInstance(nextUpcoming)
-        val windowMax = window.maxMinutesAhead ?: 120L
+        val windowMax = if (inPriorityLiveWindow) {
+            policy.preReminders.liveCountdownLeadMinutes.toLong().coerceAtLeast(5L)
+        } else {
+            window.maxMinutesAhead ?: 120L
+        }
         val progress = LiveIslandFormatter.computeProgressPercent(minutesUntil, windowMax)
         val time24 = nextUpcoming.effectiveTime.format(DateTimeFormatter.ofPattern("HH:mm"))
-        val shortChip = LiveIslandFormatter.compactChipText(
+        val shortChip = LiveIslandFormatter.priorityChipText(
+            tier = policy.tier,
             minutesRemaining = minutesUntil,
             formatted24hTime = time24,
             isSnoozed = nextUpcoming.isSnoozed,
@@ -271,11 +299,13 @@ class LiveIslandManager @Inject constructor(
         )
 
         val subtitle = buildString {
+            append(policy.tier.displayName)
+            append(" • ")
             append(nextUpcoming.template.name)
             append(" • ")
             append(time24)
             if (nextUpcoming.isSnoozed) append(" • Snoozed")
-            if (nextUpcoming.item.alertMode == AlertMode.VIBRATE_ONLY) append(" • Vibrate")
+            if (policy.alertMode == AlertMode.VIBRATE_ONLY && policy.tier != PriorityTier.LOW) append(" • Vibrate")
         }
 
         val delayAction = buildBroadcastAction(
@@ -291,6 +321,11 @@ class LiveIslandManager @Inject constructor(
             salt = 72
         )
 
+        val accentColor = LiveIslandFormatter.priorityAccentArgb(
+            tier = policy.tier,
+            fallbackAccentArgb = nextUpcoming.template.accentColorArgb
+        )
+
         val notification = buildPromotedLiveNotification(
             title = nextUpcoming.item.title,
             subtitle = subtitle,
@@ -298,7 +333,7 @@ class LiveIslandManager @Inject constructor(
             triggerEpochMs = nextUpcoming.effectiveEpochMs,
             useCountdownChronometer = minutesUntil <= 180L,
             progressPercent = progress,
-            accentColorArgb = nextUpcoming.template.accentColorArgb,
+            accentColorArgb = accentColor,
             actions = listOf(
                 "Delay +${defaultDelayMinutes}m" to delayAction,
                 "Skip" to skipAction
@@ -308,38 +343,43 @@ class LiveIslandManager @Inject constructor(
         manager.notify(LIVE_CAPSULE_NOTIFICATION_ID, notification)
     }
 
-    /**
-     * Promotes a pre-ring trigger directly into the Live Island / Now Bar / Origin Island capsule.
-     */
-    fun showPreRingCapsule(
+    fun showPriorityCountdown(
         payload: AlarmTriggerPayload,
         triggerEpochMs: Long,
-        defaultDelayMinutes: Int = 10
+        leadWindowMinutes: Int = 60,
+        defaultDelayMinutes: Int = 10,
+        nowEpochMs: Long = System.currentTimeMillis()
     ) {
         ensureChannel()
-        val minutesUntil = ((triggerEpochMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
-        val shortChip = LiveIslandFormatter.compactChipText(
+        val minutesUntil = ((triggerEpochMs - nowEpochMs) / 60_000L).coerceAtLeast(0L)
+        val shortChip = LiveIslandFormatter.priorityChipText(
+            tier = payload.priorityTier,
             minutesRemaining = minutesUntil,
             formatted24hTime = payload.formattedTime
         )
         val subtitle = buildString {
+            append(payload.priorityTier.displayName)
+            append(" Countdown • ")
             append(payload.templateName.ifBlank { "Calarm" })
             append(" • ")
             append(payload.formattedTime)
-            if (payload.alertMode == AlertMode.VIBRATE_ONLY) append(" • Vibrate Only")
         }
 
         val delayAction = buildBroadcastAction(
             action = AlarmReceiver.ACTION_DELAY,
             payload = payload,
             extraMinutes = defaultDelayMinutes,
-            salt = 81
+            salt = 83
         )
         val skipAction = buildBroadcastAction(
             action = AlarmReceiver.ACTION_SKIP,
             payload = payload,
             extraMinutes = null,
-            salt = 82
+            salt = 84
+        )
+        val accentColor = LiveIslandFormatter.priorityAccentArgb(
+            tier = payload.priorityTier,
+            fallbackAccentArgb = payload.accentColorArgb
         )
 
         val notification = buildPromotedLiveNotification(
@@ -347,9 +387,12 @@ class LiveIslandManager @Inject constructor(
             subtitle = subtitle,
             shortChip = shortChip,
             triggerEpochMs = triggerEpochMs,
-            useCountdownChronometer = true,
-            progressPercent = LiveIslandFormatter.computeProgressPercent(minutesUntil, 30L),
-            accentColorArgb = payload.accentColorArgb,
+            useCountdownChronometer = minutesUntil <= 180L,
+            progressPercent = LiveIslandFormatter.computeProgressPercent(
+                minutesRemaining = minutesUntil,
+                windowMinutes = leadWindowMinutes.toLong().coerceAtLeast(5L)
+            ),
+            accentColorArgb = accentColor,
             actions = listOf(
                 "Delay +${defaultDelayMinutes}m" to delayAction,
                 "Skip" to skipAction
@@ -359,10 +402,61 @@ class LiveIslandManager @Inject constructor(
         manager.notify(LIVE_CAPSULE_NOTIFICATION_ID, notification)
     }
 
-    /**
-     * Posts a 10-minute live ticking preview capsule so users can immediately test
-     * Origin Island / Hyper Island / Now Bar / Live Alerts from Settings.
-     */
+    fun showSafetyNetPendingCapsule(
+        payload: AlarmTriggerPayload,
+        nextRetriggerEpochMs: Long,
+        attemptCount: Int,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ) {
+        ensureChannel()
+        val minutesUntil = ((nextRetriggerEpochMs - nowEpochMs) / 60_000L).coerceAtLeast(0L)
+        val shortChip = LiveIslandFormatter.safetyNetPendingChipText(minutesUntil)
+        val subtitle = "Confirm required • Re-triggers in ${minutesUntil.coerceAtLeast(1L)}m (Attempt #${attemptCount + 1})"
+
+        val openVerifyIntent = PendingIntent.getActivity(
+            context,
+            (payload.requestCode + 8800) and 0x7FFFFFFF,
+            Intent(context, AlarmRingingActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                payload.writeToIntent(this)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val intervalMin = payload.resolvedPolicy.veryHighConfig?.safetyNetIntervalMinutes ?: 4
+        val notification = buildPromotedLiveNotification(
+            title = "Confirm: ${payload.title}",
+            subtitle = subtitle,
+            shortChip = shortChip,
+            triggerEpochMs = nextRetriggerEpochMs,
+            useCountdownChronometer = true,
+            progressPercent = LiveIslandFormatter.computeProgressPercent(
+                minutesRemaining = minutesUntil,
+                windowMinutes = intervalMin.toLong().coerceAtLeast(2L)
+            ),
+            accentColorArgb = LiveIslandFormatter.VERY_HIGH_ACCENT_ARGB,
+            actions = listOf("Open & Confirm" to openVerifyIntent),
+            contentIntentOverride = openVerifyIntent
+        )
+
+        manager.notify(LIVE_CAPSULE_NOTIFICATION_ID, notification)
+    }
+
+    fun showPreRingCapsule(
+        payload: AlarmTriggerPayload,
+        triggerEpochMs: Long,
+        defaultDelayMinutes: Int = 10
+    ) {
+        showPriorityCountdown(
+            payload = payload,
+            triggerEpochMs = triggerEpochMs,
+            leadWindowMinutes = 30,
+            defaultDelayMinutes = defaultDelayMinutes
+        )
+    }
+
     fun showTestCapsule(accentColorArgb: Long) {
         ensureChannel()
         val triggerEpochMs = System.currentTimeMillis() + 10 * 60_000L
@@ -401,9 +495,11 @@ class LiveIslandManager @Inject constructor(
         useCountdownChronometer: Boolean,
         progressPercent: Int,
         accentColorArgb: Long,
-        actions: List<Pair<String, PendingIntent>>
+        actions: List<Pair<String, PendingIntent>>,
+        contentIntentOverride: PendingIntent? = null
     ): Notification {
-        val openAppPending = PendingIntent.getActivity(
+        val safeChip = shortChip.take(7)
+        val openAppPending = contentIntentOverride ?: PendingIntent.getActivity(
             context,
             LIVE_CAPSULE_NOTIFICATION_ID,
             Intent(context, MainActivity::class.java).apply {
@@ -413,7 +509,6 @@ class LiveIslandManager @Inject constructor(
         )
 
         val notification = if (Build.VERSION.SDK_INT >= 36) {
-            // Native Android 16+ Promoted Ongoing Live Update (Origin Island / Now Bar / Live Alerts / Hyper Island)
             val segment = Notification.ProgressStyle.Segment(100)
                 .setColor(accentColorArgb.toInt())
             val progressStyle = Notification.ProgressStyle()
@@ -427,11 +522,11 @@ class LiveIslandManager @Inject constructor(
                 .setContentText(subtitle)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setOngoing(true) // Strictly required for Android 16 promotion
+                .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(false)
-                .setRequestPromotedOngoing(true) // Promotes into Origin Island / Now Bar / Live Alerts / Pixel Live Updates
-                .setShortCriticalText(shortChip) // <= 7 chars for compact status-bar capsule chip
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(safeChip)
                 .setStyle(progressStyle)
                 .setContentIntent(openAppPending)
 
@@ -451,7 +546,6 @@ class LiveIslandManager @Inject constructor(
 
             builder.build()
         } else {
-            // Android 8–15 graceful fallback with ongoing chronometer + promoted extra flag
             val builder = NotificationCompat.Builder(context, CHANNEL_LIVE_CAPSULE)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title)
@@ -479,15 +573,14 @@ class LiveIslandManager @Inject constructor(
 
             builder.build().apply {
                 extras.putBoolean("android.requestPromotedOngoing", true)
-                extras.putString("android.shortCriticalText", shortChip)
+                extras.putString("android.shortCriticalText", safeChip)
             }
         }
 
-        // Attach Xiaomi HyperOS Focus / Hyper Island JSON payload on Xiaomi/Redmi/POCO devices
         if (deviceInfo.supportsHyperOsFocusExtras) {
             notification.extras.putString(
                 "miui.focus.param",
-                LiveIslandFormatter.buildHyperOsFocusJson(title, subtitle, shortChip)
+                LiveIslandFormatter.buildHyperOsFocusJson(title, subtitle, safeChip)
             )
         }
 

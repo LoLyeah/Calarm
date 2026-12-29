@@ -12,11 +12,25 @@ import dev.calarm.app.domain.model.DayOfWeekMask
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.InstanceOverride
+import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.OverrideType
+import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.SafetyNetPhase
+import dev.calarm.app.domain.model.SafetyNetState
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.TriggerKind
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.domain.scheduler.ExistingTriggerRecord
+import dev.calarm.app.domain.scheduler.PlannedTrigger
+import kotlinx.serialization.json.Json
 import java.time.LocalDate
+
+private val entityJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    isLenient = true
+}
 
 @Entity(tableName = "alarm_templates")
 data class AlarmTemplateEntity(
@@ -65,7 +79,10 @@ data class TemplateItemEntity(
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,
     val dismissChallenge: String,
-    val preNotifyMinutes: Int
+    val preNotifyMinutes: Int,
+    val priorityTier: String = PriorityTier.HIGH.name,
+    val useGlobalTierDefaults: Boolean = true,
+    val overridesJson: String? = null
 )
 
 @Entity(
@@ -106,6 +123,52 @@ data class InstanceOverrideEntity(
     val adjustedTriggerEpochMs: Long?,
     val delayMinutes: Int,
     val snoozeCountUsed: Int
+)
+
+@Entity(
+    tableName = "active_safety_nets",
+    foreignKeys = [
+        ForeignKey(
+            entity = TemplateItemEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["templateItemId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["templateItemId"], name = "index_active_safety_nets_templateItemId"),
+        Index(value = ["nextRetriggerEpochMs"], name = "index_active_safety_nets_nextRetriggerEpochMs")
+    ]
+)
+data class SafetyNetEntity(
+    @PrimaryKey val instanceKey: String,
+    val templateItemId: String,
+    val scheduledDateIso: String,
+    val phase: String,
+    val attemptCount: Int,
+    val nextRetriggerEpochMs: Long?,
+    val lastTriggeredEpochMs: Long,
+    val acknowledgedAtEpochMs: Long?,
+    val confirmationAction: String?,
+    val payloadSnapshotJson: String
+)
+
+@Entity(
+    tableName = "scheduled_triggers",
+    indices = [
+        Index(value = ["requestCode"], unique = true, name = "index_scheduled_triggers_requestCode"),
+        Index(value = ["instanceKey"], name = "index_scheduled_triggers_instanceKey")
+    ]
+)
+data class ScheduledTriggerEntity(
+    @PrimaryKey val triggerId: String,
+    val requestCode: Int,
+    val instanceKey: String,
+    val triggerKind: String,
+    val slotIndex: Int,
+    val triggerEpochMs: Long,
+    val priorityTier: String,
+    val action: String
 )
 
 data class TemplateWithDetails(
@@ -169,7 +232,12 @@ fun TemplateItemEntity.toDomain(): TemplateItem = TemplateItem(
     snoozeDurationMin = snoozeDurationMin,
     maxSnoozeCount = maxSnoozeCount,
     dismissChallenge = runCatching { DismissChallenge.valueOf(dismissChallenge) }.getOrDefault(DismissChallenge.SLIDE),
-    preNotifyMinutes = preNotifyMinutes
+    preNotifyMinutes = preNotifyMinutes,
+    priorityTier = runCatching { PriorityTier.valueOf(priorityTier) }.getOrDefault(PriorityTier.HIGH),
+    useGlobalTierDefaults = useGlobalTierDefaults,
+    overrides = overridesJson?.takeIf { it.isNotBlank() }?.let { raw ->
+        runCatching { entityJson.decodeFromString(ItemPriorityOverrides.serializer(), raw) }.getOrNull()
+    }
 )
 
 fun TemplateItem.toEntity(): TemplateItemEntity = TemplateItemEntity(
@@ -189,7 +257,10 @@ fun TemplateItem.toEntity(): TemplateItemEntity = TemplateItemEntity(
     snoozeDurationMin = snoozeDurationMin,
     maxSnoozeCount = maxSnoozeCount,
     dismissChallenge = dismissChallenge.name,
-    preNotifyMinutes = preNotifyMinutes
+    preNotifyMinutes = preNotifyMinutes,
+    priorityTier = priorityTier.name,
+    useGlobalTierDefaults = useGlobalTierDefaults,
+    overridesJson = overrides?.let { entityJson.encodeToString(ItemPriorityOverrides.serializer(), it) }
 )
 
 fun InstanceOverrideEntity.toDomain(): InstanceOverride = InstanceOverride(
@@ -210,4 +281,52 @@ fun InstanceOverride.toEntity(): InstanceOverrideEntity = InstanceOverrideEntity
     adjustedTriggerEpochMs = adjustedTriggerEpochMs,
     delayMinutes = delayMinutes,
     snoozeCountUsed = snoozeCountUsed
+)
+
+fun SafetyNetEntity.toDomain(): SafetyNetState = SafetyNetState(
+    instanceKey = instanceKey,
+    templateItemId = templateItemId,
+    scheduledDate = runCatching { LocalDate.parse(scheduledDateIso) }.getOrDefault(LocalDate.now()),
+    phase = runCatching { SafetyNetPhase.valueOf(phase) }.getOrDefault(SafetyNetPhase.IDLE),
+    attemptCount = attemptCount,
+    nextRetriggerEpochMs = nextRetriggerEpochMs,
+    lastTriggeredEpochMs = lastTriggeredEpochMs,
+    acknowledgedAtEpochMs = acknowledgedAtEpochMs,
+    confirmationAction = confirmationAction,
+    payloadSnapshotJson = payloadSnapshotJson
+)
+
+fun SafetyNetState.toEntity(): SafetyNetEntity = SafetyNetEntity(
+    instanceKey = instanceKey,
+    templateItemId = templateItemId,
+    scheduledDateIso = scheduledDate.toString(),
+    phase = phase.name,
+    attemptCount = attemptCount,
+    nextRetriggerEpochMs = nextRetriggerEpochMs,
+    lastTriggeredEpochMs = lastTriggeredEpochMs,
+    acknowledgedAtEpochMs = acknowledgedAtEpochMs,
+    confirmationAction = confirmationAction,
+    payloadSnapshotJson = payloadSnapshotJson
+)
+
+fun ScheduledTriggerEntity.toExistingRecord(): ExistingTriggerRecord = ExistingTriggerRecord(
+    triggerId = triggerId,
+    requestCode = requestCode,
+    instanceKey = instanceKey,
+    triggerKind = runCatching { TriggerKind.valueOf(triggerKind) }.getOrDefault(TriggerKind.MAIN),
+    slotIndex = slotIndex,
+    triggerEpochMs = triggerEpochMs,
+    priorityTier = runCatching { PriorityTier.valueOf(priorityTier) }.getOrDefault(PriorityTier.HIGH),
+    action = action
+)
+
+fun PlannedTrigger.toEntity(): ScheduledTriggerEntity = ScheduledTriggerEntity(
+    triggerId = triggerId,
+    requestCode = requestCode,
+    instanceKey = instanceKey,
+    triggerKind = kind.name,
+    slotIndex = slotIndex,
+    triggerEpochMs = triggerEpochMs,
+    priorityTier = priorityTier.name,
+    action = action
 )

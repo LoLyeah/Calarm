@@ -1,11 +1,12 @@
 package dev.calarm.app.ui.ringing
 
-import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -80,6 +81,8 @@ import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.data.prefs.UserPreferencesRepository
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
+import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.policy.SafetyNetStateMachine
 import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
@@ -103,21 +106,33 @@ class AlarmRingingActivity : ComponentActivity() {
     @Inject
     lateinit var prefsRepo: UserPreferencesRepository
 
+    private var currentPayload by mutableStateOf<AlarmTriggerPayload?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureLockScreenDisplay()
 
-        val payload = AlarmTriggerPayload.fromIntent(intent)
+        val initialPayload = AlarmTriggerPayload.fromIntent(intent)
             ?: AlarmRingingService.activeAlarm.value
 
-        if (payload == null) {
+        if (initialPayload == null) {
             finish()
             return
         }
+        currentPayload = initialPayload
 
         setContent {
             val prefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val livePayload by AlarmRingingService.activeAlarm.collectAsStateWithLifecycle()
+            val payload = livePayload ?: currentPayload
+            if (payload == null) {
+                LaunchedEffect(Unit) { finish() }
+                return@setContent
+            }
+
+            BackHandler(enabled = payload.priorityTier == PriorityTier.VERY_HIGH) { }
+
             val hazeState = rememberHazeState()
             val accent = Color(payload.accentColorArgb)
             CalarmTheme(
@@ -133,7 +148,15 @@ class AlarmRingingActivity : ComponentActivity() {
                     payload = payload,
                     prefs = prefs,
                     onDismiss = {
-                        sendActionBroadcast(AlarmReceiver.ACTION_DISMISS, payload)
+                        if (payload.priorityTier == PriorityTier.VERY_HIGH) {
+                            sendActionBroadcast(
+                                action = AlarmReceiver.ACTION_CONFIRM_VERY_HIGH,
+                                payload = payload,
+                                confirmationAction = SafetyNetStateMachine.ACTION_IM_ON_IT
+                            )
+                        } else {
+                            sendActionBroadcast(AlarmReceiver.ACTION_DISMISS, payload)
+                        }
                         finish()
                     },
                     onSnooze = { minutes ->
@@ -145,12 +168,26 @@ class AlarmRingingActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AlarmTriggerPayload.fromIntent(intent)?.let { incoming ->
+            currentPayload = incoming
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val activeTier = AlarmRingingService.activeAlertState.value?.tier ?: currentPayload?.priorityTier
+        if (activeTier == PriorityTier.VERY_HIGH && keyCode in BLOCKED_VOLUME_KEYS) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     private fun configureLockScreenDisplay() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            val km = getSystemService(KeyguardManager::class.java)
-            km?.requestDismissKeyguard(this, null)
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
@@ -165,7 +202,8 @@ class AlarmRingingActivity : ComponentActivity() {
     private fun sendActionBroadcast(
         action: String,
         payload: AlarmTriggerPayload,
-        extraMinutes: Int? = null
+        extraMinutes: Int? = null,
+        confirmationAction: String? = null
     ) {
         val intent = Intent(this, AlarmReceiver::class.java).apply {
             this.action = action
@@ -173,8 +211,19 @@ class AlarmRingingActivity : ComponentActivity() {
             if (extraMinutes != null) {
                 putExtra(AlarmReceiver.EXTRA_MINUTES, extraMinutes)
             }
+            if (confirmationAction != null) {
+                putExtra(AlarmReceiver.EXTRA_CONFIRMATION_ACTION, confirmationAction)
+            }
         }
         sendBroadcast(intent)
+    }
+
+    companion object {
+        private val BLOCKED_VOLUME_KEYS = setOf(
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE
+        )
     }
 }
 
