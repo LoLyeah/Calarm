@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -16,7 +17,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -43,10 +43,15 @@ import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,7 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
@@ -77,6 +84,7 @@ import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.theme.CalarmTheme
 import dev.calarm.app.ui.theme.DynamicAmbientBackground
+import dev.calarm.app.ui.theme.LocalHazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
@@ -157,13 +165,14 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AlarmRingingScreen(
     payload: AlarmTriggerPayload,
     onDismiss: () -> Unit,
     onSnooze: (Int) -> Unit
 ) {
-    val hazeState = dev.calarm.app.ui.theme.LocalHazeState.current
+    val hazeState = LocalHazeState.current
     val accent = Color(payload.accentColorArgb)
     val haptics = LocalHapticFeedback.current
 
@@ -175,17 +184,27 @@ private fun AlarmRingingScreen(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "ringPulse")
-    val haloScale by pulseTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.12f,
+    val motion = rememberInfiniteTransition(label = "ringMotion")
+    val dialScale by motion.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
+            animation = tween(1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "haloScale"
+        label = "dialScale"
+    )
+    val dialRotation by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(28_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dialRotation"
     )
 
+    val expressiveDialShape = MaterialShapes.Cookie12Sided.toShape()
     val canSnooze = payload.maxSnoozeCount == 0 || payload.snoozeCountUsed < payload.maxSnoozeCount
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -203,13 +222,14 @@ private fun AlarmRingingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Template Pill
+            // Top Liquid Glass Badge
             LiquidGlassSurface(
                 shape = RoundedCornerShape(50),
-                tintAlpha = 0.55f
+                tintAlpha = 0.50f,
+                clearGlass = true
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -219,7 +239,7 @@ private fun AlarmRingingScreen(
                             Icons.Rounded.NotificationsActive
                         },
                         contentDescription = null,
-                        tint = accent,
+                        tint = if (payload.alertMode == AlertMode.VIBRATE_ONLY) Color(0xFF4CD4A9) else accent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -234,25 +254,45 @@ private fun AlarmRingingScreen(
                 }
             }
 
-            // Center Pulsing Liquid Glass Clock
+            // Center Material 3 Expressive Cookie12Sided Liquid Glass Dial
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(220.dp)
-                        .scale(haloScale)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.16f))
-                        .border(1.5.dp, accent.copy(alpha = 0.45f), CircleShape)
-                ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(244.dp)
+                            .scale(dialScale)
+                            .rotate(dialRotation)
+                            .clip(expressiveDialShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        accent.copy(alpha = 0.30f),
+                                        Color(0xFFA78BFA).copy(alpha = 0.16f),
+                                        Color(0xFF4CD4A9).copy(alpha = 0.22f)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.5.dp,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.55f),
+                                        accent.copy(alpha = 0.30f),
+                                        Color.White.copy(alpha = 0.35f)
+                                    )
+                                ),
+                                shape = expressiveDialShape
+                            )
+                    )
+
                     Text(
                         text = currentTime.format(DateTimeFormatter.ofPattern("HH:mm")),
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp),
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 68.sp),
                         color = Color.White
                     )
                 }
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(28.dp))
 
                 Text(
                     text = payload.title,
@@ -272,7 +312,7 @@ private fun AlarmRingingScreen(
                 }
             }
 
-            // Bottom Controls: Snooze + Quick Chips + Dismiss Challenge
+            // Bottom Liquid Glass Snooze + Dismiss Controls
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -281,8 +321,8 @@ private fun AlarmRingingScreen(
                 if (canSnooze) {
                     LiquidGlassSurface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(28.dp),
-                        tintAlpha = 0.62f
+                        shape = RoundedCornerShape(30.dp),
+                        tintAlpha = 0.58f
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -296,9 +336,9 @@ private fun AlarmRingingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(54.dp),
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(22.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = accent.copy(alpha = 0.28f),
+                                    containerColor = accent.copy(alpha = 0.32f),
                                     contentColor = Color.White
                                 )
                             ) {
@@ -315,28 +355,19 @@ private fun AlarmRingingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(5, 15, 30).forEach { mins ->
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(Color.White.copy(alpha = 0.09f))
-                                            .border(
-                                                1.dp,
-                                                Color.White.copy(alpha = 0.16f),
-                                                RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSnooze(mins)
-                                            }
-                                            .padding(vertical = 10.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "+${mins}m",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Color.White
+                                    ToggleButton(
+                                        checked = false,
+                                        onCheckedChange = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSnooze(mins)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ToggleButtonDefaults.colors(
+                                            containerColor = Color.White.copy(alpha = 0.10f),
+                                            contentColor = Color.White
                                         )
+                                    ) {
+                                        Text("+${mins}m", style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
                             }
@@ -353,11 +384,11 @@ private fun AlarmRingingScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(60.dp),
-                            shape = RoundedCornerShape(30.dp),
+                                .height(62.dp),
+                            shape = RoundedCornerShape(31.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent,
-                                contentColor = Color(0xFF070A14)
+                                contentColor = Color(0xFF060A14)
                             )
                         ) {
                             Icon(Icons.Rounded.AlarmOff, contentDescription = null)
@@ -410,8 +441,9 @@ private fun SlideToDismissBar(
             .height(68.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat() },
         shape = RoundedCornerShape(34.dp),
-        tintAlpha = 0.65f,
-        borderAlpha = 0.34f
+        tintAlpha = 0.62f,
+        borderAlpha = 0.38f,
+        clearGlass = true
     ) {
         Box(
             modifier = Modifier
@@ -422,7 +454,7 @@ private fun SlideToDismissBar(
             Text(
                 text = "Slide to dismiss",
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White.copy(alpha = (1f - (dragOffsetPx / maxDragPx)).coerceIn(0.2f, 0.85f)),
+                color = Color.White.copy(alpha = (1f - (dragOffsetPx / maxDragPx)).coerceIn(0.2f, 0.88f)),
                 modifier = Modifier.align(Alignment.Center)
             )
 
@@ -450,7 +482,7 @@ private fun SlideToDismissBar(
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = "Slide to dismiss",
-                    tint = Color(0xFF070A14),
+                    tint = Color(0xFF060A14),
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -471,8 +503,8 @@ private fun MathDismissCard(
 
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        tintAlpha = 0.72f
+        shape = RoundedCornerShape(28.dp),
+        tintAlpha = 0.70f
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -508,7 +540,10 @@ private fun MathDismissCard(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF070A14))
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentColor,
+                    contentColor = Color(0xFF060A14)
+                )
             ) {
                 Text("Verify & Dismiss", fontWeight = FontWeight.Bold)
             }

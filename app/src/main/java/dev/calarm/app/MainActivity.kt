@@ -29,6 +29,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreTime
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -355,7 +359,7 @@ private fun CalarmRootApp(
                 }
             }
 
-            // 2. Floating BitChord-Style Mini-Bar + Frosted Glass Navigation Dock
+            // 2. Floating Liquid Glass Next-Up Capsule + Proximity-Merging Navigation Dock
             AnimatedVisibility(
                 visible = !editingTemplate.first,
                 enter = slideInVertically { it } + fadeIn(),
@@ -365,9 +369,14 @@ private fun CalarmRootApp(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val next = state.nextUpcoming
                     if (next != null) {
+                        val minutesUntil = java.time.Duration.between(state.now, next.effectiveTime)
+                            .toMinutes()
+                            .coerceIn(0, 720)
+                        val progress = 1f - (minutesUntil / 720f)
                         NextUpMiniBar(
                             nextInstance = next,
                             countdownText = state.formatCountdown(next),
+                            countdownProgress = progress,
                             formattedTime = state.formatTime(next.effectiveTime),
                             defaultDelayMinutes = state.preferences.defaultQuickDelayMinutes,
                             onQuickDelay = {
@@ -384,7 +393,25 @@ private fun CalarmRootApp(
 
                     FloatingGlassNavBar(
                         selectedTab = selectedTab,
-                        onSelectTab = { selectedTab = it }
+                        onSelectTab = { selectedTab = it },
+                        onQuickAction = when (selectedTab) {
+                            CalarmTab.TEMPLATES -> ({ editingTemplate = true to null })
+                            CalarmTab.TODAY -> state.nextUpcoming?.let { nextUp ->
+                                { delaySheetInstance = nextUp }
+                            }
+                            CalarmTab.CALENDAR -> ({ viewModel.selectCalendarDate(LocalDate.now()) })
+                            CalarmTab.SETTINGS -> null
+                        },
+                        quickActionIcon = when (selectedTab) {
+                            CalarmTab.TODAY -> androidx.compose.material.icons.Icons.Rounded.MoreTime
+                            CalarmTab.CALENDAR -> androidx.compose.material.icons.Icons.Rounded.Today
+                            else -> androidx.compose.material.icons.Icons.Rounded.Add
+                        },
+                        quickActionDescription = when (selectedTab) {
+                            CalarmTab.TODAY -> "Delay next alarm"
+                            CalarmTab.CALENDAR -> "Jump to today"
+                            else -> "New template"
+                        }
                     )
                 }
             }

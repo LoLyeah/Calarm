@@ -25,9 +25,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * BitChord-inspired living ambient glow canvas.
- * Renders smoothly drifting radial light orbs tinted by the active day template's accent color,
- * giving Liquid Glass surfaces rich luminous gradients to blur and refract.
+ * Luminous Liquid Aura backdrop designed to refract through Liquid Glass surfaces.
+ * Shifts smoothly with the active day template's accent hue using expressive spring physics.
  */
 @Composable
 fun DynamicAmbientBackground(
@@ -40,90 +39,99 @@ fun DynamicAmbientBackground(
         animationSpec = spring(stiffness = Spring.StiffnessVeryLow),
         label = "primaryGlow"
     )
-    val secondaryGlow by animateColorAsState(
-        targetValue = lerp(accentColor, Color(0xFF9E6BFF), 0.55f),
+    val harmonicGlow by animateColorAsState(
+        targetValue = lerp(accentColor, Color(0xFFA78BFA), 0.52f),
         animationSpec = spring(stiffness = Spring.StiffnessVeryLow),
-        label = "secondaryGlow"
+        label = "harmonicGlow"
     )
-    val warmAccentGlow by animateColorAsState(
-        targetValue = lerp(accentColor, Color(0xFF38D6B4), 0.6f),
+    val causticGlow by animateColorAsState(
+        targetValue = lerp(accentColor, Color(0xFF4CD4A9), 0.65f),
         animationSpec = spring(stiffness = Spring.StiffnessVeryLow),
-        label = "warmGlow"
+        label = "causticGlow"
     )
 
-    val infinite = rememberInfiniteTransition(label = "ambientOrbit")
+    val infinite = rememberInfiniteTransition(label = "liquidAura")
     val phase by infinite.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
+            animation = tween(durationMillis = 24_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "ambientPhase"
+        label = "auraPhase"
     )
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF080B14))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF090D19),
+                        Color(0xFF060912),
+                        Color(0xFF080C17)
+                    )
+                )
+            )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 
-            // Top-left luminous orb (template primary)
+            // Upper-left luminous liquid light pool
             val orb1 = Offset(
-                x = w * (0.24f + 0.12f * cos(phase)),
-                y = h * (0.14f + 0.06f * sin(phase))
+                x = w * (0.18f + 0.14f * cos(phase)),
+                y = h * (0.11f + 0.05f * sin(phase))
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        primaryGlow.copy(alpha = 0.42f * intensity),
-                        primaryGlow.copy(alpha = 0.14f * intensity),
+                        primaryGlow.copy(alpha = 0.50f * intensity),
+                        primaryGlow.copy(alpha = 0.16f * intensity),
                         Color.Transparent
                     ),
                     center = orb1,
-                    radius = w * 0.92f
+                    radius = w * 0.96f
                 ),
-                radius = w * 0.92f,
+                radius = w * 0.96f,
                 center = orb1
             )
 
-            // Mid-right drifting orb (harmonic violet/secondary)
+            // Center-right refracted prism glow
             val orb2 = Offset(
-                x = w * (0.82f + 0.10f * sin(phase * 0.8f)),
-                y = h * (0.42f + 0.09f * cos(phase * 0.8f))
+                x = w * (0.86f + 0.10f * sin(phase * 0.75f)),
+                y = h * (0.38f + 0.08f * cos(phase * 0.75f))
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        secondaryGlow.copy(alpha = 0.30f * intensity),
-                        secondaryGlow.copy(alpha = 0.08f * intensity),
+                        harmonicGlow.copy(alpha = 0.36f * intensity),
+                        harmonicGlow.copy(alpha = 0.10f * intensity),
                         Color.Transparent
                     ),
                     center = orb2,
-                    radius = w * 0.85f
+                    radius = w * 0.88f
                 ),
-                radius = w * 0.85f,
+                radius = w * 0.88f,
                 center = orb2
             )
 
-            // Bottom ambient glow (subtle reflection behind the floating nav bar & mini-bar)
+            // Lower caustic horizon pool feeding the floating Liquid Glass dock
             val orb3 = Offset(
-                x = w * (0.36f + 0.14f * cos(phase + 1.9f)),
-                y = h * (0.88f + 0.05f * sin(phase + 1.9f))
+                x = w * (0.42f + 0.16f * cos(phase + 2.1f)),
+                y = h * (0.90f + 0.04f * sin(phase + 2.1f))
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        warmAccentGlow.copy(alpha = 0.24f * intensity),
+                        causticGlow.copy(alpha = 0.30f * intensity),
+                        causticGlow.copy(alpha = 0.07f * intensity),
                         Color.Transparent
                     ),
                     center = orb3,
-                    radius = w * 0.8f
+                    radius = w * 0.86f
                 ),
-                radius = w * 0.8f,
+                radius = w * 0.86f,
                 center = orb3
             )
         }

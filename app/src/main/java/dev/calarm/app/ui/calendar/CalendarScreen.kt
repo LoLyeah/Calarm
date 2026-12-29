@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.ui.CalarmUiState
+import dev.calarm.app.ui.components.ExpressiveTemplateBadge
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -59,11 +59,11 @@ fun CalendarScreen(
     val month = state.selectedCalendarMonth
     val selectedDate = state.selectedCalendarDate
     val today = state.now.toLocalDate()
-    val bottomClearance = if (state.nextUpcoming != null) 186.dp else 112.dp
+    val bottomClearance = if (state.nextUpcoming != null) 202.dp else 118.dp
 
     val monthCells = remember(month) {
         val firstDay = month.atDay(1)
-        val leadingEmpty = firstDay.dayOfWeek.value - 1 // Monday = 0
+        val leadingEmpty = firstDay.dayOfWeek.value - 1
         val totalDays = month.lengthOfMonth()
         val cells = mutableListOf<LocalDate?>()
         repeat(leadingEmpty) { cells.add(null) }
@@ -78,54 +78,56 @@ fun CalendarScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomClearance),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Direct Month Heading with inline navigation (no eyebrow kicker)
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "SCHEDULE PLANNER",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Template Calendar",
+                    text = month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    tintAlpha = 0.48f,
+                    clearGlass = true
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onSelectMonth(month.minusMonths(1)) },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous month", tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = { onSelectMonth(month.plusMonths(1)) },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next month", tint = Color.White)
+                        }
+                    }
+                }
             }
         }
 
-        // Frosted Glass Month Grid
+        // Liquid Glass Month Grid
         item(key = "month_card") {
             LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                tintAlpha = 0.62f
+                shape = RoundedCornerShape(30.dp),
+                tintAlpha = 0.56f
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { onSelectMonth(month.minusMonths(1)) }) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous month", tint = Color.White)
-                        }
-                        Text(
-                            text = month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White
-                        )
-                        IconButton(onClick = { onSelectMonth(month.plusMonths(1)) }) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next month", tint = Color.White)
-                        }
-                    }
-
-                    // Weekday headers
                     Row(modifier = Modifier.fillMaxWidth()) {
                         DayOfWeek.entries.forEach { day ->
                             Text(
@@ -138,7 +140,6 @@ fun CalendarScreen(
                         }
                     }
 
-                    // Weeks
                     monthCells.forEach { week ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -158,11 +159,11 @@ fun CalendarScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .aspectRatio(0.95f)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(16.dp))
                                             .background(
                                                 when {
-                                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                                                    isToday -> Color.White.copy(alpha = 0.08f)
+                                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+                                                    isToday -> Color.White.copy(alpha = 0.09f)
                                                     else -> Color.Transparent
                                                 }
                                             )
@@ -170,10 +171,10 @@ fun CalendarScreen(
                                                 width = if (isSelected || isToday) 1.dp else 0.dp,
                                                 color = when {
                                                     isSelected -> MaterialTheme.colorScheme.primary
-                                                    isToday -> Color.White.copy(alpha = 0.30f)
+                                                    isToday -> Color.White.copy(alpha = 0.32f)
                                                     else -> Color.Transparent
                                                 },
-                                                shape = RoundedCornerShape(14.dp)
+                                                shape = RoundedCornerShape(16.dp)
                                             )
                                             .clickable { onSelectDate(cellDate) }
                                             .padding(vertical = 4.dp),
@@ -219,7 +220,7 @@ fun CalendarScreen(
                     color = Color.White
                 )
                 Text(
-                    text = "Tap a template below to pin or override this specific date.",
+                    text = "Pin any template to override this specific date.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -229,8 +230,8 @@ fun CalendarScreen(
         item(key = "pin_templates") {
             LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                tintAlpha = 0.56f
+                shape = RoundedCornerShape(28.dp),
+                tintAlpha = 0.54f
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -244,32 +245,32 @@ fun CalendarScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(
-                                    if (isActive) accent.copy(alpha = 0.16f)
+                                    if (isActive) accent.copy(alpha = 0.18f)
                                     else Color.White.copy(alpha = 0.04f)
                                 )
                                 .border(
                                     1.dp,
                                     if (isPinned) accent else Color.White.copy(alpha = 0.10f),
-                                    RoundedCornerShape(16.dp)
+                                    RoundedCornerShape(20.dp)
                                 )
                                 .clickable { onToggleDatePin(tpl.id, selectedDate, !isPinned) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
+                            ExpressiveTemplateBadge(
+                                iconName = tpl.iconName,
+                                accentColor = accent,
+                                size = 34.dp,
+                                iconSize = 17.dp
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(tpl.name, style = MaterialTheme.typography.titleMedium, color = Color.White)
                                 Text(
                                     text = when {
-                                        isPinned -> "Pinned for this date (overrides weekly/daily)"
+                                        isPinned -> "Pinned override for this date"
                                         isActive -> "Active via regular schedule"
                                         else -> "Tap to pin on this date"
                                     },
@@ -289,11 +290,10 @@ fun CalendarScreen(
             }
         }
 
-        // Preview of alarms scheduled on selected date
         if (state.selectedDateInstances.isNotEmpty()) {
             item(key = "preview_title") {
                 Text(
-                    text = "Scheduled Items (${state.selectedDateInstances.size})",
+                    text = "Scheduled (${state.selectedDateInstances.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -302,8 +302,8 @@ fun CalendarScreen(
                 val accent = Color(inst.template.accentColorArgb)
                 LiquidGlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    tintAlpha = 0.52f
+                    shape = RoundedCornerShape(22.dp),
+                    tintAlpha = 0.50f
                 ) {
                     Row(
                         modifier = Modifier

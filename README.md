@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <strong>Calarm</strong> is a free, open-source (<strong>GPL-3.0</strong>) Kotlin Android alarm &amp; reminder app built around <strong>reusable Day Templates</strong>, <strong>JSON &amp; XML import/export</strong>, <strong>vibrate-only alerts</strong>, <strong>quick delay / cascade shifting</strong>, and a <strong>BitChord-inspired Liquid Glass + Material 3 Expressive</strong> interface.
+  <strong>Calarm</strong> is a free, open-source (<strong>GPL-3.0</strong>) Kotlin Android alarm &amp; reminder app built around <strong>reusable Day Templates</strong>, <strong>JSON &amp; XML import/export</strong>, <strong>vibrate-only alerts</strong>, <strong>quick delay / cascade shifting</strong>, and a <strong>Liquid Glass &times; Material 3 Expressive</strong> interface.
 </p>
 
 ## Screenshots
@@ -40,8 +40,8 @@
 - **Quick Delay & Cascade Template Shift**:
   - Expressive **Delay** split-button (`+5m`, `+10m`, `+15m`, `+30m`, `+1h`, or custom) on every card, pre-ring notification, and the floating **Next Up** mini-bar.
   - **Cascade Shift**: Shift the remaining items in today's template together when your morning starts late.
-- **BitChord-Inspired Liquid Glass + Material 3 Expressive UI**:
-  - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`), and **Haze (`2.3.0` `haze-glass` + `haze-blur`)** over a dynamic template-tinted ambient glow canvas.
+- **Liquid Glass × Material 3 Expressive UI**:
+  - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer` proximity-merging liquid glass)** over a dynamic template-tinted aura backdrop.
   - Configurable blur quality (*Liquid Glass*, *Soft Blur*, *Solid Material*) in Settings.
 
 ## Building from Source

@@ -31,56 +31,56 @@ val LocalHazeState = compositionLocalOf<HazeState> {
 val LocalBlurQuality = compositionLocalOf { BlurQuality.LIQUID_GLASS }
 
 val CalarmExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(18.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(30.dp),
+    extraLarge = RoundedCornerShape(38.dp)
 )
 
 val CalarmTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 56.sp,
-        lineHeight = 62.sp,
-        letterSpacing = (-1.5).sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 62.sp,
+        lineHeight = 66.sp,
+        letterSpacing = (-2.2).sp,
         fontFeatureSettings = "tnum"
     ),
     displayMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
-        fontSize = 40.sp,
-        lineHeight = 46.sp,
-        letterSpacing = (-0.8).sp,
+        fontSize = 44.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-1.2).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.5).sp
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.9).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 26.sp
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp
+        lineHeight = 22.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -91,29 +91,28 @@ val CalarmTypography = Typography(
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
+        fontSize = 13.5.sp,
         lineHeight = 19.sp
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.1.sp
+        lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.25.sp
+        letterSpacing = 0.2.sp
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.35.sp
+        letterSpacing = 0.3.sp
     )
 )
 
@@ -131,35 +130,38 @@ fun CalarmTheme(
         label = "accentColor"
     )
 
-    val secondaryAccent = lerp(animatedAccent, Color(0xFFB388FF), 0.45f)
-    val tertiaryAccent = lerp(animatedAccent, Color(0xFF4CD4A9), 0.5f)
-    val primaryContainer = lerp(Color(0xFF141827), animatedAccent, 0.34f)
-    val surfaceTinted = lerp(Color(0xFF121624), animatedAccent, 0.08f)
+    val secondaryAccent = lerp(animatedAccent, Color(0xFFA78BFA), 0.48f)
+    val tertiaryAccent = lerp(animatedAccent, Color(0xFF4CD4A9), 0.55f)
+    val primaryContainer = lerp(Color(0xFF151C30), animatedAccent, 0.36f)
+    val surfaceTinted = lerp(Color(0xFF121828), animatedAccent, 0.10f)
+    val onSurfaceTinted = lerp(Color(0xFFB8C4E0), animatedAccent, 0.16f)
 
     val colorScheme = darkColorScheme(
         primary = animatedAccent,
-        onPrimary = Color(0xFF070B14),
+        onPrimary = Color(0xFF060A14),
         primaryContainer = primaryContainer,
-        onPrimaryContainer = Color(0xFFF0F4FF),
+        onPrimaryContainer = Color(0xFFF3F6FF),
         secondary = secondaryAccent,
-        onSecondary = Color(0xFF0A0D18),
-        secondaryContainer = lerp(Color(0xFF171B2C), secondaryAccent, 0.25f),
-        onSecondaryContainer = Color(0xFFEAEFFF),
+        onSecondary = Color(0xFF090C16),
+        secondaryContainer = lerp(Color(0xFF181E32), secondaryAccent, 0.28f),
+        onSecondaryContainer = Color(0xFFECF0FF),
         tertiary = tertiaryAccent,
-        onTertiary = Color(0xFF061510),
-        background = Color(0xFF090C15),
-        onBackground = Color(0xFFF3F6FF),
-        surface = Color(0xFF0E121E),
-        onSurface = Color(0xFFF3F6FF),
+        onTertiary = Color(0xFF041711),
+        tertiaryContainer = lerp(Color(0xFF122324), tertiaryAccent, 0.28f),
+        onTertiaryContainer = Color(0xFFD6FFF2),
+        background = Color(0xFF070A12),
+        onBackground = Color(0xFFF5F8FF),
+        surface = Color(0xFF0C101C),
+        onSurface = Color(0xFFF5F8FF),
         surfaceVariant = surfaceTinted,
-        onSurfaceVariant = Color(0xFFB3BDDA),
-        surfaceContainerLowest = Color(0xFF080A12),
-        surfaceContainerLow = Color(0xFF101422),
-        surfaceContainer = Color(0xFF161B2C),
-        surfaceContainerHigh = Color(0xFF1E2438),
-        surfaceContainerHighest = Color(0xFF283049),
-        outline = Color(0xFF3E4868),
-        outlineVariant = Color(0xFF262D44),
+        onSurfaceVariant = onSurfaceTinted,
+        surfaceContainerLowest = Color(0xFF060810),
+        surfaceContainerLow = Color(0xFF0F1424),
+        surfaceContainer = Color(0xFF151C30),
+        surfaceContainerHigh = Color(0xFF1E263E),
+        surfaceContainerHighest = Color(0xFF283250),
+        outline = Color(0xFF424E72),
+        outlineVariant = Color(0xFF28314C),
         error = Color(0xFFFF6E7A),
         onError = Color(0xFF290006)
     )

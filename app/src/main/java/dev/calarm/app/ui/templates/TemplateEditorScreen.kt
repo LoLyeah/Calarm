@@ -39,8 +39,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +51,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
@@ -74,6 +76,7 @@ import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.ui.components.ExpressiveTemplateBadge
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.TemplateVisuals
 import java.time.DayOfWeek
@@ -82,7 +85,11 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3ExpressiveApi::class
+)
 @Composable
 fun TemplateEditorScreen(
     initialTemplate: AlarmTemplate?,
@@ -182,10 +189,10 @@ fun TemplateEditorScreen(
                         onAccentPreviewChange(null)
                         onSave(finalTemplate)
                     },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = accent,
-                        contentColor = Color(0xFF070A14)
+                        contentColor = Color(0xFF060A14)
                     )
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -199,8 +206,8 @@ fun TemplateEditorScreen(
         item(key = "identity") {
             LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                tintAlpha = 0.62f
+                shape = RoundedCornerShape(28.dp),
+                tintAlpha = 0.58f
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -228,7 +235,7 @@ fun TemplateEditorScreen(
                             val selected = swatch == accentColorArgb
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(38.dp)
                                     .clip(CircleShape)
                                     .background(Color(swatch))
                                     .border(
@@ -246,7 +253,7 @@ fun TemplateEditorScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = Color(0xFF070A14),
+                                        tint = Color(0xFF060A14),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -254,31 +261,20 @@ fun TemplateEditorScreen(
                         }
                     }
 
-                    Text("Icon", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(TemplateVisuals.iconChoices) { (key, vec) ->
+                    Text("Shape & icon", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(TemplateVisuals.iconChoices) { (key, _) ->
                             val selected = key == iconName
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (selected) accent.copy(alpha = 0.28f)
-                                        else Color.White.copy(alpha = 0.06f)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (selected) accent else Color.White.copy(alpha = 0.14f),
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable { iconName = key },
-                                contentAlignment = Alignment.Center
+                                    .clickable { iconName = key }
+                                    .padding(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = vec,
-                                    contentDescription = key,
-                                    tint = if (selected) accent else Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(20.dp)
+                                ExpressiveTemplateBadge(
+                                    iconName = key,
+                                    accentColor = if (selected) accent else Color.White.copy(alpha = 0.45f),
+                                    size = 44.dp,
+                                    iconSize = 20.dp
                                 )
                             }
                         }
@@ -287,24 +283,23 @@ fun TemplateEditorScreen(
             }
         }
 
-        // Schedule Activation Card
+        // Schedule Activation Card using Expressive Morphing ToggleButtons
         item(key = "schedule") {
             LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                tintAlpha = 0.62f
+                shape = RoundedCornerShape(28.dp),
+                tintAlpha = 0.58f
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
-                        text = "When this template runs",
+                        text = "Schedule",
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White
                     )
 
-                    // Expressive Connected Segmented Mode Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -315,31 +310,19 @@ fun TemplateEditorScreen(
                             ScheduleType.SPECIFIC_DATES to "Dates",
                             ScheduleType.MANUAL to "Manual"
                         ).forEach { (type, label) ->
-                            val selected = scheduleType == type
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (selected) accent.copy(alpha = 0.28f)
-                                        else Color.White.copy(alpha = 0.06f)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (selected) accent else Color.White.copy(alpha = 0.14f),
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable { scheduleType = type }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            ToggleButton(
+                                checked = scheduleType == type,
+                                onCheckedChange = { scheduleType = type },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                                colors = ToggleButtonDefaults.colors(
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    checkedContainerColor = accent,
+                                    checkedContentColor = Color(0xFF060A14)
                                 )
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -370,26 +353,27 @@ fun TemplateEditorScreen(
                         ScheduleType.WEEKLY -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 DayOfWeek.entries.forEach { day ->
                                     val selected = day in daysOfWeek
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(if (selected) RoundedCornerShape(14.dp) else CircleShape)
-                                            .background(
-                                                if (selected) accent else Color.White.copy(alpha = 0.08f)
-                                            )
-                                            .clickable {
-                                                daysOfWeek = if (selected) daysOfWeek - day else daysOfWeek + day
-                                            },
-                                        contentAlignment = Alignment.Center
+                                    ToggleButton(
+                                        checked = selected,
+                                        onCheckedChange = {
+                                            daysOfWeek = if (selected) daysOfWeek - day else daysOfWeek + day
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(0.dp),
+                                        colors = ToggleButtonDefaults.colors(
+                                            containerColor = Color.White.copy(alpha = 0.08f),
+                                            contentColor = Color.White,
+                                            checkedContainerColor = accent,
+                                            checkedContentColor = Color(0xFF060A14)
+                                        )
                                     ) {
                                         Text(
                                             text = day.name.take(1),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = if (selected) Color(0xFF070A14) else Color.White
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
                                 }
@@ -433,8 +417,8 @@ fun TemplateEditorScreen(
                                         specificDates.sorted().forEach { date ->
                                             Row(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(accent.copy(alpha = 0.22f))
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(accent.copy(alpha = 0.24f))
                                                     .clickable { specificDates = specificDates - date }
                                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
@@ -450,11 +434,10 @@ fun TemplateEditorScreen(
                         }
                     }
 
-                    // Overlay Switch
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(Color.White.copy(alpha = 0.05f))
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -472,7 +455,7 @@ fun TemplateEditorScreen(
                             checked = isOverlay,
                             onCheckedChange = { isOverlay = it },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF070A14),
+                                checkedThumbColor = Color(0xFF060A14),
                                 checkedTrackColor = accent
                             )
                         )
@@ -496,9 +479,9 @@ fun TemplateEditorScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(accent.copy(alpha = 0.24f))
-                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                             .clickable {
                                 editingItem = TemplateItem(
                                     templateId = templateId,
@@ -518,9 +501,9 @@ fun TemplateEditorScreen(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(Color(0xFF4CD4A9).copy(alpha = 0.22f))
-                            .border(1.dp, Color(0xFF4CD4A9).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0xFF4CD4A9).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                             .clickable {
                                 editingItem = TemplateItem(
                                     templateId = templateId,
@@ -548,8 +531,8 @@ fun TemplateEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { editingItem = item },
-                shape = RoundedCornerShape(22.dp),
-                tintAlpha = 0.58f
+                shape = RoundedCornerShape(24.dp),
+                tintAlpha = 0.56f
             ) {
                 Row(
                     modifier = Modifier
@@ -655,7 +638,11 @@ fun TemplateEditorScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3ExpressiveApi::class
+)
 @Composable
 private fun TemplateItemEditorSheet(
     item: TemplateItem,
@@ -684,9 +671,9 @@ private fun TemplateItemEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF13182A),
+        containerColor = Color(0xFF11172A),
         contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -728,25 +715,44 @@ private fun TemplateItemEditorSheet(
                 )
             }
 
-            // Entry Type Toggle
+            // Entry Type ToggleButtons
             item {
                 Text("Type", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = entryType == EntryType.ALARM,
-                        onClick = { entryType = EntryType.ALARM },
-                        leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Full-Screen Alarm") },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accentColor.copy(alpha = 0.28f))
-                    )
-                    FilterChip(
-                        selected = entryType == EntryType.REMINDER,
-                        onClick = { entryType = EntryType.REMINDER },
-                        leadingIcon = { Icon(Icons.Rounded.NotificationsNone, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Gentle Reminder") },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF4CD4A9).copy(alpha = 0.28f))
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ToggleButton(
+                        checked = entryType == EntryType.ALARM,
+                        onCheckedChange = { entryType = EntryType.ALARM },
+                        modifier = Modifier.weight(1f),
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = Color.White.copy(alpha = 0.08f),
+                            contentColor = Color.White,
+                            checkedContainerColor = accentColor,
+                            checkedContentColor = Color(0xFF060A14)
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Alarm")
+                    }
+                    ToggleButton(
+                        checked = entryType == EntryType.REMINDER,
+                        onCheckedChange = { entryType = EntryType.REMINDER },
+                        modifier = Modifier.weight(1f),
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = Color.White.copy(alpha = 0.08f),
+                            contentColor = Color.White,
+                            checkedContainerColor = Color(0xFF4CD4A9),
+                            checkedContentColor = Color(0xFF041711)
+                        )
+                    ) {
+                        Icon(Icons.Rounded.NotificationsNone, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reminder")
+                    }
                 }
             }
 
@@ -760,23 +766,22 @@ private fun TemplateItemEditorSheet(
                         AlertMode.VIBRATE_ONLY to "Vibrate Only",
                         AlertMode.SOUND_ONLY to "Sound Only"
                     ).forEach { (mode, label) ->
-                        FilterChip(
-                            selected = alertMode == mode,
-                            onClick = { alertMode = mode },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = if (mode == AlertMode.VIBRATE_ONLY) {
-                                    Color(0xFF4CD4A9).copy(alpha = 0.28f)
-                                } else {
-                                    accentColor.copy(alpha = 0.28f)
-                                }
+                        ToggleButton(
+                            checked = alertMode == mode,
+                            onCheckedChange = { alertMode = mode },
+                            colors = ToggleButtonDefaults.colors(
+                                containerColor = Color.White.copy(alpha = 0.08f),
+                                contentColor = Color.White,
+                                checkedContainerColor = if (mode == AlertMode.VIBRATE_ONLY) Color(0xFF4CD4A9) else accentColor,
+                                checkedContentColor = Color(0xFF060A14)
                             )
-                        )
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
 
-            // Vibration Pattern
             if (alertMode != AlertMode.SOUND_ONLY) {
                 item {
                     Text("Vibration Pattern", style = MaterialTheme.typography.labelLarge)
@@ -793,7 +798,6 @@ private fun TemplateItemEditorSheet(
                 }
             }
 
-            // Gradual Volume Fade-In
             if (alertMode != AlertMode.VIBRATE_ONLY && entryType == EntryType.ALARM) {
                 item {
                     Row(
@@ -814,7 +818,6 @@ private fun TemplateItemEditorSheet(
                 }
             }
 
-            // Snooze Duration
             item {
                 Text("Snooze duration", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
@@ -829,7 +832,6 @@ private fun TemplateItemEditorSheet(
                 }
             }
 
-            // Pre-Ring Quick Delay Notification
             item {
                 Text("Upcoming pre-notification (with quick Delay)", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
@@ -844,7 +846,6 @@ private fun TemplateItemEditorSheet(
                 }
             }
 
-            // Dismiss Challenge
             if (entryType == EntryType.ALARM) {
                 item {
                     Text("Dismiss style", style = MaterialTheme.typography.labelLarge)
@@ -885,10 +886,10 @@ private fun TemplateItemEditorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = accentColor,
-                        contentColor = Color(0xFF070A14)
+                        contentColor = Color(0xFF060A14)
                     )
                 ) {
                     Text("Save Item", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))

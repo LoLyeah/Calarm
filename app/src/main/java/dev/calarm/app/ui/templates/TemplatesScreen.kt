@@ -1,7 +1,6 @@
 package dev.calarm.app.ui.templates
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,14 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -47,8 +44,9 @@ import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.ui.CalarmUiState
+import dev.calarm.app.ui.components.ExpressiveTemplateBadge
 import dev.calarm.app.ui.components.LiquidGlassSurface
-import dev.calarm.app.ui.components.TemplateVisuals
+import dev.chrisbanes.haze.glass.hazeGlassContainer
 
 @Composable
 fun TemplatesScreen(
@@ -63,13 +61,13 @@ fun TemplatesScreen(
     onOpenImport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bottomClearance = if (state.nextUpcoming != null) 186.dp else 112.dp
+    val bottomClearance = if (state.nextUpcoming != null) 202.dp else 118.dp
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomClearance),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "header") {
@@ -78,56 +76,51 @@ fun TemplatesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "DAY TEMPLATES",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Your Routines",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+                Text(
+                    text = "Templates",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
 
-                // Expressive Create Button
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable(onClick = onCreateTemplate)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "New template",
-                        tint = Color(0xFF070A14),
+                        tint = Color(0xFF060A14),
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = "New",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFF070A14)
+                        color = Color(0xFF060A14)
                     )
                 }
             }
         }
 
-        // Import / Export Quick Glass Strip
+        // Proximity-merging Liquid Glass Import / Export Capsules
         item(key = "transfer_bar") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hazeGlassContainer(mergeDistance = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 LiquidGlassSurface(
                     modifier = Modifier
                         .weight(1f)
                         .clickable(onClick = onOpenImport),
-                    shape = RoundedCornerShape(20.dp),
-                    tintAlpha = 0.58f
+                    shape = RoundedCornerShape(22.dp),
+                    tintAlpha = 0.54f,
+                    clearGlass = true
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -153,8 +146,9 @@ fun TemplatesScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clickable(enabled = state.templates.isNotEmpty(), onClick = onExportAll),
-                    shape = RoundedCornerShape(20.dp),
-                    tintAlpha = 0.58f
+                    shape = RoundedCornerShape(22.dp),
+                    tintAlpha = 0.54f,
+                    clearGlass = true
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -182,7 +176,7 @@ fun TemplatesScreen(
             item(key = "empty") {
                 LiquidGlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(26.dp)
+                    shape = RoundedCornerShape(28.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -239,36 +233,27 @@ private fun TemplateGlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onEdit),
-        shape = RoundedCornerShape(28.dp),
-        tintColor = Color(0xFF141B30),
-        tintAlpha = if (template.isEnabled) 0.64f else 0.42f,
-        borderAlpha = if (template.isEnabled) 0.30f else 0.14f
+        shape = RoundedCornerShape(30.dp),
+        tintColor = Color(0xFF131A2F),
+        tintAlpha = if (template.isEnabled) 0.56f else 0.36f,
+        borderAlpha = if (template.isEnabled) 0.34f else 0.16f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accent.copy(alpha = 0.22f))
-                        .border(1.dp, accent.copy(alpha = 0.50f), RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = TemplateVisuals.iconFor(template.iconName),
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                ExpressiveTemplateBadge(
+                    iconName = template.iconName,
+                    accentColor = accent,
+                    size = 48.dp,
+                    iconSize = 24.dp
+                )
 
                 Spacer(Modifier.width(12.dp))
 
@@ -287,12 +272,12 @@ private fun TemplateGlassCard(
                         if (template.isOverlay) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF4CD4A9).copy(alpha = 0.20f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF4CD4A9).copy(alpha = 0.22f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "OVERLAY",
+                                    text = "Overlay",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFF4CD4A9)
                                 )
@@ -311,7 +296,7 @@ private fun TemplateGlassCard(
                     checked = template.isEnabled,
                     onCheckedChange = onToggle,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF070A14),
+                        checkedThumbColor = Color(0xFF060A14),
                         checkedTrackColor = accent
                     )
                 )
@@ -327,7 +312,6 @@ private fun TemplateGlassCard(
                 )
             }
 
-            // Preview chips of times inside the template
             if (template.items.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -337,9 +321,9 @@ private fun TemplateGlassCard(
                     template.items.take(4).forEach { item ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -368,7 +352,6 @@ private fun TemplateGlassCard(
                 }
             }
 
-            // Footer meta + quick actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

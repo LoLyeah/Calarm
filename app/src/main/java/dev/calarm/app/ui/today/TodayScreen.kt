@@ -23,22 +23,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -46,6 +44,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,8 +68,8 @@ import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.DelaySplitButton
+import dev.calarm.app.ui.components.ExpressiveTemplateBadge
 import dev.calarm.app.ui.components.LiquidGlassSurface
-import dev.calarm.app.ui.components.TemplateVisuals
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -85,31 +86,46 @@ fun TodayScreen(
     onOpenDelaySheet: (ResolvedAlarmInstance) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dateLabel = remember(state.now.toLocalDate()) {
-        state.now.toLocalDate().format(DateTimeFormatter.ofPattern("EEEE, MMM d"))
+    val dayTitle = remember(state.now.toLocalDate()) {
+        state.now.toLocalDate().format(DateTimeFormatter.ofPattern("EEEE"))
     }
-    val bottomClearance = if (state.nextUpcoming != null) 186.dp else 112.dp
+    val datePill = remember(state.now.toLocalDate()) {
+        state.now.toLocalDate().format(DateTimeFormatter.ofPattern("MMM d"))
+    }
+    val bottomClearance = if (state.nextUpcoming != null) 202.dp else 118.dp
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomClearance),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Header
+        // Expressive Display Header (no eyebrow kicker — title leads directly)
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = dateLabel.uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Today's Flow",
+                    text = dayTitle,
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    tintAlpha = 0.48f,
+                    clearGlass = true
+                ) {
+                    Text(
+                        text = datePill,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
             }
         }
 
@@ -118,7 +134,7 @@ fun TodayScreen(
             item(key = "permission_banner") {
                 LiquidGlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     tintColor = Color(0xFF2B1C1E),
                     tintAlpha = 0.72f
                 ) {
@@ -142,37 +158,37 @@ fun TodayScreen(
                                 color = Color.White
                             )
                             Text(
-                                text = "Grant notifications & exact alarms so Calarm rings on time.",
+                                text = "Grant notifications & exact alarms so Calarm fires on time.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         TextButton(onClick = onRequestPermissions) {
-                            Text("Fix", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
+                            Text("Grant", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // Active Templates Ribbon
+        // Active Day Templates Ribbon with Material 3 Expressive Shape Badges
         item(key = "active_templates") {
             if (state.todayTemplates.isEmpty()) {
                 LiquidGlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp)
+                    shape = RoundedCornerShape(28.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "No template scheduled today",
+                            text = "No template active today",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Enable a template in the Templates tab or pin one to today in Calendar.",
+                            text = "Enable a routine in Templates or pin one to today from Calendar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -184,29 +200,22 @@ fun TodayScreen(
                         val accent = Color(tpl.accentColorArgb)
                         LiquidGlassSurface(
                             modifier = Modifier.clickable { onOpenTemplate(tpl.id) },
-                            shape = RoundedCornerShape(20.dp),
-                            tintColor = Color(0xFF151C32),
-                            tintAlpha = 0.64f
+                            shape = RoundedCornerShape(24.dp),
+                            tintColor = Color(0xFF131A2F),
+                            tintAlpha = 0.56f,
+                            clearGlass = true
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.copy(alpha = 0.24f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = TemplateVisuals.iconFor(tpl.iconName),
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                ExpressiveTemplateBadge(
+                                    iconName = tpl.iconName,
+                                    accentColor = accent,
+                                    size = 36.dp,
+                                    iconSize = 18.dp
+                                )
                                 Column {
                                     Text(
                                         text = tpl.name,
@@ -215,7 +224,7 @@ fun TodayScreen(
                                     )
                                     Text(
                                         text = if (tpl.isOverlay) "Overlay • ${tpl.items.count { it.isEnabled }} items"
-                                        else "Active • ${tpl.items.count { it.isEnabled }} items",
+                                        else "${tpl.items.count { it.isEnabled }} scheduled",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = accent
                                     )
@@ -227,7 +236,7 @@ fun TodayScreen(
             }
         }
 
-        // Chronological Timeline Cards
+        // Chronological Timeline
         if (state.todayInstances.isNotEmpty()) {
             items(state.todayInstances, key = { it.instanceKey }) { instance ->
                 val isPast = instance.effectiveTime.isBefore(state.now) && !instance.isSkipped
@@ -273,22 +282,21 @@ private fun TimelineAlarmCard(
             .fillMaxWidth()
             .alpha(cardAlpha)
             .animateContentSize(spring(dampingRatio = Spring.DampingRatioLowBouncy)),
-        shape = RoundedCornerShape(26.dp),
-        tintColor = Color(0xFF141A2E),
-        tintAlpha = 0.60f,
-        borderAlpha = if (instance.isDelayed || instance.isSnoozed) 0.42f else 0.22f
+        shape = RoundedCornerShape(30.dp),
+        tintColor = Color(0xFF12182C),
+        tintAlpha = 0.54f,
+        borderAlpha = if (instance.isDelayed || instance.isSnoozed) 0.46f else 0.26f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Time & Shift Display
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.Bottom,
@@ -308,7 +316,7 @@ private fun TimelineAlarmCard(
                                     textDecoration = TextDecoration.LineThrough
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                modifier = Modifier.padding(bottom = 7.dp)
                             )
                         }
                     }
@@ -344,13 +352,13 @@ private fun TimelineAlarmCard(
                         }
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF070A14),
+                        checkedThumbColor = Color(0xFF060A14),
                         checkedTrackColor = accent
                     )
                 )
             }
 
-            // Badges Row (Type, Vibrate-Only, Template, Delayed/Snoozed/Skipped)
+            // Status Badges
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -371,7 +379,7 @@ private fun TimelineAlarmCard(
                 } else if (instance.item.alertMode == AlertMode.SOUND_ONLY) {
                     StatusPill(
                         text = "Sound Only",
-                        icon = Icons.Rounded.VolumeOff,
+                        icon = Icons.AutoMirrored.Rounded.VolumeOff,
                         color = Color(0xFFFFB74D)
                     )
                 }
@@ -390,14 +398,14 @@ private fun TimelineAlarmCard(
                     )
                 } else if (instance.isSkipped) {
                     StatusPill(
-                        text = "Skipped today",
+                        text = "Skipped",
                         icon = Icons.Rounded.SkipNext,
                         color = Color(0xFFB3BDDA)
                     )
                 }
             }
 
-            // Action Bar: Delay Split Button + Skip / Restore
+            // Material 3 Expressive Split Delay Button + Skip/Reset
             AnimatedVisibility(visible = !isPast || instance.isSkipped || instance.isDelayed) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -419,10 +427,10 @@ private fun TimelineAlarmCard(
                         if (instance.isSkipped || instance.isDelayed || instance.isSnoozed) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.09f))
                                     .clickable(onClick = onRestore)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -443,10 +451,10 @@ private fun TimelineAlarmCard(
                         if (!instance.isSkipped) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.09f))
                                     .clickable(onClick = onSkip)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -473,15 +481,15 @@ private fun TimelineAlarmCard(
 @Composable
 private fun StatusPill(
     text: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     color: Color
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(color.copy(alpha = 0.16f))
-            .border(1.dp, color.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .border(1.dp, color.copy(alpha = 0.34f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -499,7 +507,7 @@ private fun StatusPill(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DelayOptionsSheet(
     instance: ResolvedAlarmInstance,
@@ -515,9 +523,9 @@ fun DelayOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF13182A),
+        containerColor = Color(0xFF11172A),
         contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
             modifier = Modifier
@@ -533,48 +541,51 @@ fun DelayOptionsSheet(
                     color = Color.White
                 )
                 Text(
-                    text = "Currently at $formattedCurrentTime • ${instance.template.name}",
+                    text = "Scheduled at $formattedCurrentTime • ${instance.template.name}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // Quick Delay Chips
+            // Expressive Morphing ToggleButtons for quick delay intervals
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(5, 10, 15, 30, 60).forEach { mins ->
-                    val selected = selectedMinutes == mins
-                    FilterChip(
-                        selected = selected,
-                        onClick = { selectedMinutes = mins },
-                        label = {
-                            Text(if (mins == 60) "+1h" else "+${mins}m")
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accent.copy(alpha = 0.28f),
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
+                    ToggleButton(
+                        checked = selectedMinutes == mins,
+                        onCheckedChange = { selectedMinutes = mins },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = Color.White.copy(alpha = 0.08f),
+                            contentColor = Color.White,
+                            checkedContainerColor = accent,
+                            checkedContentColor = Color(0xFF060A14)
+                        )
+                    ) {
+                        Text(
+                            text = if (mins == 60) "+1h" else "+${mins}m",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
 
-            // Custom fine-tune row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Color.White.copy(alpha = 0.06f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Custom delay", style = MaterialTheme.typography.titleMedium)
+                Text("Custom offset", style = MaterialTheme.typography.titleMedium)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     TextButton(onClick = { selectedMinutes = (selectedMinutes - 5).coerceAtLeast(1) }) {
                         Text("-5m", color = accent, fontWeight = FontWeight.Bold)
@@ -590,13 +601,12 @@ fun DelayOptionsSheet(
                 }
             }
 
-            // Cascade Template Shift Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(accent.copy(alpha = 0.12f))
-                    .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.34f), RoundedCornerShape(22.dp))
                     .clickable { cascadeTemplate = !cascadeTemplate }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -608,7 +618,7 @@ fun DelayOptionsSheet(
                         color = Color.White
                     )
                     Text(
-                        text = "Also push all remaining items in \"${instance.template.name}\" today by +${selectedMinutes}m",
+                        text = "Also shift remaining items in \"${instance.template.name}\" today by +${selectedMinutes}m",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -618,7 +628,7 @@ fun DelayOptionsSheet(
                     checked = cascadeTemplate,
                     onCheckedChange = { cascadeTemplate = it },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF070A14),
+                        checkedThumbColor = Color(0xFF060A14),
                         checkedTrackColor = accent
                     )
                 )
@@ -632,10 +642,10 @@ fun DelayOptionsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accent,
-                    contentColor = Color(0xFF070A14)
+                    contentColor = Color(0xFF060A14)
                 )
             ) {
                 Text(
