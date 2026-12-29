@@ -1,9 +1,22 @@
 # Calarm
 
-**Calarm** is a free, open-source (GPL-3.0) Kotlin Android alarm & reminder app built around **reusable Day Templates**, **JSON & XML import/export**, **vibrate-only alerts**, **quick delay / cascade shifting**, and a **BitChord-inspired Liquid Glass + Material 3 Expressive** interface.
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-6B8AFF.svg)](LICENSE)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF.svg)](https://kotlinlang.org)
+[![Android CI](https://github.com/LoLyeah/Calarm/actions/workflows/android.yml/badge.svg)](https://github.com/LoLyeah/Calarm/actions/workflows/android.yml)
+
+**Calarm** is a free, open-source (**GPL-3.0**) Kotlin Android alarm & reminder app built around **reusable Day Templates**, **JSON & XML import/export**, **vibrate-only alerts**, **quick delay / cascade shifting**, and a **BitChord-inspired Liquid Glass + Material 3 Expressive** interface.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/today.jpg" alt="Today's Flow Timeline" width="215" />
+  <img src="docs/screenshots/templates.jpg" alt="Day Templates & JSON/XML Import/Export" width="215" />
+  <img src="docs/screenshots/calendar.jpg" alt="Template Calendar & Date Pinning" width="215" />
+  <img src="docs/screenshots/ringing.jpg" alt="Full-Screen Liquid Glass Ringing Screen" width="215" />
+</p>
 
 ## Key Features
-- **Day Templates**: Bundle multiple alarms (full-screen wake-up) and reminders (gentle alerts) into reusable routines like *Weekday Flow*, *Exam Day*, *Weekend Recharge*, or *Medication*.
+- **Day Templates**: Bundle multiple alarms (full-screen wake-up) and reminders (gentle alerts) into reusable routines like *Weekday Flow*, *Exam Day*, *Weekend Recharge*, or *Hydrate & Vitamins*.
 - **Flexible Activation Rules**:
   - **Daily** (every day or every *N* days)
   - **Weekly** (custom weekday selection)
@@ -14,13 +27,13 @@
   - Export individual templates or full packs to `.calarm.json` or `.calarm.xml` via Storage Access Framework, Share Sheet, or clipboard.
   - Import with automatic format detection, schema validation, preview dialog, and conflict handling (*Keep Both* or *Replace*).
 - **Vibrate-Only & Custom Alert Profiles**:
-  - Per-item **Sound + Vibrate**, **Vibrate Only** (zero audio, custom vibration waveforms), or **Sound Only**.
+  - Per-item **Sound + Vibrate**, **Vibrate Only** (zero audio, 5 custom vibration waveforms), or **Sound Only**.
   - Gradual volume crescendo, configurable snooze duration + quick snooze chips (`+5m`, `+15m`, `+30m`), and dismiss challenges (*Tap*, *Slide*, *Math*).
 - **Quick Delay & Cascade Template Shift**:
   - Expressive **Delay** split-button (`+5m`, `+10m`, `+15m`, `+30m`, `+1h`, or custom) on every card, pre-ring notification, and the floating **Next Up** mini-bar.
   - **Cascade Shift**: Shift the remaining items in today's template together when your morning starts late.
 - **BitChord-Inspired Liquid Glass + Material 3 Expressive UI**:
-  - Built with Jetpack Compose, **Material 3 Expressive** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`), and **Haze (`haze-glass` + `haze-blur`)** over a dynamic template-tinted ambient glow canvas.
+  - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`), and **Haze (`2.3.0` `haze-glass` + `haze-blur`)** over a dynamic template-tinted ambient glow canvas.
   - Configurable blur quality (*Liquid Glass*, *Soft Blur*, *Solid Material*) in Settings.
 
 ## Building from Source
