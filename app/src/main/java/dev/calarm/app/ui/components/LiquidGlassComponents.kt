@@ -60,6 +60,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SplitButtonDefaults
@@ -68,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -232,9 +234,14 @@ fun LiquidGlassSurface(
     Box(
         modifier = modifier
             .then(effectModifier)
-            .border(width = borderWidth, brush = specularRim, shape = shape),
-        content = content
-    )
+            .border(width = borderWidth, brush = specularRim, shape = shape)
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface
+        ) {
+            content()
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -301,8 +308,8 @@ fun FloatingGlassNavBar(
         LiquidGlassSurface(
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(34.dp),
-            tintAlpha = 0.70f,
-            borderAlpha = 0.34f,
+            tintAlpha = if (isLight) 0.80f else 0.78f,
+            borderAlpha = 0.36f,
             clearGlass = true
         ) {
             Row(

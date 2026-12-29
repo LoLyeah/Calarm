@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
@@ -296,8 +297,12 @@ fun CalarmTheme(
             colorScheme = colorScheme,
             typography = CalarmTypography,
             shapes = CalarmExpressiveShapes,
-            motionScheme = MotionScheme.expressive(),
-            content = content
-        )
+            motionScheme = MotionScheme.expressive()
+        ) {
+            CompositionLocalProvider(
+                LocalContentColor provides colorScheme.onSurface,
+                content = content
+            )
+        }
     }
 }
