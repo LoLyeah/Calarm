@@ -90,6 +90,7 @@ import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ThemePolarity
 import dev.calarm.app.domain.model.TierDefaultProfile
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.service.DeviceIslandInfo
@@ -97,6 +98,7 @@ import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityTierSelector
+import dev.calarm.app.ui.components.VariableVibrationDesigner
 import dev.calarm.app.ui.theme.LocalBottomChromePadding
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
@@ -114,6 +116,8 @@ fun SettingsScreen(
     onRefreshHealth: () -> Unit,
     onUpdateTierDefault: (TierDefaultProfile) -> Unit,
     onPreviewTierAlert: (PriorityTier) -> Unit,
+    onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
+    onRecorderTap: (Float) -> Unit,
     onSetLiveIslandWindow: (LiveIslandWindow) -> Unit,
     onTestLiveIsland: () -> Unit,
     onOpenLiveIslandSettings: () -> Unit,
@@ -385,23 +389,25 @@ fun SettingsScreen(
                             }
                         }
 
-                        if (selectedPriorityTier != PriorityTier.LOW) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Default vibration pattern", style = MaterialTheme.typography.labelLarge)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    VibrationPattern.entries.forEach { pat ->
-                                        FilterChip(
-                                            selected = selectedProfile.vibrationPattern == pat,
-                                            onClick = {
-                                                onUpdateTierDefault(selectedProfile.copy(vibrationPattern = pat))
-                                            },
-                                            label = { Text(pat.displayName) },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        )
-                                    }
-                                }
-                            }
+                        if (selectedPriorityTier != PriorityTier.HIGH || selectedProfile.alertMode != AlertMode.SOUND_ONLY) {
+                            VariableVibrationDesigner(
+                                selectedPattern = selectedProfile.vibrationPattern,
+                                profile = selectedProfile.vibrationProfile,
+                                accentColor = selectedTierColors.accent,
+                                onAccentColor = selectedTierColors.onAccent,
+                                onPatternSelected = { pat ->
+                                    onUpdateTierDefault(selectedProfile.copy(vibrationPattern = pat))
+                                },
+                                onProfileChanged = { updatedProfile ->
+                                    onUpdateTierDefault(selectedProfile.copy(vibrationProfile = updatedProfile))
+                                },
+                                onPreviewPattern = onPreviewVibration,
+                                onRecorderTap = onRecorderTap,
+                                title = "Default vibration pattern"
+                            )
+                        }
 
+                        if (selectedPriorityTier != PriorityTier.LOW) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Default snooze duration", style = MaterialTheme.typography.labelLarge)
                                 FlowRow(

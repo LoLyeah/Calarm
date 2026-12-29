@@ -1,5 +1,6 @@
 package dev.calarm.app.domain.policy
 
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
 import kotlin.math.ceil
@@ -181,13 +182,48 @@ object AlertEscalationCurve {
         stage: Int,
         escalateCadence: Boolean,
         hasAmplitudeControl: Boolean,
-        repeat: Boolean = true
+        repeat: Boolean = true,
+        profile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT
     ): VibrationWaveformSpec {
+        val cleanProfile = profile.sanitized()
+        val rawTimings = if (cleanProfile.hasCustomRhythm) {
+            cleanProfile.customTimingsMs.toLongArray()
+        } else {
+            basePattern.timings.copyOf()
+        }
+        val rawAmps = if (cleanProfile.hasCustomRhythm) {
+            cleanProfile.customAmplitudes.toIntArray()
+        } else {
+            basePattern.amplitudes.copyOf()
+        }
+
+        // Apply variable tempo & intensity scaling
+        val tempo = cleanProfile.tempoScale
+        val intensity = cleanProfile.intensityScale
+        val shapedTimings = LongArray(rawTimings.size) { idx ->
+            val t = rawTimings[idx]
+            when {
+                idx == 0 -> t
+                idx % 2 == 1 -> {
+                    val tempoAdjusted = (t / tempo).roundToInt().toLong()
+                    // On motors without amplitude control, subtly shorten pulse width for lighter intensity
+                    val widthAdjusted = if (hasAmplitudeControl) {
+                        tempoAdjusted
+                    } else {
+                        (tempoAdjusted * (0.55f + 0.45f * intensity)).roundToInt().toLong()
+                    }
+                    widthAdjusted.coerceIn(25L, 1500L)
+                }
+                else -> (t / tempo).roundToInt().toLong().coerceIn(45L, 2000L)
+            }
+        }
+        val shapedAmps = scaleAmplitudes(rawAmps, factor = intensity, minActive = 30)
+
         val repeatIndex = if (repeat) 0 else -1
         if (!escalateCadence) {
             return VibrationWaveformSpec(
-                timings = basePattern.timings.copyOf(),
-                amplitudes = basePattern.amplitudes.copyOf(),
+                timings = shapedTimings,
+                amplitudes = shapedAmps,
                 repeatIndex = repeatIndex,
                 usesAmplitudeControl = hasAmplitudeControl
             )
@@ -196,9 +232,9 @@ object AlertEscalationCurve {
         val clampedStage = stage.coerceIn(0, 2)
         return when (clampedStage) {
             0 -> {
-                val scaledAmps = scaleAmplitudes(basePattern.amplitudes, factor = 0.65f, minActive = 70)
+                val scaledAmps = scaleAmplitudes(shapedAmps, factor = 0.65f, minActive = 65)
                 VibrationWaveformSpec(
-                    timings = basePattern.timings.copyOf(),
+                    timings = shapedTimings,
                     amplitudes = scaledAmps,
                     repeatIndex = repeatIndex,
                     usesAmplitudeControl = hasAmplitudeControl
@@ -206,8 +242,8 @@ object AlertEscalationCurve {
             }
 
             1 -> {
-                val timings = LongArray(basePattern.timings.size) { idx ->
-                    val raw = basePattern.timings[idx]
+                val timings = LongArray(shapedTimings.size) { idx ->
+                    val raw = shapedTimings[idx]
                     when {
                         idx == 0 -> raw
                         idx % 2 == 1 -> {
@@ -217,7 +253,7 @@ object AlertEscalationCurve {
                         else -> (raw * 0.65).roundToInt().toLong().coerceAtLeast(80L)
                     }
                 }
-                val scaledAmps = scaleAmplitudes(basePattern.amplitudes, factor = 0.85f, minActive = 185)
+                val scaledAmps = scaleAmplitudes(shapedAmps, factor = 0.85f, minActive = 185)
                 VibrationWaveformSpec(
                     timings = timings,
                     amplitudes = scaledAmps,

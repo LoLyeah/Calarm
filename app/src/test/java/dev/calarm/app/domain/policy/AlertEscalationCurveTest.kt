@@ -1,5 +1,6 @@
 package dev.calarm.app.domain.policy
 
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
 import org.junit.Assert.assertEquals
@@ -188,5 +189,76 @@ class AlertEscalationCurveTest {
         )
         assertTrue("ERM Stage 1 should lengthen active pulse", ermStage1.timings[1] > ermStage0.timings[1])
         assertTrue("ERM Stage 1 should shorten pause", ermStage1.timings[2] < ermStage0.timings[2])
+    }
+
+    @Test
+    fun `variable vibration profile scales intensity and tempo for amplitude and non-amplitude motors`() {
+        val softSlow = VariableVibrationProfile(intensityScale = 0.40f, tempoScale = 0.70f)
+        val fullBrisk = VariableVibrationProfile(intensityScale = 1.0f, tempoScale = 1.50f)
+
+        val softAmp = AlertEscalationCurve.buildVibrationWaveform(
+            basePattern = VibrationPattern.DOT_DASH,
+            stage = 0,
+            escalateCadence = false,
+            hasAmplitudeControl = true,
+            repeat = false,
+            profile = softSlow
+        )
+        val briskAmp = AlertEscalationCurve.buildVibrationWaveform(
+            basePattern = VibrationPattern.DOT_DASH,
+            stage = 0,
+            escalateCadence = false,
+            hasAmplitudeControl = true,
+            repeat = false,
+            profile = fullBrisk
+        )
+
+        assertTrue("Soft intensity should reduce amplitude", softAmp.amplitudes[1] < briskAmp.amplitudes[1])
+        assertTrue("Calm tempo should lengthen pulses", softAmp.timings[1] > briskAmp.timings[1])
+        assertTrue("Brisk tempo should shorten pauses", briskAmp.timings[2] < softAmp.timings[2])
+        assertEquals(-1, softAmp.repeatIndex)
+
+        val softErm = AlertEscalationCurve.buildVibrationWaveform(
+            basePattern = VibrationPattern.STEADY,
+            stage = 0,
+            escalateCadence = false,
+            hasAmplitudeControl = false,
+            profile = VariableVibrationProfile(intensityScale = 0.35f, tempoScale = 1.0f)
+        )
+        val fullErm = AlertEscalationCurve.buildVibrationWaveform(
+            basePattern = VibrationPattern.STEADY,
+            stage = 0,
+            escalateCadence = false,
+            hasAmplitudeControl = false,
+            profile = VariableVibrationProfile(intensityScale = 1.0f, tempoScale = 1.0f)
+        )
+        assertTrue("Non-amplitude motors should narrow pulse width for softer intensity", softErm.timings[1] < fullErm.timings[1])
+    }
+
+    @Test
+    fun `custom tap rhythm constructs sanitized waveform overriding base pattern`() {
+        val custom = VariableVibrationProfile.fromTapTimestamps(
+            tapTimestampsMs = listOf(1000L, 1220L, 1650L),
+            pulseDurationMs = 65L,
+            intensityScale = 0.80f,
+            tempoScale = 1.0f
+        )
+        assertTrue(custom.hasCustomRhythm)
+        assertEquals(7, custom.customTimingsMs.size) // 0, p1, g1, p2, g2, p3, rest
+        assertEquals(0L, custom.customTimingsMs[0])
+        assertEquals(65L, custom.customTimingsMs[1])
+
+        val spec = AlertEscalationCurve.buildVibrationWaveform(
+            basePattern = VibrationPattern.STEADY,
+            stage = 0,
+            escalateCadence = false,
+            hasAmplitudeControl = true,
+            profile = custom
+        )
+        assertEquals(7, spec.timings.size)
+        assertEquals(7, spec.amplitudes.size)
+        assertEquals(0, spec.amplitudes[0])
+        assertTrue(spec.amplitudes[1] in 30..255)
+        assertTrue(spec.amplitudes[5] >= spec.amplitudes[1])
     }
 }

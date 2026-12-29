@@ -88,6 +88,7 @@ import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
@@ -99,6 +100,7 @@ import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityBadge
 import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.TemplateVisuals
+import dev.calarm.app.ui.components.VariableVibrationDesigner
 import dev.calarm.app.ui.components.formatPreReminderSummary
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
@@ -123,6 +125,8 @@ fun TemplateEditorScreen(
     use24HourClock: Boolean,
     formatHourMinute: (Int, Int) -> String,
     onFixCheck: (DiagnosticCheck) -> Unit,
+    onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
+    onRecorderTap: (Float) -> Unit,
     onAccentPreviewChange: (Long?) -> Unit,
     onSave: (AlarmTemplate) -> Unit,
     onBack: () -> Unit,
@@ -816,6 +820,8 @@ fun TemplateEditorScreen(
             use24HourClock = use24HourClock,
             formatHourMinute = formatHourMinute,
             onFixCheck = onFixCheck,
+            onPreviewVibration = onPreviewVibration,
+            onRecorderTap = onRecorderTap,
             onDismiss = { editingItem = null },
             onSave = { updated ->
                 val synced = updated.withSyncedLegacyFields(prioritySettings)
@@ -844,6 +850,8 @@ private fun TemplateItemEditorSheet(
     use24HourClock: Boolean,
     formatHourMinute: (Int, Int) -> String,
     onFixCheck: (DiagnosticCheck) -> Unit,
+    onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
+    onRecorderTap: (Float) -> Unit,
     onDismiss: () -> Unit,
     onSave: (TemplateItem) -> Unit
 ) {
@@ -875,6 +883,7 @@ private fun TemplateItemEditorSheet(
 
     var alertMode by remember(item) { mutableStateOf(initialPolicy.alertMode) }
     var vibrationPattern by remember(item) { mutableStateOf(initialPolicy.vibrationPattern) }
+    var vibrationProfile by remember(item) { mutableStateOf(initialPolicy.vibrationProfile) }
     var crescendo by remember(item) { mutableStateOf(initialPolicy.crescendoEnabled) }
     var snoozeMin by remember(item) { mutableIntStateOf(initialPolicy.snoozeDurationMin) }
     var dismissChallenge by remember(item) { mutableStateOf(initialPolicy.highDismissChallenge) }
@@ -965,6 +974,7 @@ private fun TemplateItemEditorSheet(
                             }
                             alertMode = nextProfile.alertMode
                             vibrationPattern = nextProfile.vibrationPattern
+                            vibrationProfile = nextProfile.vibrationProfile
                             crescendo = nextProfile.crescendoEnabled
                             snoozeMin = nextProfile.snoozeDurationMin
                             dismissChallenge = nextProfile.highDismissChallenge
@@ -1043,28 +1053,18 @@ private fun TemplateItemEditorSheet(
                 }
             }
 
-            if (priorityTier != PriorityTier.LOW && (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY)) {
+            if (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY) {
                 item(key = "vibration_pattern") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Vibration Pattern",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            VibrationPattern.entries.forEach { pat ->
-                                FilterChip(
-                                    selected = vibrationPattern == pat,
-                                    onClick = { vibrationPattern = pat },
-                                    label = { Text(pat.displayName) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
-                            }
-                        }
-                    }
+                    VariableVibrationDesigner(
+                        selectedPattern = vibrationPattern,
+                        profile = vibrationProfile,
+                        accentColor = tierColors.accent,
+                        onAccentColor = tierColors.onAccent,
+                        onPatternSelected = { vibrationPattern = it },
+                        onProfileChanged = { vibrationProfile = it },
+                        onPreviewPattern = onPreviewVibration,
+                        onRecorderTap = onRecorderTap
+                    )
                 }
             }
 
@@ -1200,6 +1200,12 @@ private fun TemplateItemEditorSheet(
                             null
                         }
                         val customVib = if (vibrationPattern != activeProfile.vibrationPattern) vibrationPattern else null
+                        val cleanVibProfile = vibrationProfile.sanitized()
+                        val customVibProfile = if (cleanVibProfile != activeProfile.vibrationProfile.sanitized()) {
+                            cleanVibProfile
+                        } else {
+                            null
+                        }
                         val customCresc = if (priorityTier == PriorityTier.HIGH && crescendo != activeProfile.crescendoEnabled) {
                             crescendo
                         } else {
@@ -1237,6 +1243,7 @@ private fun TemplateItemEditorSheet(
                         val anyOverride = preOverride != null ||
                             customMode != null ||
                             customVib != null ||
+                            customVibProfile != null ||
                             customCresc != null ||
                             customSnooze != null ||
                             preservedMaxSnooze != null ||
@@ -1248,6 +1255,7 @@ private fun TemplateItemEditorSheet(
                                 preReminders = preOverride,
                                 alertMode = customMode,
                                 vibrationPattern = customVib,
+                                vibrationProfile = customVibProfile,
                                 crescendoEnabled = customCresc,
                                 snoozeDurationMin = customSnooze,
                                 maxSnoozeCount = preservedMaxSnooze,

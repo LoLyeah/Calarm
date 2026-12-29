@@ -12,6 +12,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.AlertEscalationCurve
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ class AlertVibrationController @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private var activePattern: VibrationPattern = VibrationPattern.ESCALATING
+    private var activeProfile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT
     private var activeStage: Int = 0
     private var escalateCadence: Boolean = false
     private var repeatLoop: Boolean = true
@@ -48,13 +50,15 @@ class AlertVibrationController @Inject constructor(
         stage: Int,
         escalateCadence: Boolean,
         repeat: Boolean,
-        scope: CoroutineScope
+        scope: CoroutineScope,
+        profile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT
     ) {
         stop()
         val vibrator = getSystemVibrator() ?: return
         if (!vibrator.hasVibrator()) return
 
         activePattern = pattern
+        activeProfile = profile.sanitized()
         activeStage = stage.coerceIn(0, 2)
         this.escalateCadence = escalateCadence
         repeatLoop = repeat
@@ -137,6 +141,49 @@ class AlertVibrationController @Inject constructor(
         runCatching { getSystemVibrator()?.cancel() }
     }
 
+    /**
+     * Plays a single non-looping haptic signature (used for live pattern previews,
+     * LOW priority subtle reminders, and pre-reminder nudges).
+     */
+    fun playOneShot(
+        pattern: VibrationPattern,
+        profile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT,
+        isAlarmUsage: Boolean = false
+    ) {
+        val vibrator = getSystemVibrator() ?: return
+        if (!vibrator.hasVibrator()) return
+        val hasAmplitude = vibrator.hasAmplitudeControl()
+        val spec = AlertEscalationCurve.buildVibrationWaveform(
+            basePattern = pattern,
+            stage = 0,
+            escalateCadence = false,
+            hasAmplitudeControl = hasAmplitude,
+            repeat = false,
+            profile = profile
+        )
+        val effect = if (spec.usesAmplitudeControl) {
+            VibrationEffect.createWaveform(spec.timings, spec.amplitudes, -1)
+        } else {
+            VibrationEffect.createWaveform(spec.timings, -1)
+        }
+        vibrateEffect(vibrator, effect, isAlarmUsage)
+    }
+
+    /**
+     * Short crisp haptic tap played while recording a custom rhythm pattern.
+     */
+    fun playRecorderTap(intensityScale: Float = 0.85f) {
+        val vibrator = getSystemVibrator() ?: return
+        if (!vibrator.hasVibrator()) return
+        val amp = (210 * intensityScale.coerceIn(0.25f, 1.0f)).toInt().coerceIn(40, 255)
+        val effect = if (vibrator.hasAmplitudeControl()) {
+            VibrationEffect.createOneShot(45L, amp)
+        } else {
+            VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE)
+        }
+        vibrateEffect(vibrator, effect, isAlarmUsage = false)
+    }
+
     private fun applyCurrentWaveform() {
         val vibrator = getSystemVibrator() ?: return
         if (!vibrator.hasVibrator()) return
@@ -147,7 +194,8 @@ class AlertVibrationController @Inject constructor(
             stage = activeStage,
             escalateCadence = escalateCadence,
             hasAmplitudeControl = hasAmplitude,
-            repeat = repeatLoop
+            repeat = repeatLoop,
+            profile = activeProfile
         )
 
         val effect = if (spec.usesAmplitudeControl) {
@@ -156,16 +204,26 @@ class AlertVibrationController @Inject constructor(
             VibrationEffect.createWaveform(spec.timings, spec.repeatIndex)
         }
 
+        vibrateEffect(vibrator, effect, isAlarmUsage = true)
+    }
+
+    private fun vibrateEffect(vibrator: Vibrator, effect: VibrationEffect, isAlarmUsage: Boolean) {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val attrs = VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .setUsage(
+                        if (isAlarmUsage) VibrationAttributes.USAGE_ALARM
+                        else VibrationAttributes.USAGE_NOTIFICATION
+                    )
                     .build()
                 vibrator.vibrate(effect, attrs)
             } else {
                 @Suppress("DEPRECATION")
                 val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setUsage(
+                        if (isAlarmUsage) AudioAttributes.USAGE_ALARM
+                        else AudioAttributes.USAGE_NOTIFICATION
+                    )
                     .build()
                 @Suppress("DEPRECATION")
                 vibrator.vibrate(effect, attrs)

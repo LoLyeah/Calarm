@@ -73,6 +73,7 @@ import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
 import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.ui.CalarmUiState
@@ -80,6 +81,7 @@ import dev.calarm.app.ui.components.CompactTimeSelector
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityTierSelector
+import dev.calarm.app.ui.components.VariableVibrationDesigner
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalReducedMotion
 import java.time.Duration
@@ -104,6 +106,8 @@ fun QuickScheduleSheet(
     initialDate: LocalDate = LocalDate.now(),
     onDismiss: () -> Unit,
     onFixPermission: (DiagnosticCheck) -> Unit,
+    onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
+    onRecorderTap: (Float) -> Unit,
     onCreate: (
         title: String,
         hour: Int,
@@ -174,6 +178,7 @@ fun QuickScheduleSheet(
     var showMoreOptions by remember { mutableStateOf(false) }
     var customAlertMode by remember { mutableStateOf<AlertMode?>(null) }
     var customVibration by remember { mutableStateOf<VibrationPattern?>(null) }
+    var customVibrationProfile by remember { mutableStateOf<VariableVibrationProfile?>(null) }
     var customSnoozeMin by remember { mutableStateOf<Int?>(null) }
     var customVeryHighDismissal by remember { mutableStateOf<VeryHighDismissalMode?>(null) }
 
@@ -596,19 +601,21 @@ fun QuickScheduleSheet(
                                     }
                                 }
 
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Vibration pattern", style = MaterialTheme.typography.labelLarge)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        val currentVib = customVibration ?: activeProfile.vibrationPattern
-                                        VibrationPattern.entries.forEach { pat ->
-                                            FilterChip(
-                                                selected = currentVib == pat,
-                                                onClick = { customVibration = pat },
-                                                label = { Text(pat.displayName) },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            )
-                                        }
-                                    }
+                                val effectiveAlertMode = customAlertMode ?: activeProfile.alertMode
+                                if (selectedTier != PriorityTier.HIGH || effectiveAlertMode != AlertMode.SOUND_ONLY) {
+                                    val currentVib = customVibration ?: activeProfile.vibrationPattern
+                                    val currentVibProfile = customVibrationProfile ?: activeProfile.vibrationProfile
+                                    VariableVibrationDesigner(
+                                        selectedPattern = currentVib,
+                                        profile = currentVibProfile,
+                                        accentColor = tierColors.accent,
+                                        onAccentColor = tierColors.onAccent,
+                                        onPatternSelected = { customVibration = it },
+                                        onProfileChanged = { customVibrationProfile = it },
+                                        onPreviewPattern = onPreviewVibration,
+                                        onRecorderTap = onRecorderTap,
+                                        title = "Vibration pattern"
+                                    )
                                 }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -672,10 +679,14 @@ fun QuickScheduleSheet(
                         val vhOverride = customVeryHighDismissal?.let { mode ->
                             activeProfile.veryHighConfig.copy(dismissalMode = mode)
                         }
+                        val cleanCustomVibProfile = customVibrationProfile?.sanitized()?.takeIf {
+                            it != activeProfile.vibrationProfile.sanitized()
+                        }
                         val itemOverrides = if (
                             preOverride != null ||
                             customAlertMode != null ||
                             customVibration != null ||
+                            cleanCustomVibProfile != null ||
                             customSnoozeMin != null ||
                             vhOverride != null
                         ) {
@@ -683,6 +694,7 @@ fun QuickScheduleSheet(
                                 preReminders = preOverride,
                                 alertMode = customAlertMode,
                                 vibrationPattern = customVibration,
+                                vibrationProfile = cleanCustomVibProfile,
                                 snoozeDurationMin = customSnoozeMin,
                                 veryHighConfig = vhOverride
                             )

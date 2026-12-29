@@ -75,9 +75,12 @@ import dev.calarm.app.domain.diagnostics.DiagnosticCheckId
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
+import dev.calarm.app.domain.model.VariableVibrationProfile
+import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
+import dev.calarm.app.service.AlertVibrationController
 import dev.calarm.app.service.LiveIslandManager
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.CalarmViewModel
@@ -124,6 +127,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var diagnosticsEngine: ReliabilityDiagnosticsEngine
 
+    @Inject
+    lateinit var vibrationController: AlertVibrationController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -134,6 +140,7 @@ class MainActivity : ComponentActivity() {
                 viewModel = viewModel,
                 liveIslandManager = liveIslandManager,
                 diagnosticsEngine = diagnosticsEngine,
+                vibrationController = vibrationController,
                 onShareExportText = ::shareExportText,
                 onCopyClipboard = ::copyToClipboard
             )
@@ -188,6 +195,7 @@ private fun CalarmRootApp(
     viewModel: CalarmViewModel,
     liveIslandManager: LiveIslandManager,
     diagnosticsEngine: ReliabilityDiagnosticsEngine,
+    vibrationController: AlertVibrationController,
     onShareExportText: (filename: String, mimeType: String, content: String) -> Unit,
     onCopyClipboard: (label: String, text: String) -> Unit
 ) {
@@ -330,6 +338,17 @@ private fun CalarmRootApp(
         viewModel.deleteTemplate(template)
     }
 
+    val handlePreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit = { pattern, profile ->
+        vibrationController.playOneShot(
+            pattern = pattern,
+            profile = profile,
+            isAlarmUsage = false
+        )
+    }
+    val handleRecorderTap: (Float) -> Unit = { intensity ->
+        vibrationController.playRecorderTap(intensityScale = intensity)
+    }
+
     val showNextUpBar = !editingTemplate.first &&
         state.nextUpcoming != null &&
         (selectedTab != CalarmTab.TODAY || !todayHeroVisible)
@@ -406,6 +425,8 @@ private fun CalarmRootApp(
                             use24HourClock = prefs.use24HourClock,
                             formatHourMinute = state::formatHourMinute,
                             onFixCheck = handleFixCheck,
+                            onPreviewVibration = handlePreviewVibration,
+                            onRecorderTap = handleRecorderTap,
                             onAccentPreviewChange = { previewAccentArgb = it },
                             onSave = { tpl ->
                                 previewAccentArgb = null
@@ -486,6 +507,8 @@ private fun CalarmRootApp(
                                         onRefreshHealth = viewModel::refreshSystemHealth,
                                         onUpdateTierDefault = viewModel::updateTierDefault,
                                         onPreviewTierAlert = viewModel::triggerTierTestAlert,
+                                        onPreviewVibration = handlePreviewVibration,
+                                        onRecorderTap = handleRecorderTap,
                                         onSetLiveIslandWindow = viewModel::setLiveIslandWindow,
                                         onTestLiveIsland = {
                                             liveIslandManager.showTestCapsule(state.activeAccentColorArgb)
@@ -631,6 +654,8 @@ private fun CalarmRootApp(
                 initialDate = initialDate,
                 onDismiss = { quickScheduleDate = null },
                 onFixPermission = handleFixCheck,
+                onPreviewVibration = handlePreviewVibration,
+                onRecorderTap = handleRecorderTap,
                 onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze ->
                     viewModel.createQuickSchedule(
                         title = title,

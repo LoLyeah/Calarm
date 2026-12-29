@@ -27,6 +27,7 @@ object EffectiveAlertPolicyResolver {
 
         val rawPreReminders = overrides?.preReminders ?: profile.preReminders
         val vibrationPattern = overrides?.vibrationPattern ?: profile.vibrationPattern
+        val vibrationProfile = (overrides?.vibrationProfile ?: profile.vibrationProfile).sanitized()
         val snoozeMin = (overrides?.snoozeDurationMin ?: profile.snoozeDurationMin).coerceIn(1, 60)
         val maxSnooze = (overrides?.maxSnoozeCount ?: profile.maxSnoozeCount).coerceIn(0, 10)
 
@@ -46,6 +47,7 @@ object EffectiveAlertPolicyResolver {
                     allowDirectNotificationDismiss = true,
                     alertMode = AlertMode.VIBRATE_ONLY,
                     vibrationPattern = vibrationPattern,
+                    vibrationProfile = vibrationProfile,
                     crescendoEnabled = false,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
@@ -73,6 +75,7 @@ object EffectiveAlertPolicyResolver {
                     allowDirectNotificationDismiss = true,
                     alertMode = AlertMode.VIBRATE_ONLY,
                     vibrationPattern = vibrationPattern,
+                    vibrationProfile = vibrationProfile,
                     crescendoEnabled = false,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
@@ -103,6 +106,7 @@ object EffectiveAlertPolicyResolver {
                     allowDirectNotificationDismiss = resolvedChallenge == DismissChallenge.NONE,
                     alertMode = resolvedAlertMode,
                     vibrationPattern = vibrationPattern,
+                    vibrationProfile = vibrationProfile,
                     crescendoEnabled = crescendo && resolvedAlertMode != AlertMode.VIBRATE_ONLY,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
@@ -131,6 +135,7 @@ object EffectiveAlertPolicyResolver {
                     allowDirectNotificationDismiss = false,
                     alertMode = AlertMode.SOUND_AND_VIBRATE,
                     vibrationPattern = vibrationPattern,
+                    vibrationProfile = vibrationProfile,
                     crescendoEnabled = true,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,

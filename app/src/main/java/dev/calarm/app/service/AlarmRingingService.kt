@@ -14,6 +14,7 @@ import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.data.repository.CalarmRepository
 import dev.calarm.app.domain.model.ActiveAlertState
+import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.policy.AlertEscalationCurve
@@ -98,6 +99,13 @@ class AlarmRingingService : Service() {
         if (!policy.usesForegroundService) {
             ensureForegroundIfNeeded()
             notificationHelper.postLowPriorityNotification(payload)
+            if (policy.alertMode != AlertMode.SOUND_ONLY) {
+                vibrationController.playOneShot(
+                    pattern = policy.vibrationPattern,
+                    profile = policy.vibrationProfile,
+                    isAlarmUsage = false
+                )
+            }
             stopEverythingAndSelf()
             return START_NOT_STICKY
         }
@@ -185,7 +193,8 @@ class AlarmRingingService : Service() {
                 stage = initialSample?.stage ?: 0,
                 escalateCadence = escalateVib,
                 repeat = true,
-                scope = scope
+                scope = scope,
+                profile = policy.vibrationProfile
             )
         }
 

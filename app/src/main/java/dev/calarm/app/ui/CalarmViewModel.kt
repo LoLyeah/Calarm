@@ -37,6 +37,7 @@ import dev.calarm.app.domain.transfer.TemplateTransferFormat
 import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
+import dev.calarm.app.service.AlertVibrationController
 import dev.calarm.app.service.NotificationHelper
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
@@ -123,7 +124,8 @@ class CalarmViewModel @Inject constructor(
     private val repository: CalarmRepository,
     private val prefsRepo: UserPreferencesRepository,
     private val diagnosticsEngine: ReliabilityDiagnosticsEngine,
-    private val notificationHelper: NotificationHelper
+    private val notificationHelper: NotificationHelper,
+    private val vibrationController: AlertVibrationController
 ) : ViewModel() {
 
     private val selectedMonth = MutableStateFlow(YearMonth.now())
@@ -330,6 +332,14 @@ class CalarmViewModel @Inject constructor(
 
         if (tier == PriorityTier.LOW) {
             notificationHelper.postLowPriorityNotification(payload)
+            val resolved = payload.resolvedPolicy
+            if (resolved.alertMode != AlertMode.SOUND_ONLY) {
+                vibrationController.playOneShot(
+                    pattern = resolved.vibrationPattern,
+                    profile = resolved.vibrationProfile,
+                    isAlarmUsage = false
+                )
+            }
             showMessage("Posted Low Priority test notification")
             return
         }

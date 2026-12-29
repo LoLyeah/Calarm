@@ -8,6 +8,7 @@ import dev.calarm.app.domain.model.PreReminderConfig
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
@@ -105,6 +106,42 @@ class EffectiveAlertPolicyResolverTest {
         assertEquals(15, policy.snoozeDurationMin)
         assertEquals(listOf(30, 5), policy.preReminders.leadMinutes)
         assertEquals(VibrationPattern.ESCALATING, policy.vibrationPattern)
+    }
+
+    @Test
+    fun `variable vibration profile resolves from tier defaults and per-item overrides including low tier`() {
+        val settings = PrioritySettings()
+        val lowDefault = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Water", hour = 10, minute = 0, priorityTier = PriorityTier.LOW),
+            settings
+        )
+        assertEquals(VibrationPattern.DOUBLE_TAP, lowDefault.vibrationPattern)
+        assertEquals(0.65f, lowDefault.vibrationProfile.intensityScale, 0.001f)
+
+        val customProfile = VariableVibrationProfile.fromTapTimestamps(
+            tapTimestampsMs = listOf(0L, 180L, 480L),
+            intensityScale = 0.50f,
+            tempoScale = 1.25f
+        )
+        val lowCustom = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(
+                templateId = "t",
+                title = "Subtle Tap",
+                hour = 11,
+                minute = 0,
+                priorityTier = PriorityTier.LOW,
+                useGlobalTierDefaults = false,
+                overrides = ItemPriorityOverrides(
+                    vibrationPattern = VibrationPattern.TRIPLE_TICK,
+                    vibrationProfile = customProfile
+                )
+            ),
+            settings
+        )
+        assertEquals(VibrationPattern.TRIPLE_TICK, lowCustom.vibrationPattern)
+        assertTrue(lowCustom.vibrationProfile.hasCustomRhythm)
+        assertEquals(0.50f, lowCustom.vibrationProfile.intensityScale, 0.001f)
+        assertEquals(1.25f, lowCustom.vibrationProfile.tempoScale, 0.001f)
     }
 
     @Test

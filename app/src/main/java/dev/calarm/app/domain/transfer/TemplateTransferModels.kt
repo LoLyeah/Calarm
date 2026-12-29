@@ -10,6 +10,7 @@ import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
@@ -99,6 +100,10 @@ data class ExportedItem(
     val enabled: Boolean = true,
     val alertMode: String = AlertMode.SOUND_AND_VIBRATE.name,
     val vibrationPattern: String = VibrationPattern.ESCALATING.name,
+    val vibrationIntensity: Float? = null,
+    val vibrationTempo: Float? = null,
+    val customVibrationTimings: List<Long>? = null,
+    val customVibrationAmplitudes: List<Int>? = null,
     val ringtoneTitle: String? = null,
     val crescendo: Boolean = true,
     val snoozeMinutes: Int = 10,
@@ -157,6 +162,7 @@ object TemplateTransferMapper {
                 .map { item ->
                     val overrides = if (item.useGlobalTierDefaults) null else item.overrides
                     val overridePre = overrides?.preReminders
+                    val overrideVibProfile = overrides?.vibrationProfile?.sanitized()
                     ExportedItem(
                         title = item.title,
                         note = item.note,
@@ -165,6 +171,10 @@ object TemplateTransferMapper {
                         enabled = item.isEnabled,
                         alertMode = item.alertMode.name,
                         vibrationPattern = item.vibrationPattern.name,
+                        vibrationIntensity = overrideVibProfile?.intensityScale,
+                        vibrationTempo = overrideVibProfile?.tempoScale,
+                        customVibrationTimings = overrideVibProfile?.customTimingsMs?.takeIf { it.isNotEmpty() },
+                        customVibrationAmplitudes = overrideVibProfile?.customAmplitudes?.takeIf { it.isNotEmpty() },
                         ringtoneTitle = item.ringtoneTitle,
                         crescendo = item.crescendoEnabled,
                         snoozeMinutes = item.snoozeDurationMin,
@@ -295,10 +305,14 @@ object TemplateTransferMapper {
                         warnings += "Unknown priorityTier '${expItem.priorityTier}' in '${expItem.title}', defaulted to HIGH."
                     }
                     val profile = defaultSettings.profileFor(resolvedTier)
+                    val hasCustomVibProfile = expItem.vibrationIntensity != null ||
+                        expItem.vibrationTempo != null ||
+                        !expItem.customVibrationTimings.isNullOrEmpty()
                     val hasExplicitV2CustomData = expItem.preReminderMinutes != null ||
                         expItem.liveCountdown != null ||
                         expItem.liveCountdownLeadMinutes != null ||
-                        expItem.veryHighConfig != null
+                        expItem.veryHighConfig != null ||
+                        hasCustomVibProfile
                     resolvedUseGlobalDefaults = expItem.useGlobalTierDefaults && !hasExplicitV2CustomData
 
                     resolvedOverrides = if (!resolvedUseGlobalDefaults) {
@@ -320,11 +334,23 @@ object TemplateTransferMapper {
                             null
                         }
 
+                        val vibProfile = if (hasCustomVibProfile) {
+                            VariableVibrationProfile(
+                                intensityScale = expItem.vibrationIntensity ?: profile.vibrationProfile.intensityScale,
+                                tempoScale = expItem.vibrationTempo ?: profile.vibrationProfile.tempoScale,
+                                customTimingsMs = expItem.customVibrationTimings ?: emptyList(),
+                                customAmplitudes = expItem.customVibrationAmplitudes ?: emptyList()
+                            ).sanitized()
+                        } else {
+                            null
+                        }
+
                         val vhConfig = expItem.veryHighConfig?.toDomain()
                         ItemPriorityOverrides(
                             preReminders = preConfig,
                             alertMode = if (resolvedTier == PriorityTier.HIGH) alertMode else null,
                             vibrationPattern = vibrationPattern,
+                            vibrationProfile = vibProfile,
                             crescendoEnabled = expItem.crescendo,
                             snoozeDurationMin = snoozeMin,
                             maxSnoozeCount = maxSnooze,

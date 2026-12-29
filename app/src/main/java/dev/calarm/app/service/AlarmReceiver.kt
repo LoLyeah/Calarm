@@ -31,6 +31,9 @@ class AlarmReceiver : BroadcastReceiver() {
     @Inject
     lateinit var liveIslandManager: LiveIslandManager
 
+    @Inject
+    lateinit var vibrationController: AlertVibrationController
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val payload = AlarmTriggerPayload.fromIntent(intent)
@@ -58,6 +61,13 @@ class AlarmReceiver : BroadcastReceiver() {
             if (!policy.usesForegroundService) {
                 notificationHelper.ensureChannels()
                 notificationHelper.postLowPriorityNotification(payload)
+                if (policy.alertMode != dev.calarm.app.domain.model.AlertMode.SOUND_ONLY) {
+                    vibrationController.playOneShot(
+                        pattern = policy.vibrationPattern,
+                        profile = policy.vibrationProfile,
+                        isAlarmUsage = false
+                    )
+                }
             } else {
                 dispatchRingingOrQueue(context, payload)
             }
@@ -134,6 +144,17 @@ class AlarmReceiver : BroadcastReceiver() {
         notificationHelper.postPreReminderNotification(payload, payload.preReminderLeadMinutes)
 
         val preConfig = payload.resolvedPolicy.preReminders
+        if (preConfig.subtleVibrate) {
+            val baseProfile = payload.resolvedPolicy.vibrationProfile
+            val softerProfile = baseProfile.copy(
+                intensityScale = (baseProfile.intensityScale * 0.70f).coerceAtLeast(0.25f)
+            )
+            vibrationController.playOneShot(
+                pattern = payload.resolvedPolicy.vibrationPattern,
+                profile = softerProfile,
+                isAlarmUsage = false
+            )
+        }
         if (preConfig.enableLiveCountdown && payload.targetTriggerEpochMs > System.currentTimeMillis()) {
             liveIslandManager.showPriorityCountdown(
                 payload = payload,

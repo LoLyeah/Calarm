@@ -34,9 +34,11 @@
 - **Import & Export (JSON & XML)**:
   - Export individual templates or full packs to `.calarm.json` or `.calarm.xml` via Storage Access Framework, Share Sheet, or clipboard.
   - Import with automatic format detection, schema validation, preview dialog, and conflict handling (*Keep Both* or *Replace*).
-- **Vibrate-Only & Custom Alert Profiles**:
-  - Per-item **Sound + Vibrate**, **Vibrate Only** (zero audio, 5 custom vibration waveforms), or **Sound Only**.
-  - Gradual volume crescendo, configurable snooze duration + quick snooze chips (`+5m`, `+15m`, `+30m`), and dismiss challenges (*Tap*, *Slide*, *Math*).
+- **Variable Vibration Patterns & Tactile Signatures**:
+  - 10 distinct presets grouped into **Subtle & Distinct** (*Soft Tap*, *Double Tap*, *Triple Tick*, *Dot-Dash*, *Breathing*, *Gentle Pulse*) and **Firm & Alarm** (*Heartbeat*, *Steady*, *Escalating*, *Urgent SOS*).
+  - Continuous **Intensity (25%–100%)** and **Tempo (0.6×–1.6×)** sliders with live visual waveform preview and instant **Feel** haptic playback across all 4 priority tiers (including subtle Low-priority reminders & pre-reminder nudges).
+  - **Custom Tap Rhythm Composer**: tap out your own 2–8 tap signature so you recognize alerts in your pocket without looking — fully preserved in JSON & XML exports.
+  - Per-item **Sound + Vibrate**, **Vibrate Only**, or **Sound Only**, plus gradual volume crescendo, configurable snooze, and dismiss challenges.
 - **Quick Delay & Cascade Template Shift**:
   - Expressive **Delay** split-button (`+5m`, `+10m`, `+15m`, `+30m`, `+1h`, or custom) on every card, pre-ring notification, and the floating **Next Up** mini-bar.
   - **Cascade Shift**: Shift the remaining items in today's template together when your morning starts late.

@@ -2,6 +2,7 @@ package dev.calarm.app.data.local
 
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.VibrationPattern
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,8 +53,28 @@ class CalarmMigrationTest {
             )
         )
         assertEquals(PriorityTier.MEDIUM, migrated.priorityTier)
-        assertTrue(migrated.useGlobalTierDefaults)
-        assertNull(migrated.overridesJson)
+        assertFalse(migrated.useGlobalTierDefaults)
+        assertNotNull(migrated.overridesJson)
+        val decoded = json.decodeFromString(ItemPriorityOverrides.serializer(), migrated.overridesJson!!)
+        assertEquals(VibrationPattern.STEADY, decoded.vibrationPattern)
+        assertNull(decoded.veryHighConfig)
+
+        val defaultMatching = LegacyItemMigrationMapper.mapV1Row(
+            LegacyV1ItemRow(
+                id = "m2",
+                entryType = "ALARM",
+                alertMode = "VIBRATE_ONLY",
+                vibrationPattern = "DOT_DASH",
+                crescendoEnabled = false,
+                snoozeDurationMin = 10,
+                maxSnoozeCount = 3,
+                dismissChallenge = "NONE",
+                preNotifyMinutes = 10
+            )
+        )
+        assertEquals(PriorityTier.MEDIUM, defaultMatching.priorityTier)
+        assertTrue(defaultMatching.useGlobalTierDefaults)
+        assertNull(defaultMatching.overridesJson)
     }
 
     @Test

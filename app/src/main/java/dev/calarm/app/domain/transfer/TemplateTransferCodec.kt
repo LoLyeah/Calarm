@@ -5,6 +5,7 @@ import dev.calarm.app.domain.model.PreReminderConfig
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.TierDefaultProfile
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import kotlinx.serialization.json.Json
@@ -63,9 +64,18 @@ object TemplateTransferCodec {
             appendLine("  <priorityDefaults>")
             val profiles = listOf(defaults.low, defaults.medium, defaults.high, defaults.veryHigh)
             for (profile in profiles) {
+                val vp = profile.vibrationProfile.sanitized()
                 append("""    <tierProfile tier="${xmlEsc(profile.tier.name)}" """)
                 append("""alertMode="${xmlEsc(profile.alertMode.name)}" """)
                 append("""vibrationPattern="${xmlEsc(profile.vibrationPattern.name)}" """)
+                append("""vibrationIntensity="${vp.intensityScale}" """)
+                append("""vibrationTempo="${vp.tempoScale}" """)
+                if (vp.hasCustomRhythm) {
+                    append("""customVibrationTimings="${xmlEsc(vp.customTimingsMs.joinToString(","))}" """)
+                    if (vp.customAmplitudes.isNotEmpty()) {
+                        append("""customVibrationAmplitudes="${xmlEsc(vp.customAmplitudes.joinToString(","))}" """)
+                    }
+                }
                 append("""crescendo="${profile.crescendoEnabled}" """)
                 append("""snoozeMinutes="${profile.snoozeDurationMin}" """)
                 append("""maxSnoozes="${profile.maxSnoozeCount}" """)
@@ -115,6 +125,14 @@ object TemplateTransferCodec {
                 append("""enabled="${item.enabled}" """)
                 append("""alertMode="${xmlEsc(item.alertMode)}" """)
                 append("""vibrationPattern="${xmlEsc(item.vibrationPattern)}" """)
+                item.vibrationIntensity?.let { append("""vibrationIntensity="$it" """) }
+                item.vibrationTempo?.let { append("""vibrationTempo="$it" """) }
+                item.customVibrationTimings?.takeIf { it.isNotEmpty() }?.let { timings ->
+                    append("""customVibrationTimings="${xmlEsc(timings.joinToString(","))}" """)
+                }
+                item.customVibrationAmplitudes?.takeIf { it.isNotEmpty() }?.let { amps ->
+                    append("""customVibrationAmplitudes="${xmlEsc(amps.joinToString(","))}" """)
+                }
                 item.ringtoneTitle?.let { append("""ringtoneTitle="${xmlEsc(it)}" """) }
                 append("""crescendo="${item.crescendo}" """)
                 append("""snoozeMinutes="${item.snoozeMinutes}" """)
@@ -208,6 +226,22 @@ object TemplateTransferCodec {
                 } else {
                     null
                 }
+                val customVibrationTimings = if (iEl.hasAttribute("customVibrationTimings")) {
+                    iEl.getAttribute("customVibrationTimings")
+                        .split(",")
+                        .mapNotNull { it.trim().toLongOrNull() }
+                        .takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+                val customVibrationAmplitudes = if (iEl.hasAttribute("customVibrationAmplitudes")) {
+                    iEl.getAttribute("customVibrationAmplitudes")
+                        .split(",")
+                        .mapNotNull { it.trim().toIntOrNull() }
+                        .takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
                 val vhEl = iEl.childElements("veryHigh").firstOrNull()
                 val vhConfig = vhEl?.let { el ->
                     ExportedVeryHighConfig(
@@ -239,6 +273,10 @@ object TemplateTransferCodec {
                     enabled = iEl.attrBool("enabled", true),
                     alertMode = iEl.attrString("alertMode", "SOUND_AND_VIBRATE"),
                     vibrationPattern = iEl.attrString("vibrationPattern", "ESCALATING"),
+                    vibrationIntensity = iEl.attrFloatOrNull("vibrationIntensity"),
+                    vibrationTempo = iEl.attrFloatOrNull("vibrationTempo"),
+                    customVibrationTimings = customVibrationTimings,
+                    customVibrationAmplitudes = customVibrationAmplitudes,
                     ringtoneTitle = iEl.attrStringOrNull("ringtoneTitle"),
                     crescendo = iEl.attrBool("crescendo", true),
                     snoozeMinutes = iEl.attrInt("snoozeMinutes", 10),
@@ -354,6 +392,26 @@ object TemplateTransferCodec {
                     )
                 )
             } ?: fallback.veryHighConfig
+            val tierVibTimings = if (tpEl.hasAttribute("customVibrationTimings")) {
+                tpEl.getAttribute("customVibrationTimings")
+                    .split(",")
+                    .mapNotNull { it.trim().toLongOrNull() }
+            } else {
+                fallback.vibrationProfile.customTimingsMs
+            }
+            val tierVibAmps = if (tpEl.hasAttribute("customVibrationAmplitudes")) {
+                tpEl.getAttribute("customVibrationAmplitudes")
+                    .split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+            } else {
+                fallback.vibrationProfile.customAmplitudes
+            }
+            val tierVibProfile = VariableVibrationProfile(
+                intensityScale = tpEl.attrFloat("vibrationIntensity", fallback.vibrationProfile.intensityScale),
+                tempoScale = tpEl.attrFloat("vibrationTempo", fallback.vibrationProfile.tempoScale),
+                customTimingsMs = tierVibTimings,
+                customAmplitudes = tierVibAmps
+            ).sanitized()
             val profile = TierDefaultProfile(
                 tier = tier,
                 preReminders = preReminders,
@@ -362,6 +420,7 @@ object TemplateTransferCodec {
                     tpEl.attrString("vibrationPattern", fallback.vibrationPattern.name),
                     fallback.vibrationPattern
                 ),
+                vibrationProfile = tierVibProfile,
                 crescendoEnabled = tpEl.attrBool("crescendo", fallback.crescendoEnabled),
                 snoozeDurationMin = tpEl.attrInt("snoozeMinutes", fallback.snoozeDurationMin).coerceIn(1, 60),
                 maxSnoozeCount = tpEl.attrInt("maxSnoozes", fallback.maxSnoozeCount).coerceIn(0, 10),
@@ -418,6 +477,9 @@ object TemplateTransferCodec {
 
     private fun Element.attrFloat(name: String, default: Float): Float =
         if (hasAttribute(name)) getAttribute(name).toFloatOrNull() ?: default else default
+
+    private fun Element.attrFloatOrNull(name: String): Float? =
+        if (hasAttribute(name)) getAttribute(name).toFloatOrNull() else null
 
     private fun Element.attrBool(name: String, default: Boolean): Boolean =
         if (hasAttribute(name)) getAttribute(name).toBooleanStrictOrNull() ?: default else default

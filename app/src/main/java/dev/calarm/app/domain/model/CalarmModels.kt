@@ -31,34 +31,167 @@ enum class AlertMode {
 @Serializable
 enum class VibrationPattern(
     val displayName: String,
+    val description: String,
+    val isSubtle: Boolean,
     val timings: LongArray,
     val amplitudes: IntArray
 ) {
-    STEADY(
-        displayName = "Steady",
-        timings = longArrayOf(0, 600, 400),
-        amplitudes = intArrayOf(0, 220, 0)
+    WHISPER_TAP(
+        displayName = "Soft Tap",
+        description = "Single crisp, discreet tap",
+        isSubtle = true,
+        timings = longArrayOf(0, 45, 780),
+        amplitudes = intArrayOf(0, 95, 0)
+    ),
+    DOUBLE_TAP(
+        displayName = "Double Tap",
+        description = "Two light quick taps",
+        isSubtle = true,
+        timings = longArrayOf(0, 55, 95, 55, 760),
+        amplitudes = intArrayOf(0, 125, 0, 145, 0)
+    ),
+    TRIPLE_TICK(
+        displayName = "Triple Tick",
+        description = "Three crisp watch-like ticks",
+        isSubtle = true,
+        timings = longArrayOf(0, 45, 75, 45, 75, 45, 740),
+        amplitudes = intArrayOf(0, 110, 0, 135, 0, 165, 0)
+    ),
+    DOT_DASH(
+        displayName = "Dot-Dash",
+        description = "Short tap then warm pulse",
+        isSubtle = true,
+        timings = longArrayOf(0, 65, 115, 220, 700),
+        amplitudes = intArrayOf(0, 140, 0, 195, 0)
+    ),
+    BREATHING(
+        displayName = "Breathing",
+        description = "Smooth rising & fading swell",
+        isSubtle = true,
+        timings = longArrayOf(0, 90, 40, 140, 40, 190, 40, 110, 680),
+        amplitudes = intArrayOf(0, 70, 0, 125, 0, 175, 0, 95, 0)
     ),
     PULSE(
         displayName = "Gentle Pulse",
+        description = "Soft two-beat pulse",
+        isSubtle = true,
         timings = longArrayOf(0, 180, 140, 180, 500),
         amplitudes = intArrayOf(0, 150, 0, 180, 0)
     ),
     HEARTBEAT(
         displayName = "Heartbeat",
+        description = "Distinct double thump",
+        isSubtle = false,
         timings = longArrayOf(0, 120, 100, 220, 650),
         amplitudes = intArrayOf(0, 200, 0, 255, 0)
     ),
+    STEADY(
+        displayName = "Steady",
+        description = "Classic rhythmic buzz",
+        isSubtle = false,
+        timings = longArrayOf(0, 600, 400),
+        amplitudes = intArrayOf(0, 220, 0)
+    ),
     ESCALATING(
         displayName = "Escalating",
+        description = "Stepping intensity ramp",
+        isSubtle = false,
         timings = longArrayOf(0, 200, 250, 300, 200, 450, 300),
         amplitudes = intArrayOf(0, 90, 0, 170, 0, 255, 0)
     ),
     SOS(
         displayName = "Urgent SOS",
+        description = "Three short, three long",
+        isSubtle = false,
         timings = longArrayOf(0, 150, 100, 150, 100, 150, 250, 350, 100, 350, 100, 350, 450),
         amplitudes = intArrayOf(0, 230, 0, 230, 0, 230, 0, 255, 0, 255, 0, 255, 0)
     )
+}
+
+/**
+ * Fine-grained variable vibration tuning for subtle yet unmistakable haptic signatures.
+ * Supports scaling amplitude intensity, tempo/cadence, or a user-recorded custom tap rhythm.
+ */
+@Serializable
+data class VariableVibrationProfile(
+    val intensityScale: Float = 1.0f,
+    val tempoScale: Float = 1.0f,
+    val customTimingsMs: List<Long> = emptyList(),
+    val customAmplitudes: List<Int> = emptyList()
+) {
+    val hasCustomRhythm: Boolean
+        get() = customTimingsMs.size >= 2 &&
+            customTimingsMs.withIndex().any { (idx, ms) -> idx % 2 == 1 && ms > 0L }
+
+    val isDefault: Boolean
+        get() = !hasCustomRhythm &&
+            kotlin.math.abs(intensityScale - 1.0f) < 0.01f &&
+            kotlin.math.abs(tempoScale - 1.0f) < 0.01f
+
+    fun sanitized(): VariableVibrationProfile {
+        val cleanIntensity = intensityScale.coerceIn(0.25f, 1.0f)
+        val cleanTempo = tempoScale.coerceIn(0.60f, 1.60f)
+        val cleanTimings = if (customTimingsMs.size >= 2) {
+            customTimingsMs.take(18).mapIndexed { idx, ms ->
+                if (idx == 0) 0L
+                else if (idx % 2 == 1) ms.coerceIn(25L, 1200L)
+                else ms.coerceIn(45L, 1600L)
+            }.let { list ->
+                if (list.size % 2 == 0) list + 550L else list
+            }
+        } else {
+            emptyList()
+        }
+        val cleanAmps = if (cleanTimings.isNotEmpty()) {
+            List(cleanTimings.size) { idx ->
+                if (idx % 2 == 0) 0
+                else (customAmplitudes.getOrNull(idx) ?: 180).coerceIn(40, 255)
+            }
+        } else {
+            emptyList()
+        }
+        return VariableVibrationProfile(
+            intensityScale = cleanIntensity,
+            tempoScale = cleanTempo,
+            customTimingsMs = cleanTimings,
+            customAmplitudes = cleanAmps
+        )
+    }
+
+    companion object {
+        val DEFAULT = VariableVibrationProfile()
+
+        fun fromTapTimestamps(
+            tapTimestampsMs: List<Long>,
+            pulseDurationMs: Long = 65L,
+            intensityScale: Float = 1.0f,
+            tempoScale: Float = 1.0f
+        ): VariableVibrationProfile {
+            if (tapTimestampsMs.isEmpty()) return VariableVibrationProfile(intensityScale, tempoScale)
+            val sorted = tapTimestampsMs.sorted().take(8)
+            val timings = mutableListOf(0L)
+            val amps = mutableListOf(0)
+            for (i in sorted.indices) {
+                timings += pulseDurationMs.coerceIn(35L, 350L)
+                val amp = (145 + (i * 15)).coerceAtMost(245)
+                amps += amp
+                if (i < sorted.lastIndex) {
+                    val rawGap = (sorted[i + 1] - sorted[i] - pulseDurationMs).coerceIn(55L, 1200L)
+                    timings += rawGap
+                    amps += 0
+                } else {
+                    timings += 650L
+                    amps += 0
+                }
+            }
+            return VariableVibrationProfile(
+                intensityScale = intensityScale,
+                tempoScale = tempoScale,
+                customTimingsMs = timings,
+                customAmplitudes = amps
+            ).sanitized()
+        }
+    }
 }
 
 @Serializable
@@ -133,6 +266,7 @@ data class TierDefaultProfile(
         PriorityTier.VERY_HIGH -> AlertMode.SOUND_AND_VIBRATE
     },
     val vibrationPattern: VibrationPattern,
+    val vibrationProfile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT,
     val crescendoEnabled: Boolean,
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,
@@ -146,7 +280,8 @@ data class PrioritySettings(
         tier = PriorityTier.LOW,
         preReminders = PreReminderConfig(leadMinutes = emptyList(), enableLiveCountdown = false),
         alertMode = AlertMode.VIBRATE_ONLY,
-        vibrationPattern = VibrationPattern.PULSE,
+        vibrationPattern = VibrationPattern.DOUBLE_TAP,
+        vibrationProfile = VariableVibrationProfile(intensityScale = 0.65f, tempoScale = 1.0f),
         crescendoEnabled = false,
         snoozeDurationMin = 10,
         maxSnoozeCount = 3,
@@ -156,7 +291,8 @@ data class PrioritySettings(
         tier = PriorityTier.MEDIUM,
         preReminders = PreReminderConfig(leadMinutes = listOf(10), enableLiveCountdown = false),
         alertMode = AlertMode.VIBRATE_ONLY,
-        vibrationPattern = VibrationPattern.STEADY,
+        vibrationPattern = VibrationPattern.DOT_DASH,
+        vibrationProfile = VariableVibrationProfile(intensityScale = 0.85f, tempoScale = 1.0f),
         crescendoEnabled = false,
         snoozeDurationMin = 10,
         maxSnoozeCount = 3,
@@ -208,6 +344,7 @@ data class ItemPriorityOverrides(
     val preReminders: PreReminderConfig? = null,
     val alertMode: AlertMode? = null,
     val vibrationPattern: VibrationPattern? = null,
+    val vibrationProfile: VariableVibrationProfile? = null,
     val crescendoEnabled: Boolean? = null,
     val snoozeDurationMin: Int? = null,
     val maxSnoozeCount: Int? = null,
@@ -226,6 +363,7 @@ data class EffectiveAlertPolicy(
     val allowDirectNotificationDismiss: Boolean,
     val alertMode: AlertMode,
     val vibrationPattern: VibrationPattern,
+    val vibrationProfile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT,
     val crescendoEnabled: Boolean,
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,

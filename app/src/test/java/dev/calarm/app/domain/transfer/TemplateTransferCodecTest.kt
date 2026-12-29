@@ -10,6 +10,7 @@ import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
@@ -348,6 +349,69 @@ class TemplateTransferCodecTest {
             assertEquals("AWAKE", defaults.veryHigh.veryHighConfig.confirmationPhrase)
             assertEquals(3, defaults.veryHigh.veryHighConfig.safetyNetIntervalMinutes)
             assertEquals(8, defaults.veryHigh.veryHighConfig.safetyNetMaxRetriggers)
+        }
+    }
+
+    @Test
+    fun `json and xml round trip preserve variable vibration intensity tempo and custom tap rhythms`() {
+        val customTap = VariableVibrationProfile.fromTapTimestamps(
+            tapTimestampsMs = listOf(100L, 260L, 520L),
+            pulseDurationMs = 65L,
+            intensityScale = 0.55f,
+            tempoScale = 1.25f
+        )
+        val item = TemplateItem(
+            id = "vib_item",
+            templateId = "t_vib",
+            title = "Pocket Cue",
+            hour = 14,
+            minute = 30,
+            priorityTier = PriorityTier.LOW,
+            useGlobalTierDefaults = false,
+            vibrationPattern = VibrationPattern.TRIPLE_TICK,
+            overrides = ItemPriorityOverrides(
+                vibrationPattern = VibrationPattern.TRIPLE_TICK,
+                vibrationProfile = customTap
+            )
+        )
+        val tpl = AlarmTemplate(
+            id = "t_vib",
+            name = "Tactile Cues",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(item)
+        )
+        val base = PrioritySettings()
+        val defaultsWithProfile = base.copy(
+            low = base.low.copy(
+                vibrationPattern = VibrationPattern.BREATHING,
+                vibrationProfile = VariableVibrationProfile(intensityScale = 0.45f, tempoScale = 0.85f)
+            )
+        )
+
+        for (format in listOf(TemplateTransferFormat.JSON, TemplateTransferFormat.XML)) {
+            val encoded = TemplateTransferCodec.export(listOf(tpl), format, defaultsWithProfile)
+            if (format == TemplateTransferFormat.XML) {
+                assertTrue(encoded.contains("""vibrationIntensity="0.55""""))
+                assertTrue(encoded.contains("""vibrationTempo="1.25""""))
+                assertTrue(encoded.contains("customVibrationTimings="))
+            }
+            val parsed = TemplateTransferCodec.parse(encoded)
+            val importedItem = parsed.templates.single().items.single()
+            assertFalse(importedItem.useGlobalTierDefaults)
+            assertEquals(VibrationPattern.TRIPLE_TICK, importedItem.vibrationPattern)
+
+            val importedProfile = importedItem.overrides?.vibrationProfile
+            assertNotNull("Expected vibrationProfile for $format", importedProfile)
+            assertEquals(0.55f, importedProfile!!.intensityScale, 0.001f)
+            assertEquals(1.25f, importedProfile.tempoScale, 0.001f)
+            assertEquals(customTap.customTimingsMs, importedProfile.customTimingsMs)
+            assertEquals(customTap.customAmplitudes, importedProfile.customAmplitudes)
+
+            val importedLowDefault = parsed.priorityDefaults?.low
+            assertNotNull(importedLowDefault)
+            assertEquals(VibrationPattern.BREATHING, importedLowDefault!!.vibrationPattern)
+            assertEquals(0.45f, importedLowDefault.vibrationProfile.intensityScale, 0.001f)
+            assertEquals(0.85f, importedLowDefault.vibrationProfile.tempoScale, 0.001f)
         }
     }
 }
