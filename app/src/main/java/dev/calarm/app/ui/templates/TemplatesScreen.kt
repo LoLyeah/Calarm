@@ -93,14 +93,14 @@ fun TemplatesScreen(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "New template",
-                        tint = Color(0xFF060A14),
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
                         text = "New",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFF060A14)
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
             }
@@ -234,9 +234,8 @@ private fun TemplateGlassCard(
             .fillMaxWidth()
             .clickable(onClick = onEdit),
         shape = RoundedCornerShape(30.dp),
-        tintColor = Color(0xFF131A2F),
-        tintAlpha = if (template.isEnabled) 0.56f else 0.36f,
-        borderAlpha = if (template.isEnabled) 0.34f else 0.16f
+        tintAlpha = if (template.isEnabled) 0.58f else 0.36f,
+        borderAlpha = if (template.isEnabled) 0.32f else 0.16f
     ) {
         Column(
             modifier = Modifier
@@ -322,7 +321,7 @@ private fun TemplateGlassCard(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.09f))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)

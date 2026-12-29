@@ -104,13 +104,13 @@ fun CalendarScreen(
                             onClick = { onSelectMonth(month.minusMonths(1)) },
                             modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous month", tint = Color.White)
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous month", tint = MaterialTheme.colorScheme.onSurface)
                         }
                         IconButton(
                             onClick = { onSelectMonth(month.plusMonths(1)) },
                             modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next month", tint = Color.White)
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next month", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -162,8 +162,8 @@ fun CalendarScreen(
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(
                                                 when {
-                                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
-                                                    isToday -> Color.White.copy(alpha = 0.09f)
+                                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                                    isToday -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                                     else -> Color.Transparent
                                                 }
                                             )
@@ -171,7 +171,7 @@ fun CalendarScreen(
                                                 width = if (isSelected || isToday) 1.dp else 0.dp,
                                                 color = when {
                                                     isSelected -> MaterialTheme.colorScheme.primary
-                                                    isToday -> Color.White.copy(alpha = 0.32f)
+                                                    isToday -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
                                                     else -> Color.Transparent
                                                 },
                                                 shape = RoundedCornerShape(16.dp)
@@ -186,7 +186,7 @@ fun CalendarScreen(
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium
                                             ),
-                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                         )
 
                                         Row(
@@ -217,7 +217,7 @@ fun CalendarScreen(
                 Text(
                     text = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = "Pin any template to override this specific date.",
@@ -247,12 +247,12 @@ fun CalendarScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(
-                                    if (isActive) accent.copy(alpha = 0.18f)
-                                    else Color.White.copy(alpha = 0.04f)
+                                    if (isActive) accent.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
                                 )
                                 .border(
                                     1.dp,
-                                    if (isPinned) accent else Color.White.copy(alpha = 0.10f),
+                                    if (isPinned) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                                     RoundedCornerShape(20.dp)
                                 )
                                 .clickable { onToggleDatePin(tpl.id, selectedDate, !isPinned) }
@@ -267,7 +267,7 @@ fun CalendarScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(tpl.name, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                Text(tpl.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                 Text(
                                     text = when {
                                         isPinned -> "Pinned override for this date"
@@ -318,7 +318,7 @@ fun CalendarScreen(
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(inst.item.title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text(inst.item.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
                                 inst.template.name,
                                 style = MaterialTheme.typography.labelSmall,

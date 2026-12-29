@@ -1,139 +1,173 @@
 package dev.calarm.app.ui.theme
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import androidx.compose.ui.layout.ContentScale
+import dev.calarm.app.domain.model.BackgroundStyle
+import dev.calarm.app.domain.model.GradientPreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
- * Luminous Liquid Aura backdrop designed to refract through Liquid Glass surfaces.
- * Shifts smoothly with the active day template's accent hue using expressive spring physics.
+ * Clean, user-selectable backdrop canvas rendered behind Calarm's Liquid Glass surfaces.
+ * Supports Material 3 Dynamic surfaces, AMOLED Pure Black, Crisp Paper White,
+ * architectural studio gradients, subtle template tonal washes, and custom user wallpapers.
  */
 @Composable
 fun DynamicAmbientBackground(
     accentColor: Color,
     modifier: Modifier = Modifier,
+    backgroundStyle: BackgroundStyle = BackgroundStyle.MATERIAL_DYNAMIC,
+    gradientPreset: GradientPreset = GradientPreset.SLATE_MIST,
+    customWallpaperPath: String? = null,
+    wallpaperDimAlpha: Float = 0.35f,
     intensity: Float = 1f
 ) {
-    val primaryGlow by animateColorAsState(
+    val isLight = LocalIsLightTheme.current
+    val surfaceColor = MaterialTheme.colorScheme.background
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceContainerLow
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = spring(stiffness = Spring.StiffnessVeryLow),
-        label = "primaryGlow"
-    )
-    val harmonicGlow by animateColorAsState(
-        targetValue = lerp(accentColor, Color(0xFFA78BFA), 0.52f),
-        animationSpec = spring(stiffness = Spring.StiffnessVeryLow),
-        label = "harmonicGlow"
-    )
-    val causticGlow by animateColorAsState(
-        targetValue = lerp(accentColor, Color(0xFF4CD4A9), 0.65f),
-        animationSpec = spring(stiffness = Spring.StiffnessVeryLow),
-        label = "causticGlow"
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "backdropAccent"
     )
 
-    val infinite = rememberInfiniteTransition(label = "liquidAura")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 24_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "auraPhase"
-    )
+    when (backgroundStyle) {
+        BackgroundStyle.PURE_BLACK -> {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            )
+        }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF090D19),
-                        Color(0xFF060912),
-                        Color(0xFF080C17)
+        BackgroundStyle.PURE_WHITE -> {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFFFFFFF),
+                                Color(0xFFF4F6FA)
+                            )
+                        )
                     )
-                )
             )
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+        }
 
-            // Upper-left luminous liquid light pool
-            val orb1 = Offset(
-                x = w * (0.18f + 0.14f * cos(phase)),
-                y = h * (0.11f + 0.05f * sin(phase))
+        BackgroundStyle.MATERIAL_DYNAMIC -> {
+            val topTint = lerp(surfaceColor, primaryColor, if (isLight) 0.08f else 0.11f)
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(topTint, surfaceColor, surfaceVariant)
+                        )
+                    )
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryGlow.copy(alpha = 0.50f * intensity),
-                        primaryGlow.copy(alpha = 0.16f * intensity),
-                        Color.Transparent
-                    ),
-                    center = orb1,
-                    radius = w * 0.96f
-                ),
-                radius = w * 0.96f,
-                center = orb1
-            )
+        }
 
-            // Center-right refracted prism glow
-            val orb2 = Offset(
-                x = w * (0.86f + 0.10f * sin(phase * 0.75f)),
-                y = h * (0.38f + 0.08f * cos(phase * 0.75f))
+        BackgroundStyle.GRADIENT -> {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color(gradientPreset.startArgb),
+                                Color(gradientPreset.midArgb),
+                                Color(gradientPreset.endArgb)
+                            )
+                        )
+                    )
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        harmonicGlow.copy(alpha = 0.36f * intensity),
-                        harmonicGlow.copy(alpha = 0.10f * intensity),
-                        Color.Transparent
-                    ),
-                    center = orb2,
-                    radius = w * 0.88f
-                ),
-                radius = w * 0.88f,
-                center = orb2
-            )
+        }
 
-            // Lower caustic horizon pool feeding the floating Liquid Glass dock
-            val orb3 = Offset(
-                x = w * (0.42f + 0.16f * cos(phase + 2.1f)),
-                y = h * (0.90f + 0.04f * sin(phase + 2.1f))
+        BackgroundStyle.TEMPLATE_TONAL -> {
+            val base = if (isLight) Color(0xFFF6F8FC) else Color(0xFF0C1018)
+            val top = lerp(base, animatedAccent, (if (isLight) 0.16f else 0.24f) * intensity.coerceAtMost(1.2f))
+            val mid = lerp(base, animatedAccent, (if (isLight) 0.06f else 0.10f) * intensity.coerceAtMost(1.2f))
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(top, mid, base)
+                        )
+                    )
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        causticGlow.copy(alpha = 0.30f * intensity),
-                        causticGlow.copy(alpha = 0.07f * intensity),
-                        Color.Transparent
-                    ),
-                    center = orb3,
-                    radius = w * 0.86f
-                ),
-                radius = w * 0.86f,
-                center = orb3
-            )
+        }
+
+        BackgroundStyle.CUSTOM_WALLPAPER -> {
+            val wallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, customWallpaperPath) {
+                value = if (customWallpaperPath.isNullOrBlank()) {
+                    null
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val file = File(customWallpaperPath)
+                            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                        }.getOrNull()
+                    }
+                }
+            }
+
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(surfaceColor)
+            ) {
+                if (wallpaperBitmap != null) {
+                    Image(
+                        bitmap = wallpaperBitmap!!,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Clean contrast scrim ensuring text & glass legibility
+                    val scrimBase = if (isLight) Color.White else Color.Black
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(scrimBase.copy(alpha = wallpaperDimAlpha.coerceIn(0f, 0.85f)))
+                    )
+                } else {
+                    // Graceful fallback before user picks an image
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        lerp(surfaceColor, primaryColor, 0.10f),
+                                        surfaceColor
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
         }
     }
 }

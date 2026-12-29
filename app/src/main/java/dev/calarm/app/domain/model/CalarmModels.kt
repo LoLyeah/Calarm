@@ -74,6 +74,35 @@ enum class BlurQuality(val displayName: String, val subtitle: String) {
     SOLID_MATERIAL("Solid Material", "Opaque Material 3 Expressive surfaces (no blur)")
 }
 
+enum class BackgroundStyle(val displayName: String, val subtitle: String) {
+    MATERIAL_DYNAMIC("Material 3", "Clean Material You tonal surface"),
+    PURE_BLACK("AMOLED Black", "True #000000 maximum contrast"),
+    PURE_WHITE("Paper White", "Crisp high-contrast daylight glass"),
+    GRADIENT("Studio Gradient", "Clean full-bleed architectural gradients"),
+    TEMPLATE_TONAL("Template Tint", "Subtle tonal wash from active template"),
+    CUSTOM_WALLPAPER("Custom Wallpaper", "Your own photo refracted behind glass")
+}
+
+enum class GradientPreset(
+    val displayName: String,
+    val startArgb: Long,
+    val midArgb: Long,
+    val endArgb: Long,
+    val isLight: Boolean
+) {
+    SLATE_MIST("Slate Mist", 0xFF0E131D, 0xFF171F2E, 0xFF101520, isLight = false),
+    NORDIC_DAWN("Nordic Dawn", 0xFFEDF2FA, 0xFFE1EAF7, 0xFFF4EFEA, isLight = true),
+    WARM_DUSK("Warm Dusk", 0xFF1B1419, 0xFF2B1F28, 0xFF151721, isLight = false),
+    DEEP_FOREST("Deep Forest", 0xFF0C1714, 0xFF152822, 0xFF0B1214, isLight = false),
+    OCEANIC("Oceanic", 0xFF0A1624, 0xFF132C44, 0xFF0A131F, isLight = false)
+}
+
+enum class ThemePolarity(val displayName: String) {
+    SYSTEM("System"),
+    DARK("Dark"),
+    LIGHT("Light")
+}
+
 data class AlarmTemplate(
     val id: String = UUID.randomUUID().toString(),
     val name: String,

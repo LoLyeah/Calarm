@@ -74,9 +74,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import dev.calarm.app.data.prefs.UserPreferences
+import dev.calarm.app.data.prefs.UserPreferencesRepository
 import dev.calarm.app.domain.model.AlertMode
-import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
@@ -85,16 +87,21 @@ import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.theme.CalarmTheme
 import dev.calarm.app.ui.theme.DynamicAmbientBackground
 import dev.calarm.app.ui.theme.LocalHazeState
+import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
 @AndroidEntryPoint
 class AlarmRingingActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var prefsRepo: UserPreferencesRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,15 +117,21 @@ class AlarmRingingActivity : ComponentActivity() {
         }
 
         setContent {
+            val prefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
             val hazeState = rememberHazeState()
             val accent = Color(payload.accentColorArgb)
             CalarmTheme(
                 accentColor = accent,
-                blurQuality = BlurQuality.LIQUID_GLASS,
+                blurQuality = prefs.blurQuality,
+                backgroundStyle = prefs.backgroundStyle,
+                gradientPreset = prefs.gradientPreset,
+                themePolarity = prefs.themePolarity,
+                wallpaperUseLightText = prefs.wallpaperUseLightText,
                 hazeState = hazeState
             ) {
                 AlarmRingingScreen(
                     payload = payload,
+                    prefs = prefs,
                     onDismiss = {
                         sendActionBroadcast(AlarmReceiver.ACTION_DISMISS, payload)
                         finish()
@@ -169,10 +182,12 @@ class AlarmRingingActivity : ComponentActivity() {
 @Composable
 private fun AlarmRingingScreen(
     payload: AlarmTriggerPayload,
+    prefs: UserPreferences,
     onDismiss: () -> Unit,
     onSnooze: (Int) -> Unit
 ) {
     val hazeState = LocalHazeState.current
+    val isLight = LocalIsLightTheme.current
     val accent = Color(payload.accentColorArgb)
     val haptics = LocalHapticFeedback.current
 
@@ -210,7 +225,11 @@ private fun AlarmRingingScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         DynamicAmbientBackground(
             accentColor = accent,
-            intensity = 1.35f,
+            backgroundStyle = prefs.backgroundStyle,
+            gradientPreset = prefs.gradientPreset,
+            customWallpaperPath = prefs.customWallpaperPath,
+            wallpaperDimAlpha = prefs.wallpaperDimAlpha,
+            intensity = 1.15f,
             modifier = Modifier.hazeSource(hazeState)
         )
 
@@ -288,7 +307,7 @@ private fun AlarmRingingScreen(
                     Text(
                         text = currentTime.format(DateTimeFormatter.ofPattern("HH:mm")),
                         style = MaterialTheme.typography.displayLarge.copy(fontSize = 68.sp),
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 }
 
@@ -297,7 +316,7 @@ private fun AlarmRingingScreen(
                 Text(
                     text = payload.title,
                     style = MaterialTheme.typography.headlineLarge,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
 
@@ -338,8 +357,8 @@ private fun AlarmRingingScreen(
                                     .height(54.dp),
                                 shape = RoundedCornerShape(22.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = accent.copy(alpha = 0.32f),
-                                    contentColor = Color.White
+                                    containerColor = accent.copy(alpha = if (isLight) 0.22f else 0.30f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface
                                 )
                             ) {
                                 Icon(Icons.Rounded.Snooze, contentDescription = null)
@@ -363,8 +382,8 @@ private fun AlarmRingingScreen(
                                         },
                                         modifier = Modifier.weight(1f),
                                         colors = ToggleButtonDefaults.colors(
-                                            containerColor = Color.White.copy(alpha = 0.10f),
-                                            contentColor = Color.White
+                                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                            contentColor = MaterialTheme.colorScheme.onSurface
                                         )
                                     ) {
                                         Text("+${mins}m", style = MaterialTheme.typography.labelLarge)
@@ -454,7 +473,7 @@ private fun SlideToDismissBar(
             Text(
                 text = "Slide to dismiss",
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White.copy(alpha = (1f - (dragOffsetPx / maxDragPx)).coerceIn(0.2f, 0.88f)),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = (1f - (dragOffsetPx / maxDragPx)).coerceIn(0.2f, 0.88f)),
                 modifier = Modifier.align(Alignment.Center)
             )
 

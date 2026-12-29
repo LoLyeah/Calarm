@@ -3,8 +3,11 @@ package dev.calarm.app
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
@@ -37,17 +41,21 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.domain.model.AlarmTemplate
@@ -71,6 +79,7 @@ import dev.calarm.app.ui.templates.TemplateEditorScreen
 import dev.calarm.app.ui.templates.TemplatesScreen
 import dev.calarm.app.ui.theme.CalarmTheme
 import dev.calarm.app.ui.theme.DynamicAmbientBackground
+import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.today.DelayOptionsSheet
 import dev.calarm.app.ui.today.TodayScreen
 import dev.calarm.app.ui.transfer.ExportTemplatesSheet
@@ -78,7 +87,12 @@ import dev.calarm.app.ui.transfer.ImportPreviewDialog
 import dev.calarm.app.ui.transfer.ImportTemplatesSheet
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -186,7 +200,10 @@ private fun CalarmRootApp(
     onCopyClipboard: (label: String, text: String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs = state.preferences
     val hazeState = rememberHazeState()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -197,7 +214,6 @@ private fun CalarmRootApp(
     var exportSheetTemplates by remember { mutableStateOf<List<AlarmTemplate>?>(null) }
     var showImportSheet by remember { mutableStateOf(false) }
 
-    // Pending SAF export state
     var pendingSafExport by remember { mutableStateOf<Pair<TemplateTransferFormat, String>?>(null) }
 
     var hasNotifPerm by remember {
@@ -252,6 +268,21 @@ private fun CalarmRootApp(
         }
     }
 
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = saveWallpaperLocally(context, uri)
+                if (saved != null) {
+                    viewModel.setCustomWallpaper(saved.first, saved.second)
+                } else {
+                    viewModel.showMessage("Could not load selected wallpaper")
+                }
+            }
+        }
+    }
+
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -276,22 +307,40 @@ private fun CalarmRootApp(
 
     CalarmTheme(
         accentColor = effectiveAccent,
-        blurQuality = state.preferences.blurQuality,
+        blurQuality = prefs.blurQuality,
+        backgroundStyle = prefs.backgroundStyle,
+        gradientPreset = prefs.gradientPreset,
+        themePolarity = prefs.themePolarity,
+        wallpaperUseLightText = prefs.wallpaperUseLightText,
         hazeState = hazeState
     ) {
+        val isLight = LocalIsLightTheme.current
+        SideEffect {
+            val window = (context as? ComponentActivity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = isLight
+            controller.isAppearanceLightNavigationBars = isLight
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. Living Ambient Glow Background + Scrolling Viewport (Haze Source)
+            // 1. User-Selectable Backdrop + Scrolling Viewport (Haze Source)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(hazeState)
             ) {
-                DynamicAmbientBackground(accentColor = effectiveAccent)
+                DynamicAmbientBackground(
+                    accentColor = effectiveAccent,
+                    backgroundStyle = prefs.backgroundStyle,
+                    gradientPreset = prefs.gradientPreset,
+                    customWallpaperPath = prefs.customWallpaperPath,
+                    wallpaperDimAlpha = prefs.wallpaperDimAlpha
+                )
 
                 if (editingTemplate.first) {
                     TemplateEditorScreen(
                         initialTemplate = editingTemplate.second,
-                        use24HourClock = state.preferences.use24HourClock,
+                        use24HourClock = prefs.use24HourClock,
                         formatHourMinute = state::formatHourMinute,
                         onAccentPreviewChange = { previewAccentArgb = it },
                         onSave = { tpl ->
@@ -346,8 +395,21 @@ private fun CalarmRootApp(
 
                             CalarmTab.SETTINGS -> SettingsScreen(
                                 state = state,
+                                onSetBackgroundStyle = viewModel::setBackgroundStyle,
+                                onSetGradientPreset = viewModel::setGradientPreset,
+                                onSetThemePolarity = viewModel::setThemePolarity,
+                                onPickWallpaper = {
+                                    wallpaperPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onClearWallpaper = {
+                                    runCatching { File(context.filesDir, "custom_wallpaper.jpg").delete() }
+                                    viewModel.setCustomWallpaper(null, useLightText = true)
+                                },
+                                onSetWallpaperDimAlpha = viewModel::setWallpaperDimAlpha,
+                                onSetWallpaperUseLightText = viewModel::setWallpaperUseLightText,
                                 onSetBlurQuality = viewModel::setBlurQuality,
-                                onSetDynamicAmbient = viewModel::setDynamicTemplateAmbient,
                                 onSet24HourClock = viewModel::setUse24HourClock,
                                 onSetDefaultSnooze = viewModel::setDefaultSnoozeMinutes,
                                 onSetDefaultDelay = viewModel::setDefaultQuickDelayMinutes,
@@ -369,7 +431,7 @@ private fun CalarmRootApp(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val next = state.nextUpcoming
                     if (next != null) {
-                        val minutesUntil = java.time.Duration.between(state.now, next.effectiveTime)
+                        val minutesUntil = Duration.between(state.now, next.effectiveTime)
                             .toMinutes()
                             .coerceIn(0, 720)
                         val progress = 1f - (minutesUntil / 720f)
@@ -378,11 +440,11 @@ private fun CalarmRootApp(
                             countdownText = state.formatCountdown(next),
                             countdownProgress = progress,
                             formattedTime = state.formatTime(next.effectiveTime),
-                            defaultDelayMinutes = state.preferences.defaultQuickDelayMinutes,
+                            defaultDelayMinutes = prefs.defaultQuickDelayMinutes,
                             onQuickDelay = {
                                 viewModel.delayInstance(
                                     next,
-                                    state.preferences.defaultQuickDelayMinutes,
+                                    prefs.defaultQuickDelayMinutes,
                                     cascadeTemplate = false
                                 )
                             },
@@ -403,9 +465,9 @@ private fun CalarmRootApp(
                             CalarmTab.SETTINGS -> null
                         },
                         quickActionIcon = when (selectedTab) {
-                            CalarmTab.TODAY -> androidx.compose.material.icons.Icons.Rounded.MoreTime
-                            CalarmTab.CALENDAR -> androidx.compose.material.icons.Icons.Rounded.Today
-                            else -> androidx.compose.material.icons.Icons.Rounded.Add
+                            CalarmTab.TODAY -> Icons.Rounded.MoreTime
+                            CalarmTab.CALENDAR -> Icons.Rounded.Today
+                            else -> Icons.Rounded.Add
                         },
                         quickActionDescription = when (selectedTab) {
                             CalarmTab.TODAY -> "Delay next alarm"
@@ -416,7 +478,6 @@ private fun CalarmRootApp(
                 }
             }
 
-            // Snackbar overlay
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -488,3 +549,49 @@ private fun CalarmRootApp(
         }
     }
 }
+
+/**
+ * Copies & downscales the picked wallpaper into app-private storage so it survives reboots,
+ * and returns Pair(absolutePath, shouldUseLightText) by estimating average image luminance.
+ */
+private suspend fun saveWallpaperLocally(context: Context, uri: Uri): Pair<String, Boolean>? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, boundsOpts)
+            }
+            val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+            var sampleSize = 1
+            while (maxDim / sampleSize > 2160) sampleSize *= 2
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return@withContext null
+
+            val dest = File(context.filesDir, "custom_wallpaper.jpg")
+            FileOutputStream(dest).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
+
+            // Sample a small grid to determine average perceptual luminance
+            val stepX = (bitmap.width / 12).coerceAtLeast(1)
+            val stepY = (bitmap.height / 12).coerceAtLeast(1)
+            var lumSum = 0.0
+            var count = 0
+            for (x in 0 until bitmap.width step stepX) {
+                for (y in 0 until bitmap.height step stepY) {
+                    val px = bitmap.getPixel(x, y)
+                    val r = ((px shr 16) and 0xFF) / 255.0
+                    val g = ((px shr 8) and 0xFF) / 255.0
+                    val b = (px and 0xFF) / 255.0
+                    lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    count++
+                }
+            }
+            bitmap.recycle()
+            val avgLum = if (count > 0) lumSum / count else 0.3
+            dest.absolutePath to (avgLum < 0.58)
+        }.getOrNull()
+    }

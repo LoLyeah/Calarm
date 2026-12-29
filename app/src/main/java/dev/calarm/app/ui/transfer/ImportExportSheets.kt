@@ -66,8 +66,8 @@ fun ExportTemplatesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF13182A),
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
         Column(
@@ -96,10 +96,10 @@ fun ExportTemplatesSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.06f))
+                            .background(if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
                             .border(
                                 1.dp,
-                                if (selected) accent else Color.White.copy(alpha = 0.14f),
+                                if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
                                 RoundedCornerShape(18.dp)
                             )
                             .clickable { format = fmt }
@@ -109,7 +109,7 @@ fun ExportTemplatesSheet(
                         Text(
                             text = fmt.displayName,
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -183,8 +183,8 @@ fun ImportTemplatesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF13182A),
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
         Column(
@@ -253,9 +253,9 @@ fun ImportPreviewDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF161C31),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
             Text("Import ${preview.templates.size} Template${if (preview.templates.size == 1) "" else "s"}")
         },

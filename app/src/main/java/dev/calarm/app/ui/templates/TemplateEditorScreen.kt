@@ -156,13 +156,13 @@ fun TemplateEditorScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color.White
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                     Text(
                         text = if (initialTemplate == null) "New Template" else "Edit Template",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 }
 
@@ -272,7 +272,7 @@ fun TemplateEditorScreen(
                             ) {
                                 ExpressiveTemplateBadge(
                                     iconName = key,
-                                    accentColor = if (selected) accent else Color.White.copy(alpha = 0.45f),
+                                    accentColor = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                     size = 44.dp,
                                     iconSize = 20.dp
                                 )
@@ -297,7 +297,7 @@ fun TemplateEditorScreen(
                     Text(
                         text = "Schedule",
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
 
                     Row(
@@ -316,10 +316,10 @@ fun TemplateEditorScreen(
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                                 colors = ToggleButtonDefaults.colors(
-                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     checkedContainerColor = accent,
-                                    checkedContentColor = Color(0xFF060A14)
+                                    checkedContentColor = MaterialTheme.colorScheme.onPrimary
                                 )
                             ) {
                                 Text(label, style = MaterialTheme.typography.labelMedium)
@@ -365,10 +365,10 @@ fun TemplateEditorScreen(
                                         modifier = Modifier.weight(1f),
                                         contentPadding = PaddingValues(0.dp),
                                         colors = ToggleButtonDefaults.colors(
-                                            containerColor = Color.White.copy(alpha = 0.08f),
-                                            contentColor = Color.White,
+                                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                             checkedContainerColor = accent,
-                                            checkedContentColor = Color(0xFF060A14)
+                                            checkedContentColor = MaterialTheme.colorScheme.onPrimary
                                         )
                                     ) {
                                         Text(
@@ -474,13 +474,13 @@ fun TemplateEditorScreen(
                 Text(
                     text = "Alarms & Reminders (${items.size})",
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(accent.copy(alpha = 0.24f))
+                            .background(accent.copy(alpha = 0.20f))
                             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                             .clickable {
                                 editingItem = TemplateItem(
@@ -496,14 +496,14 @@ fun TemplateEditorScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Alarm", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Text("Alarm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                     }
 
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF4CD4A9).copy(alpha = 0.22f))
-                            .border(1.dp, Color(0xFF4CD4A9).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .background(Color(0xFF1FBF92).copy(alpha = 0.20f))
+                            .border(1.dp, Color(0xFF1FBF92).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                             .clickable {
                                 editingItem = TemplateItem(
                                     templateId = templateId,
@@ -518,9 +518,9 @@ fun TemplateEditorScreen(
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF4CD4A9), modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF1FBF92), modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Reminder", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Text("Reminder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
@@ -544,7 +544,7 @@ fun TemplateEditorScreen(
                         Text(
                             text = formatHourMinute(item.hour, item.minute),
                             style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = item.title,
@@ -671,8 +671,8 @@ private fun TemplateItemEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF11172A),
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         LazyColumn(

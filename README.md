@@ -40,9 +40,10 @@
 - **Quick Delay & Cascade Template Shift**:
   - Expressive **Delay** split-button (`+5m`, `+10m`, `+15m`, `+30m`, `+1h`, or custom) on every card, pre-ring notification, and the floating **Next Up** mini-bar.
   - **Cascade Shift**: Shift the remaining items in today's template together when your morning starts late.
-- **Liquid Glass × Material 3 Expressive UI**:
-  - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer` proximity-merging liquid glass)** over a dynamic template-tinted aura backdrop.
-  - Configurable blur quality (*Liquid Glass*, *Soft Blur*, *Solid Material*) in Settings.
+- **Liquid Glass × Material 3 Expressive UI & Custom Backdrops**:
+  - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer`)**.
+  - **Backdrop Studio** in Settings: choose **Material 3 Dynamic (Material You)**, **AMOLED Pure Black**, **Paper White (Light Liquid Glass)**, **5 Studio Gradients** (*Slate Mist*, *Nordic Dawn*, *Warm Dusk*, *Deep Forest*, *Oceanic*), **Template Tint**, or your own **Custom Wallpaper** with adjustable contrast scrim & automatic light/dark text polarity.
+  - Configurable blur quality (*Liquid Glass*, *Soft Blur*, *Solid Material*).
 
 ## Building from Source
 Requirements: **JDK 17** and **Android SDK (API 37)**.

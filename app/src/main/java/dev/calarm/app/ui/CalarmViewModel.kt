@@ -7,10 +7,13 @@ import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.data.prefs.UserPreferencesRepository
 import dev.calarm.app.data.repository.CalarmRepository
 import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
+import dev.calarm.app.domain.model.GradientPreset
 import dev.calarm.app.domain.model.InstanceOverride
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.ThemePolarity
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.domain.transfer.ImportConflictStrategy
 import dev.calarm.app.domain.transfer.ImportPreview
@@ -252,6 +255,35 @@ class CalarmViewModel @Inject constructor(
 
     fun setBlurQuality(quality: BlurQuality) = viewModelScope.launch {
         prefsRepo.setBlurQuality(quality)
+    }
+
+    fun setBackgroundStyle(style: BackgroundStyle) = viewModelScope.launch {
+        prefsRepo.setBackgroundStyle(style)
+    }
+
+    fun setGradientPreset(preset: GradientPreset) = viewModelScope.launch {
+        prefsRepo.setGradientPreset(preset)
+    }
+
+    fun setThemePolarity(polarity: ThemePolarity) = viewModelScope.launch {
+        prefsRepo.setThemePolarity(polarity)
+    }
+
+    fun setCustomWallpaper(path: String?, useLightText: Boolean) = viewModelScope.launch {
+        prefsRepo.setCustomWallpaper(path, useLightText)
+        if (path != null) {
+            showMessage("Custom wallpaper applied")
+        } else {
+            showMessage("Custom wallpaper cleared")
+        }
+    }
+
+    fun setWallpaperDimAlpha(alpha: Float) = viewModelScope.launch {
+        prefsRepo.setWallpaperDimAlpha(alpha)
+    }
+
+    fun setWallpaperUseLightText(useLightText: Boolean) = viewModelScope.launch {
+        prefsRepo.setWallpaperUseLightText(useLightText)
     }
 
     fun setUse24HourClock(enabled: Boolean) = viewModelScope.launch {

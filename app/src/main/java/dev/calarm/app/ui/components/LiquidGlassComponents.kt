@@ -22,12 +22,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.FitnessCenter
@@ -79,6 +77,7 @@ import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.ui.theme.LocalBlurQuality
 import dev.calarm.app.ui.theme.LocalHazeState
+import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
@@ -87,22 +86,30 @@ import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.hazeGlassContainer
 
 /**
- * Refractive Liquid Glass container with specular rim lighting and inner highlight sheen.
- * Adapts cleanly across Liquid Glass (Haze optical refraction), Soft Blur, and Solid Material 3 Expressive.
+ * Light- & Dark-aware Refractive Liquid Glass container.
+ * Automatically switches between bright optical frosted glass (Light / Paper White / Nordic Dawn)
+ * and smoked frosted glass (Dark / AMOLED Black / Material Dark / Wallpapers).
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = RoundedCornerShape(28.dp),
-    tintColor: Color = Color(0xFF131A2E),
-    tintAlpha: Float = 0.50f,
-    borderAlpha: Float = 0.30f,
+    tintColor: Color? = null,
+    tintAlpha: Float = 0.56f,
+    borderAlpha: Float = 0.28f,
     blurRadius: Dp = 22.dp,
     clearGlass: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val hazeState = LocalHazeState.current
     val blurQuality = LocalBlurQuality.current
+    val isLight = LocalIsLightTheme.current
+
+    val resolvedTint = tintColor ?: if (isLight) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
 
     val glassStyle = remember(shape, clearGlass) {
         val base = if (clearGlass) GlassStyle.clear else GlassStyle.regular
@@ -112,6 +119,23 @@ fun LiquidGlassSurface(
         HazeBlurStyle { blurRadius(blurRadius) }
     }
 
+    val overlayBrush = if (isLight) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = (tintAlpha + 0.24f).coerceAtMost(0.86f)),
+                resolvedTint.copy(alpha = (tintAlpha + 0.14f).coerceAtMost(0.78f))
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.06f),
+                resolvedTint.copy(alpha = tintAlpha * 0.78f),
+                resolvedTint.copy(alpha = tintAlpha * 0.90f)
+            )
+        )
+    }
+
     val effectModifier = when (blurQuality) {
         BlurQuality.LIQUID_GLASS -> Modifier
             .clip(shape)
@@ -119,15 +143,7 @@ fun LiquidGlassSurface(
                 input = HazeInput.Sources(hazeState),
                 style = glassStyle
             )
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.08f),
-                        tintColor.copy(alpha = tintAlpha * 0.65f),
-                        tintColor.copy(alpha = tintAlpha * 0.80f)
-                    )
-                )
-            )
+            .background(overlayBrush)
 
         BlurQuality.SOFT_BLUR -> Modifier
             .clip(shape)
@@ -135,20 +151,33 @@ fun LiquidGlassSurface(
                 input = HazeInput.Sources(hazeState),
                 style = softBlurStyle
             )
-            .background(tintColor.copy(alpha = tintAlpha))
+            .background(
+                if (isLight) resolvedTint.copy(alpha = (tintAlpha + 0.20f).coerceAtMost(0.88f))
+                else resolvedTint.copy(alpha = (tintAlpha + 0.12f).coerceAtMost(0.85f))
+            )
 
         BlurQuality.SOLID_MATERIAL -> Modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
     }
 
-    val specularRim = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = borderAlpha * 1.25f),
-            Color.White.copy(alpha = borderAlpha * 0.22f),
-            Color.White.copy(alpha = borderAlpha * 0.62f)
+    val specularRim = if (isLight) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.92f),
+                Color(0xFF0E1320).copy(alpha = 0.10f),
+                Color(0xFF0E1320).copy(alpha = 0.14f)
+            )
         )
-    )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = borderAlpha * 1.15f),
+                Color.White.copy(alpha = borderAlpha * 0.20f),
+                Color.White.copy(alpha = borderAlpha * 0.50f)
+            )
+        )
+    }
 
     Box(
         modifier = modifier
@@ -170,20 +199,16 @@ fun ExpressiveTemplateBadge(
     iconSize: Dp = 22.dp,
     modifier: Modifier = Modifier
 ) {
+    val isLight = LocalIsLightTheme.current
     val shape = TemplateVisuals.expressiveShapeFor(iconName)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.36f),
-                        accentColor.copy(alpha = 0.18f)
-                    )
-                )
+                accentColor.copy(alpha = if (isLight) 0.18f else 0.24f)
             )
-            .border(1.dp, accentColor.copy(alpha = 0.55f), shape),
+            .border(1.dp, accentColor.copy(alpha = if (isLight) 0.42f else 0.52f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -204,7 +229,6 @@ enum class CalarmTab(val label: String, val icon: ImageVector) {
 
 /**
  * Proximity-merging Liquid Glass Navigation Dock + Expressive Quick Action Orb.
- * Uses Haze `hazeGlassContainer` so the nav capsule and floating action orb optically merge.
  */
 @Composable
 fun FloatingGlassNavBar(
@@ -216,6 +240,7 @@ fun FloatingGlassNavBar(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val isLight = LocalIsLightTheme.current
     val accent = MaterialTheme.colorScheme.primary
 
     Row(
@@ -230,8 +255,7 @@ fun FloatingGlassNavBar(
         LiquidGlassSurface(
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(34.dp),
-            tintColor = Color(0xFF0E1426),
-            tintAlpha = 0.62f,
+            tintAlpha = if (isLight) 0.68f else 0.68f,
             borderAlpha = 0.34f,
             clearGlass = true
         ) {
@@ -245,7 +269,11 @@ fun FloatingGlassNavBar(
                 CalarmTab.entries.forEach { tab ->
                     val selected = tab == selectedTab
                     val pillBg by animateColorAsState(
-                        targetValue = if (selected) accent.copy(alpha = 0.28f) else Color.Transparent,
+                        targetValue = if (selected) {
+                            accent.copy(alpha = if (isLight) 0.16f else 0.24f)
+                        } else {
+                            Color.Transparent
+                        },
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                         label = "navPillBg"
                     )
@@ -308,9 +336,9 @@ fun FloatingGlassNavBar(
                     },
                 shape = RoundedCornerShape(28.dp),
                 tintColor = accent,
-                tintAlpha = 0.42f,
-                borderAlpha = 0.46f,
-                clearGlass = true
+                tintAlpha = if (isLight) 0.85f else 0.48f,
+                borderAlpha = 0.44f,
+                clearGlass = !isLight
             ) {
                 Box(
                     modifier = Modifier.matchParentSize(),
@@ -319,7 +347,7 @@ fun FloatingGlassNavBar(
                     Icon(
                         imageVector = quickActionIcon,
                         contentDescription = quickActionDescription,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -329,8 +357,7 @@ fun FloatingGlassNavBar(
 }
 
 /**
- * Floating Liquid Glass "Next Up" capsule with Material 3 Expressive wavy countdown bar
- * and one-tap quick delay action.
+ * Floating Liquid Glass "Next Up" capsule with Material 3 Expressive wavy countdown bar.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -345,6 +372,7 @@ fun NextUpMiniBar(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val isLight = LocalIsLightTheme.current
     val accent = Color(nextInstance.template.accentColorArgb)
 
     LiquidGlassSurface(
@@ -356,9 +384,8 @@ fun NextUpMiniBar(
                 onOpenDelaySheet()
             },
         shape = RoundedCornerShape(26.dp),
-        tintColor = Color(0xFF11182C),
-        tintAlpha = 0.66f,
-        borderAlpha = 0.34f
+        tintAlpha = 0.68f,
+        borderAlpha = 0.32f
     ) {
         Column(
             modifier = Modifier
@@ -401,8 +428,8 @@ fun NextUpMiniBar(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
-                        .background(accent.copy(alpha = 0.24f))
-                        .border(1.dp, accent.copy(alpha = 0.50f), RoundedCornerShape(18.dp))
+                        .background(accent.copy(alpha = if (isLight) 0.16f else 0.24f))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                         .clickable {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onQuickDelay()
@@ -420,7 +447,7 @@ fun NextUpMiniBar(
                     Text(
                         text = "+${defaultDelayMinutes}m",
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -431,16 +458,14 @@ fun NextUpMiniBar(
                     .fillMaxWidth()
                     .height(8.dp),
                 color = accent,
-                trackColor = Color.White.copy(alpha = 0.12f)
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
             )
         }
     }
 }
 
 /**
- * Native Material 3 Expressive `SplitButtonLayout` for quick delay actions:
- * leading half delays immediately by the default interval; trailing button morphs and opens
- * quick presets (+5m, +10m, +15m, +30m, +1h) and the Cascade Template Shift sheet.
+ * Native Material 3 Expressive `SplitButtonLayout` for quick delay actions.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -452,6 +477,7 @@ fun DelaySplitButton(
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val isLight = LocalIsLightTheme.current
     val haptics = LocalHapticFeedback.current
     val chevronRotation by animateFloatAsState(
         targetValue = if (menuExpanded) 180f else 0f,
@@ -460,8 +486,8 @@ fun DelaySplitButton(
     )
 
     val buttonColors = ButtonDefaults.buttonColors(
-        containerColor = accentColor.copy(alpha = 0.24f),
-        contentColor = Color.White
+        containerColor = accentColor.copy(alpha = if (isLight) 0.16f else 0.24f),
+        contentColor = MaterialTheme.colorScheme.onSurface
     )
 
     Box(modifier = modifier) {
@@ -509,7 +535,7 @@ fun DelaySplitButton(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            containerColor = Color(0xFF171E34),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(22.dp)
         ) {
             listOf(5, 10, 15, 30, 60).forEach { mins ->
@@ -557,13 +583,13 @@ object TemplateVisuals {
     )
 
     val accentSwatches: List<Long> = listOf(
-        0xFF6B8AFF, // Cobalt Glow
-        0xFFA78BFA, // Electric Violet
-        0xFFFF7A90, // Coral Rose
-        0xFFFF9B63, // Dawn Amber
-        0xFF4CD4A9, // Mint Aurora
-        0xFF4CC9F0, // Glacier Cyan
-        0xFFF6C453  // Solar Gold
+        0xFF5B7FFF, // Cobalt
+        0xFF8B6EFF, // Violet
+        0xFFE85D75, // Coral Rose
+        0xFFE8864A, // Warm Amber
+        0xFF1FBF92, // Emerald Mint
+        0xFF28A9D9, // Sky Cyan
+        0xFFD9A62E  // Ochre Gold
     )
 
     fun iconFor(name: String): ImageVector = when (name) {

@@ -135,8 +135,8 @@ fun TodayScreen(
                 LiquidGlassSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    tintColor = Color(0xFF2B1C1E),
-                    tintAlpha = 0.72f
+                    tintColor = MaterialTheme.colorScheme.errorContainer,
+                    tintAlpha = 0.80f
                 ) {
                     Row(
                         modifier = Modifier
@@ -147,7 +147,7 @@ fun TodayScreen(
                         Icon(
                             imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = Color(0xFFFFB74D),
+                            tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(Modifier.width(12.dp))
@@ -155,16 +155,16 @@ fun TodayScreen(
                             Text(
                                 text = "Enable reliable alarms",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Text(
                                 text = "Grant notifications & exact alarms so Calarm fires on time.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
                             )
                         }
                         TextButton(onClick = onRequestPermissions) {
-                            Text("Grant", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
+                            Text("Grant", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -201,8 +201,7 @@ fun TodayScreen(
                         LiquidGlassSurface(
                             modifier = Modifier.clickable { onOpenTemplate(tpl.id) },
                             shape = RoundedCornerShape(24.dp),
-                            tintColor = Color(0xFF131A2F),
-                            tintAlpha = 0.56f,
+                            tintAlpha = 0.58f,
                             clearGlass = true
                         ) {
                             Row(
@@ -283,8 +282,7 @@ private fun TimelineAlarmCard(
             .alpha(cardAlpha)
             .animateContentSize(spring(dampingRatio = Spring.DampingRatioLowBouncy)),
         shape = RoundedCornerShape(30.dp),
-        tintColor = Color(0xFF12182C),
-        tintAlpha = 0.54f,
+        tintAlpha = 0.58f,
         borderAlpha = if (instance.isDelayed || instance.isSnoozed) 0.46f else 0.26f
     ) {
         Column(
@@ -428,7 +426,7 @@ private fun TimelineAlarmCard(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = 0.09f))
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                                     .clickable(onClick = onRestore)
                                     .padding(horizontal = 11.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -452,7 +450,7 @@ private fun TimelineAlarmCard(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = 0.09f))
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                                     .clickable(onClick = onSkip)
                                     .padding(horizontal = 11.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -523,8 +521,8 @@ fun DelayOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF11172A),
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
@@ -538,7 +536,7 @@ fun DelayOptionsSheet(
                 Text(
                     text = "Delay \"${instance.item.title}\"",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "Scheduled at $formattedCurrentTime • ${instance.template.name}",
@@ -559,10 +557,10 @@ fun DelayOptionsSheet(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                         colors = ToggleButtonDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.08f),
-                            contentColor = Color.White,
+                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             checkedContainerColor = accent,
-                            checkedContentColor = Color(0xFF060A14)
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
                         Text(
@@ -577,7 +575,7 @@ fun DelayOptionsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -593,7 +591,7 @@ fun DelayOptionsSheet(
                     Text(
                         text = "+${selectedMinutes} min",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     TextButton(onClick = { selectedMinutes = (selectedMinutes + 5).coerceAtMost(240) }) {
                         Text("+5m", color = accent, fontWeight = FontWeight.Bold)
@@ -615,7 +613,7 @@ fun DelayOptionsSheet(
                     Text(
                         text = "Cascade shift template",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Also shift remaining items in \"${instance.template.name}\" today by +${selectedMinutes}m",
@@ -628,7 +626,7 @@ fun DelayOptionsSheet(
                     checked = cascadeTemplate,
                     onCheckedChange = { cascadeTemplate = it },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF060A14),
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                         checkedTrackColor = accent
                     )
                 )
@@ -645,7 +643,7 @@ fun DelayOptionsSheet(
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accent,
-                    contentColor = Color(0xFF060A14)
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 )
             ) {
                 Text(
