@@ -1,5 +1,7 @@
 package dev.calarm.app.domain.model
 
+import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import kotlinx.serialization.Serializable
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -13,17 +15,20 @@ enum class ScheduleType {
     MANUAL
 }
 
+@Serializable
 enum class EntryType {
     ALARM,
     REMINDER
 }
 
+@Serializable
 enum class AlertMode {
     SOUND_AND_VIBRATE,
     VIBRATE_ONLY,
     SOUND_ONLY
 }
 
+@Serializable
 enum class VibrationPattern(
     val displayName: String,
     val timings: LongArray,
@@ -56,17 +61,250 @@ enum class VibrationPattern(
     )
 }
 
+@Serializable
 enum class DismissChallenge(val displayName: String) {
     NONE("Tap to dismiss"),
     SLIDE("Slide to dismiss"),
     MATH("Solve a quick math problem")
 }
 
+@Serializable
 enum class OverrideType {
     DELAYED,
     SKIPPED,
-    SNOOZED
+    SNOOZED,
+    COMPLETED
 }
+
+@Serializable
+enum class PriorityTier(val rank: Int, val displayName: String) {
+    LOW(0, "Low"),
+    MEDIUM(1, "Medium"),
+    HIGH(2, "High"),
+    VERY_HIGH(3, "Very High")
+}
+
+@Serializable
+enum class VeryHighDismissalMode(val displayName: String) {
+    PRESS_AND_HOLD("Press & Hold"),
+    DRAG_TO_UNLOCK("Drag to Unlock"),
+    MATH_CHALLENGE("Math Check"),
+    PATTERN_CHECK("Pattern Check"),
+    TYPE_CONFIRMATION("Type Confirmation")
+}
+
+@Serializable
+data class PreReminderConfig(
+    val leadMinutes: List<Int> = emptyList(),
+    val enableLiveCountdown: Boolean = false,
+    val liveCountdownLeadMinutes: Int = 60,
+    val subtleVibrate: Boolean = true
+)
+
+@Serializable
+data class VeryHighEscalationConfig(
+    val escalationDelaySeconds: Int = 30,
+    val rampDurationSeconds: Int = 60,
+    val initialVolumeFraction: Float = 0.30f,
+    val maxVolumeFraction: Float = 1.0f,
+    val boostSystemAlarmStream: Boolean = true,
+    val minSystemAlarmVolumePercent: Int = 85,
+    val bypassDndWhenPermitted: Boolean = true,
+    val escalateVibrationCadence: Boolean = true,
+    val dismissalMode: VeryHighDismissalMode = VeryHighDismissalMode.PRESS_AND_HOLD,
+    val holdDurationSeconds: Int = 3,
+    val confirmationPhrase: String = "ON IT",
+    val mathProblemCount: Int = 1,
+    val patternNodeCount: Int = 4,
+    val safetyNetEnabled: Boolean = true,
+    val safetyNetIntervalMinutes: Int = 4,
+    val safetyNetMaxRetriggers: Int = 6,
+    val ringCycleTimeoutMinutes: Int = 5
+)
+
+@Serializable
+data class TierDefaultProfile(
+    val tier: PriorityTier,
+    val preReminders: PreReminderConfig,
+    val alertMode: AlertMode = when (tier) {
+        PriorityTier.LOW -> AlertMode.VIBRATE_ONLY
+        PriorityTier.MEDIUM -> AlertMode.VIBRATE_ONLY
+        PriorityTier.HIGH -> AlertMode.SOUND_AND_VIBRATE
+        PriorityTier.VERY_HIGH -> AlertMode.SOUND_AND_VIBRATE
+    },
+    val vibrationPattern: VibrationPattern,
+    val crescendoEnabled: Boolean,
+    val snoozeDurationMin: Int,
+    val maxSnoozeCount: Int,
+    val highDismissChallenge: DismissChallenge = DismissChallenge.SLIDE,
+    val veryHighConfig: VeryHighEscalationConfig = VeryHighEscalationConfig()
+)
+
+@Serializable
+data class PrioritySettings(
+    val low: TierDefaultProfile = TierDefaultProfile(
+        tier = PriorityTier.LOW,
+        preReminders = PreReminderConfig(leadMinutes = emptyList(), enableLiveCountdown = false),
+        alertMode = AlertMode.VIBRATE_ONLY,
+        vibrationPattern = VibrationPattern.PULSE,
+        crescendoEnabled = false,
+        snoozeDurationMin = 10,
+        maxSnoozeCount = 3,
+        highDismissChallenge = DismissChallenge.NONE
+    ),
+    val medium: TierDefaultProfile = TierDefaultProfile(
+        tier = PriorityTier.MEDIUM,
+        preReminders = PreReminderConfig(leadMinutes = listOf(10), enableLiveCountdown = false),
+        alertMode = AlertMode.VIBRATE_ONLY,
+        vibrationPattern = VibrationPattern.STEADY,
+        crescendoEnabled = false,
+        snoozeDurationMin = 10,
+        maxSnoozeCount = 3,
+        highDismissChallenge = DismissChallenge.NONE
+    ),
+    val high: TierDefaultProfile = TierDefaultProfile(
+        tier = PriorityTier.HIGH,
+        preReminders = PreReminderConfig(leadMinutes = listOf(30, 5), enableLiveCountdown = false),
+        alertMode = AlertMode.SOUND_AND_VIBRATE,
+        vibrationPattern = VibrationPattern.ESCALATING,
+        crescendoEnabled = true,
+        snoozeDurationMin = 10,
+        maxSnoozeCount = 3,
+        highDismissChallenge = DismissChallenge.SLIDE
+    ),
+    val veryHigh: TierDefaultProfile = TierDefaultProfile(
+        tier = PriorityTier.VERY_HIGH,
+        preReminders = PreReminderConfig(
+            leadMinutes = listOf(60, 15, 5),
+            enableLiveCountdown = true,
+            liveCountdownLeadMinutes = 60
+        ),
+        alertMode = AlertMode.SOUND_AND_VIBRATE,
+        vibrationPattern = VibrationPattern.SOS,
+        crescendoEnabled = true,
+        snoozeDurationMin = 5,
+        maxSnoozeCount = 0,
+        highDismissChallenge = DismissChallenge.SLIDE,
+        veryHighConfig = VeryHighEscalationConfig()
+    )
+) {
+    fun profileFor(tier: PriorityTier): TierDefaultProfile = when (tier) {
+        PriorityTier.LOW -> low
+        PriorityTier.MEDIUM -> medium
+        PriorityTier.HIGH -> high
+        PriorityTier.VERY_HIGH -> veryHigh
+    }
+
+    fun withProfile(profile: TierDefaultProfile): PrioritySettings = when (profile.tier) {
+        PriorityTier.LOW -> copy(low = profile)
+        PriorityTier.MEDIUM -> copy(medium = profile)
+        PriorityTier.HIGH -> copy(high = profile)
+        PriorityTier.VERY_HIGH -> copy(veryHigh = profile)
+    }
+}
+
+@Serializable
+data class ItemPriorityOverrides(
+    val preReminders: PreReminderConfig? = null,
+    val alertMode: AlertMode? = null,
+    val vibrationPattern: VibrationPattern? = null,
+    val crescendoEnabled: Boolean? = null,
+    val snoozeDurationMin: Int? = null,
+    val maxSnoozeCount: Int? = null,
+    val highDismissChallenge: DismissChallenge? = null,
+    val veryHighConfig: VeryHighEscalationConfig? = null
+)
+
+@Serializable
+data class EffectiveAlertPolicy(
+    val tier: PriorityTier,
+    val usesForegroundService: Boolean,
+    val playAlarmAudio: Boolean,
+    val persistentVibration: Boolean,
+    val fullScreenTakeover: Boolean,
+    val bypassDndWhenPermitted: Boolean,
+    val allowDirectNotificationDismiss: Boolean,
+    val alertMode: AlertMode,
+    val vibrationPattern: VibrationPattern,
+    val crescendoEnabled: Boolean,
+    val snoozeDurationMin: Int,
+    val maxSnoozeCount: Int,
+    val highDismissChallenge: DismissChallenge,
+    val veryHighDismissalMode: VeryHighDismissalMode?,
+    val preReminders: PreReminderConfig,
+    val veryHighConfig: VeryHighEscalationConfig?,
+    val safetyNetEnabled: Boolean,
+    val ringCycleTimeoutMinutes: Int
+)
+
+@Serializable
+enum class SafetyNetPhase {
+    IDLE,
+    RINGING,
+    SNOOZED_PENDING_CONFIRMATION,
+    UNACKNOWLEDGED_RETRIGGER_ARMED,
+    RETRIGGERING,
+    CONFIRMED_COMPLETED,
+    EXHAUSTED
+}
+
+data class SafetyNetState(
+    val instanceKey: String,
+    val templateItemId: String,
+    val scheduledDate: LocalDate,
+    val phase: SafetyNetPhase,
+    val attemptCount: Int = 0,
+    val nextRetriggerEpochMs: Long? = null,
+    val lastTriggeredEpochMs: Long = 0L,
+    val acknowledgedAtEpochMs: Long? = null,
+    val confirmationAction: String? = null,
+    val payloadSnapshotJson: String = ""
+) {
+    val isPendingRetrigger: Boolean
+        get() = phase == SafetyNetPhase.SNOOZED_PENDING_CONFIRMATION ||
+            phase == SafetyNetPhase.UNACKNOWLEDGED_RETRIGGER_ARMED
+
+    val isActiveIncident: Boolean
+        get() = phase == SafetyNetPhase.RINGING ||
+            phase == SafetyNetPhase.RETRIGGERING ||
+            isPendingRetrigger
+}
+
+@Serializable
+enum class TriggerKind {
+    MAIN,
+    PRE_REMINDER,
+    LIVE_COUNTDOWN_START,
+    SAFETY_NET_RETRIGGER,
+    HORIZON_REFILL
+}
+
+data class ActiveAlertState(
+    val instanceKey: String,
+    val requestCode: Int,
+    val templateId: String,
+    val templateName: String,
+    val accentColorArgb: Long,
+    val itemId: String,
+    val scheduledDateIso: String,
+    val title: String,
+    val note: String,
+    val formattedTime: String,
+    val tier: PriorityTier,
+    val policy: EffectiveAlertPolicy,
+    val snoozeCountUsed: Int = 0,
+    val elapsedSeconds: Int = 0,
+    val escalationStage: Int = 0,
+    val escalationProgress: Float = 0f,
+    val secondsUntilNextStage: Int? = null,
+    val safetyNetAttempt: Int = 0,
+    val isRetrigger: Boolean = false,
+    val isVibrationActive: Boolean = false,
+    val isVibrationDuckedForGesture: Boolean = false,
+    val isAudioActive: Boolean = false,
+    val streamVolumeBoosted: Boolean = false,
+    val startedAtEpochMs: Long = System.currentTimeMillis()
+)
 
 enum class BlurQuality(val displayName: String, val subtitle: String) {
     LIQUID_GLASS("Liquid Glass", "Refractive frosted glass with full blur"),
@@ -152,9 +390,15 @@ data class TemplateItem(
     val snoozeDurationMin: Int = 10,
     val maxSnoozeCount: Int = 3,
     val dismissChallenge: DismissChallenge = DismissChallenge.SLIDE,
-    val preNotifyMinutes: Int = 15
+    val preNotifyMinutes: Int = 15,
+    val priorityTier: PriorityTier = PriorityTier.HIGH,
+    val useGlobalTierDefaults: Boolean = true,
+    val overrides: ItemPriorityOverrides? = null
 ) {
     val localTime: LocalTime get() = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+
+    fun withSyncedLegacyFields(prioritySettings: PrioritySettings = PrioritySettings()): TemplateItem =
+        EffectiveAlertPolicyResolver.syncLegacyFields(this, prioritySettings)
 }
 
 data class InstanceOverride(
@@ -178,7 +422,9 @@ data class ResolvedAlarmInstance(
     val isDelayed: Boolean = false,
     val delayMinutes: Int = 0,
     val isSnoozed: Boolean = false,
-    val snoozeCountUsed: Int = 0
+    val snoozeCountUsed: Int = 0,
+    val isCompleted: Boolean = false,
+    val effectivePolicy: EffectiveAlertPolicy = EffectiveAlertPolicyResolver.resolve(item)
 ) {
     val instanceKey: String get() = "${item.id}_$scheduledDate"
     val requestCode: Int get() = instanceKey.hashCode() and 0x7FFFFFFF

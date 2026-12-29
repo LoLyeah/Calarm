@@ -41,6 +41,18 @@ val LocalBlurQuality = compositionLocalOf { BlurQuality.LIQUID_GLASS }
 
 val LocalIsLightTheme = compositionLocalOf { false }
 
+val LocalBottomChromePadding = compositionLocalOf { 118.dp }
+
+val Typography.alertClockHero: TextStyle
+    get() = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 76.sp,
+        lineHeight = 80.sp,
+        letterSpacing = (-2.6).sp,
+        fontFeatureSettings = "tnum"
+    )
+
 val CalarmExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(12.dp),
     small = RoundedCornerShape(18.dp),
@@ -53,45 +65,48 @@ val CalarmTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 62.sp,
-        lineHeight = 66.sp,
-        letterSpacing = (-2.2).sp,
+        fontSize = 56.sp,
+        lineHeight = 60.sp,
+        letterSpacing = (-2.0).sp,
         fontFeatureSettings = "tnum"
     ),
     displayMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
-        fontSize = 44.sp,
-        lineHeight = 48.sp,
+        fontSize = 40.sp,
+        lineHeight = 44.sp,
         letterSpacing = (-1.2).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 34.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.9).sp
+        fontSize = 32.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.8).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.4).sp
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = "tnum"
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 22.sp
+        lineHeight = 22.sp,
+        fontFeatureSettings = "tnum"
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -103,27 +118,32 @@ val CalarmTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 13.5.sp,
-        lineHeight = 19.sp
+        lineHeight = 19.sp,
+        fontFeatureSettings = "tnum"
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 18.sp
+        lineHeight = 18.sp,
+        letterSpacing = 0.1.sp,
+        fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.2.sp
+        letterSpacing = 0.2.sp,
+        fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.3.sp,
+        fontFeatureSettings = "tnum"
     )
 )
 
@@ -167,9 +187,10 @@ fun CalarmTheme(
         systemDark = systemDark
     )
 
+    val reducedMotion = rememberReducedMotionState()
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) spring(stiffness = Spring.StiffnessHigh) else spring(stiffness = Spring.StiffnessLow),
         label = "accentColor"
     )
 
@@ -181,35 +202,37 @@ fun CalarmTheme(
         isLight -> {
             val deepPrimary = lerp(animatedAccent, Color(0xFF1F389C), 0.32f)
             val secondary = lerp(deepPrimary, Color(0xFF6750A4), 0.45f)
-            val tertiary = Color(0xFF0E8F6E)
+            val tertiary = Color(0xFF0D7A5C)
             lightColorScheme(
                 primary = deepPrimary,
-                onPrimary = Color.White,
+                onPrimary = deepPrimary.accessibleInkColor(),
                 primaryContainer = lerp(Color(0xFFEEF2FF), deepPrimary, 0.18f),
                 onPrimaryContainer = Color(0xFF0D1638),
                 secondary = secondary,
-                onSecondary = Color.White,
+                onSecondary = secondary.accessibleInkColor(),
                 secondaryContainer = Color(0xFFE9ECF6),
                 onSecondaryContainer = Color(0xFF181D2E),
                 tertiary = tertiary,
-                onTertiary = Color.White,
-                tertiaryContainer = Color(0xFFD6F7EC),
-                onTertiaryContainer = Color(0xFF053326),
-                background = Color(0xFFF6F8FC),
-                onBackground = Color(0xFF0E1320),
+                onTertiary = tertiary.accessibleInkColor(),
+                tertiaryContainer = Color(0xFFDCF5EC),
+                onTertiaryContainer = Color(0xFF053628),
+                background = Color(0xFFF5F7FB),
+                onBackground = Color(0xFF0E1422),
                 surface = Color(0xFFFFFFFF),
-                onSurface = Color(0xFF0E1320),
-                surfaceVariant = Color(0xFFE9EEF7),
-                onSurfaceVariant = Color(0xFF47526B),
+                onSurface = Color(0xFF0E1422),
+                surfaceVariant = Color(0xFFE7ECF5),
+                onSurfaceVariant = Color(0xFF455068),
                 surfaceContainerLowest = Color(0xFFFFFFFF),
-                surfaceContainerLow = Color(0xFFF4F6FB),
-                surfaceContainer = Color(0xFFECEFF7),
-                surfaceContainerHigh = Color(0xFFE4E9F4),
-                surfaceContainerHighest = Color(0xFFDCE2F0),
+                surfaceContainerLow = Color(0xFFEEF2F8),
+                surfaceContainer = Color(0xFFE7ECF5),
+                surfaceContainerHigh = Color(0xFFDFE6F2),
+                surfaceContainerHighest = Color(0xFFD6DFEE),
                 outline = Color(0xFF8C97B0),
                 outlineVariant = Color(0xFFD1D8E8),
-                error = Color(0xFFD32F4F),
-                onError = Color.White
+                error = Color(0xFFC01E3A),
+                onError = Color(0xFFF8FAFF),
+                errorContainer = Color(0xFFFDE8EC),
+                onErrorContainer = Color(0xFF540615)
             )
         }
 
@@ -218,29 +241,29 @@ fun CalarmTheme(
             val tertiaryAccent = Color(0xFF4CD4A9)
             val isAmoled = backgroundStyle == BackgroundStyle.PURE_BLACK
             val baseBg = if (isAmoled) Color(0xFF000000) else Color(0xFF0D1119)
-            val surfLow = if (isAmoled) Color(0xFF0A0A0D) else Color(0xFF131823)
-            val surfMid = if (isAmoled) Color(0xFF121216) else Color(0xFF1A202E)
-            val surfHigh = if (isAmoled) Color(0xFF1A1B20) else Color(0xFF22293A)
+            val surfLow = if (isAmoled) Color(0xFF090A0D) else Color(0xFF131823)
+            val surfMid = if (isAmoled) Color(0xFF111217) else Color(0xFF1A202E)
+            val surfHigh = if (isAmoled) Color(0xFF1A1C23) else Color(0xFF232B3D)
 
             darkColorScheme(
                 primary = animatedAccent,
-                onPrimary = Color(0xFF060A14),
+                onPrimary = animatedAccent.accessibleInkColor(),
                 primaryContainer = lerp(surfMid, animatedAccent, 0.30f),
                 onPrimaryContainer = Color(0xFFF3F6FF),
                 secondary = secondaryAccent,
-                onSecondary = Color(0xFF090C16),
+                onSecondary = secondaryAccent.accessibleInkColor(),
                 secondaryContainer = lerp(surfMid, secondaryAccent, 0.24f),
                 onSecondaryContainer = Color(0xFFECF0FF),
                 tertiary = tertiaryAccent,
-                onTertiary = Color(0xFF041711),
-                tertiaryContainer = Color(0xFF122923),
-                onTertiaryContainer = Color(0xFFD6FFF2),
+                onTertiary = tertiaryAccent.accessibleInkColor(),
+                tertiaryContainer = Color(0xFF102B23),
+                onTertiaryContainer = Color(0xFFC7F9E8),
                 background = baseBg,
-                onBackground = Color(0xFFF4F7FD),
+                onBackground = Color(0xFFF3F6FC),
                 surface = surfLow,
-                onSurface = Color(0xFFF4F7FD),
+                onSurface = Color(0xFFF3F6FC),
                 surfaceVariant = surfMid,
-                onSurfaceVariant = Color(0xFFA7B2C9),
+                onSurfaceVariant = Color(0xFFA6B2C9),
                 surfaceContainerLowest = baseBg,
                 surfaceContainerLow = surfLow,
                 surfaceContainer = surfMid,
@@ -249,15 +272,25 @@ fun CalarmTheme(
                 outline = Color(0xFF4A556E),
                 outlineVariant = Color(0xFF293142),
                 error = Color(0xFFFF6E7A),
-                onError = Color(0xFF290006)
+                onError = Color(0xFF290006),
+                errorContainer = Color(0xFF331218),
+                onErrorContainer = Color(0xFFFFDCE0)
             )
         }
     }
 
+    val semanticColors = resolveCalarmSemanticColors(
+        isLight = isLight,
+        backgroundStyle = backgroundStyle,
+        surfaceContainer = colorScheme.surfaceContainer
+    )
+
     CompositionLocalProvider(
         LocalHazeState provides hazeState,
         LocalBlurQuality provides blurQuality,
-        LocalIsLightTheme provides isLight
+        LocalIsLightTheme provides isLight,
+        LocalCalarmColors provides semanticColors,
+        LocalReducedMotion provides reducedMotion
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

@@ -1,6 +1,12 @@
 package dev.calarm.app.domain.transfer
 
 import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.TierDefaultProfile
+import dev.calarm.app.domain.model.VeryHighEscalationConfig
+import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import kotlinx.serialization.json.Json
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
@@ -18,9 +24,10 @@ object TemplateTransferCodec {
 
     fun export(
         templates: List<AlarmTemplate>,
-        format: TemplateTransferFormat
+        format: TemplateTransferFormat,
+        priorityDefaults: PrioritySettings? = null
     ): String {
-        val bundle = TemplateTransferMapper.toExportBundle(templates)
+        val bundle = TemplateTransferMapper.toExportBundle(templates, priorityDefaults)
         return when (format) {
             TemplateTransferFormat.JSON -> json.encodeToString(TemplateExportBundle.serializer(), bundle)
             TemplateTransferFormat.XML -> encodeXml(bundle)
@@ -52,6 +59,31 @@ object TemplateTransferCodec {
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
         append("""<calarmExport schemaVersion="${bundle.schemaVersion}" exportedAt="${xmlEsc(bundle.exportedAt)}" app="${xmlEsc(bundle.app)}">""")
         appendLine()
+        bundle.priorityDefaults?.let { defaults ->
+            appendLine("  <priorityDefaults>")
+            val profiles = listOf(defaults.low, defaults.medium, defaults.high, defaults.veryHigh)
+            for (profile in profiles) {
+                append("""    <tierProfile tier="${xmlEsc(profile.tier.name)}" """)
+                append("""alertMode="${xmlEsc(profile.alertMode.name)}" """)
+                append("""vibrationPattern="${xmlEsc(profile.vibrationPattern.name)}" """)
+                append("""crescendo="${profile.crescendoEnabled}" """)
+                append("""snoozeMinutes="${profile.snoozeDurationMin}" """)
+                append("""maxSnoozes="${profile.maxSnoozeCount}" """)
+                append("""highDismissChallenge="${xmlEsc(profile.highDismissChallenge.name)}" """)
+                append("""preReminderMinutes="${xmlEsc(profile.preReminders.leadMinutes.joinToString(","))}" """)
+                append("""liveCountdown="${profile.preReminders.enableLiveCountdown}" """)
+                append("""liveCountdownLeadMinutes="${profile.preReminders.liveCountdownLeadMinutes}" """)
+                append("""subtleVibrate="${profile.preReminders.subtleVibrate}" """)
+                if (profile.tier == PriorityTier.VERY_HIGH) {
+                    appendLine(">")
+                    appendVeryHighElement(this, "      ", profile.veryHighConfig)
+                    appendLine("    </tierProfile>")
+                } else {
+                    appendLine("/>")
+                }
+            }
+            appendLine("  </priorityDefaults>")
+        }
         for (template in bundle.templates) {
             append("""  <template name="${xmlEsc(template.name)}" """)
             append("""description="${xmlEsc(template.description)}" """)
@@ -88,7 +120,39 @@ object TemplateTransferCodec {
                 append("""snoozeMinutes="${item.snoozeMinutes}" """)
                 append("""maxSnoozes="${item.maxSnoozes}" """)
                 append("""dismissChallenge="${xmlEsc(item.dismissChallenge)}" """)
-                appendLine("""preNotifyMinutes="${item.preNotifyMinutes}" />""")
+                append("""preNotifyMinutes="${item.preNotifyMinutes}" """)
+                item.priorityTier?.let { append("""priorityTier="${xmlEsc(it)}" """) }
+                append("""useGlobalTierDefaults="${item.useGlobalTierDefaults}" """)
+                item.preReminderMinutes?.let { mins ->
+                    append("""preReminderMinutes="${xmlEsc(mins.joinToString(","))}" """)
+                }
+                item.liveCountdown?.let { append("""liveCountdown="$it" """) }
+                item.liveCountdownLeadMinutes?.let { append("""liveCountdownLeadMinutes="$it" """) }
+
+                val vh = item.veryHighConfig
+                if (vh == null) {
+                    appendLine("/>")
+                } else {
+                    appendLine(">")
+                    append("""      <veryHigh escalationDelaySec="${vh.escalationDelaySec}" """)
+                    append("""rampDurationSec="${vh.rampDurationSec}" """)
+                    append("""initialVolumeFraction="${vh.initialVolumeFraction}" """)
+                    append("""maxVolumeFraction="${vh.maxVolumeFraction}" """)
+                    append("""boostAlarmStream="${vh.boostAlarmStream}" """)
+                    append("""minStreamPct="${vh.minStreamPct}" """)
+                    append("""bypassDnd="${vh.bypassDnd}" """)
+                    append("""escalateVibration="${vh.escalateVibration}" """)
+                    append("""dismissalMode="${xmlEsc(vh.dismissalMode)}" """)
+                    append("""holdSec="${vh.holdSec}" """)
+                    append("""confirmationPhrase="${xmlEsc(vh.confirmationPhrase)}" """)
+                    append("""mathProblemCount="${vh.mathProblemCount}" """)
+                    append("""patternNodeCount="${vh.patternNodeCount}" """)
+                    append("""safetyNetEnabled="${vh.safetyNetEnabled}" """)
+                    append("""safetyNetIntervalMin="${vh.safetyNetIntervalMin}" """)
+                    append("""safetyNetMaxRetriggers="${vh.safetyNetMaxRetriggers}" """)
+                    appendLine("""ringCycleTimeoutMin="${vh.ringCycleTimeoutMin}" />""")
+                    appendLine("    </item>")
+                }
             }
             appendLine("  </template>")
         }
@@ -98,7 +162,6 @@ object TemplateTransferCodec {
     private fun decodeXml(content: String): TemplateExportBundle {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
-            // Disable external entities for safe XML parsing
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
@@ -109,9 +172,12 @@ object TemplateTransferCodec {
             throw IllegalArgumentException("Invalid XML root element '<${root.tagName}>'. Expected '<calarmExport>'.")
         }
 
-        val schemaVersion = root.attrInt("schemaVersion", TemplateExportBundle.CURRENT_SCHEMA_VERSION)
+        val schemaVersion = root.attrInt("schemaVersion", 1)
         val exportedAt = root.attrString("exportedAt", "")
         val app = root.attrString("app", "Calarm")
+        val priorityDefaults = root.childElements("priorityDefaults").firstOrNull()?.let { pdEl ->
+            parsePriorityDefaultsXml(pdEl)
+        }
 
         val templateNodes = root.childElements("template")
         val templates = templateNodes.map { tEl ->
@@ -135,6 +201,36 @@ object TemplateTransferCodec {
             }
 
             val items = tEl.childElements("item").map { iEl ->
+                val preReminderMinutes = if (iEl.hasAttribute("preReminderMinutes")) {
+                    iEl.getAttribute("preReminderMinutes")
+                        .split(",")
+                        .mapNotNull { it.trim().toIntOrNull() }
+                } else {
+                    null
+                }
+                val vhEl = iEl.childElements("veryHigh").firstOrNull()
+                val vhConfig = vhEl?.let { el ->
+                    ExportedVeryHighConfig(
+                        escalationDelaySec = el.attrInt("escalationDelaySec", 30),
+                        rampDurationSec = el.attrInt("rampDurationSec", 60),
+                        initialVolumeFraction = el.attrFloat("initialVolumeFraction", 0.30f),
+                        maxVolumeFraction = el.attrFloat("maxVolumeFraction", 1.0f),
+                        boostAlarmStream = el.attrBool("boostAlarmStream", true),
+                        minStreamPct = el.attrInt("minStreamPct", 85),
+                        bypassDnd = el.attrBool("bypassDnd", true),
+                        escalateVibration = el.attrBool("escalateVibration", true),
+                        dismissalMode = el.attrString("dismissalMode", "PRESS_AND_HOLD"),
+                        holdSec = el.attrInt("holdSec", 3),
+                        confirmationPhrase = el.attrString("confirmationPhrase", "ON IT"),
+                        mathProblemCount = el.attrInt("mathProblemCount", 1),
+                        patternNodeCount = el.attrInt("patternNodeCount", 4),
+                        safetyNetEnabled = el.attrBool("safetyNetEnabled", true),
+                        safetyNetIntervalMin = el.attrInt("safetyNetIntervalMin", 4),
+                        safetyNetMaxRetriggers = el.attrInt("safetyNetMaxRetriggers", 6),
+                        ringCycleTimeoutMin = el.attrInt("ringCycleTimeoutMin", 5)
+                    )
+                }
+
                 ExportedItem(
                     title = iEl.attrString("title", "Alarm"),
                     note = iEl.attrString("note", ""),
@@ -148,7 +244,13 @@ object TemplateTransferCodec {
                     snoozeMinutes = iEl.attrInt("snoozeMinutes", 10),
                     maxSnoozes = iEl.attrInt("maxSnoozes", 3),
                     dismissChallenge = iEl.attrString("dismissChallenge", "SLIDE"),
-                    preNotifyMinutes = iEl.attrInt("preNotifyMinutes", 15)
+                    preNotifyMinutes = iEl.attrInt("preNotifyMinutes", 15),
+                    priorityTier = iEl.attrStringOrNull("priorityTier"),
+                    useGlobalTierDefaults = iEl.attrBool("useGlobalTierDefaults", true),
+                    preReminderMinutes = preReminderMinutes,
+                    liveCountdown = iEl.attrBoolOrNull("liveCountdown"),
+                    liveCountdownLeadMinutes = iEl.attrIntOrNull("liveCountdownLeadMinutes"),
+                    veryHighConfig = vhConfig
                 )
             }
 
@@ -169,9 +271,113 @@ object TemplateTransferCodec {
             schemaVersion = schemaVersion,
             exportedAt = exportedAt,
             app = app,
+            priorityDefaults = priorityDefaults,
             templates = templates
         )
     }
+
+    private fun appendVeryHighElement(
+        builder: StringBuilder,
+        indent: String,
+        vh: VeryHighEscalationConfig
+    ) {
+        builder.append("""$indent<veryHigh escalationDelaySec="${vh.escalationDelaySeconds}" """)
+        builder.append("""rampDurationSec="${vh.rampDurationSeconds}" """)
+        builder.append("""initialVolumeFraction="${vh.initialVolumeFraction}" """)
+        builder.append("""maxVolumeFraction="${vh.maxVolumeFraction}" """)
+        builder.append("""boostAlarmStream="${vh.boostSystemAlarmStream}" """)
+        builder.append("""minStreamPct="${vh.minSystemAlarmVolumePercent}" """)
+        builder.append("""bypassDnd="${vh.bypassDndWhenPermitted}" """)
+        builder.append("""escalateVibration="${vh.escalateVibrationCadence}" """)
+        builder.append("""dismissalMode="${xmlEsc(vh.dismissalMode.name)}" """)
+        builder.append("""holdSec="${vh.holdDurationSeconds}" """)
+        builder.append("""confirmationPhrase="${xmlEsc(vh.confirmationPhrase)}" """)
+        builder.append("""mathProblemCount="${vh.mathProblemCount}" """)
+        builder.append("""patternNodeCount="${vh.patternNodeCount}" """)
+        builder.append("""safetyNetEnabled="${vh.safetyNetEnabled}" """)
+        builder.append("""safetyNetIntervalMin="${vh.safetyNetIntervalMinutes}" """)
+        builder.append("""safetyNetMaxRetriggers="${vh.safetyNetMaxRetriggers}" """)
+        builder.appendLine("""ringCycleTimeoutMin="${vh.ringCycleTimeoutMinutes}" />""")
+    }
+
+    private fun parsePriorityDefaultsXml(pdEl: Element): PrioritySettings {
+        val base = PrioritySettings()
+        var resolved = base
+        for (tpEl in pdEl.childElements("tierProfile")) {
+            val tierRaw = tpEl.attrStringOrNull("tier") ?: continue
+            val tier = PriorityTier.entries.firstOrNull {
+                it.name.equals(tierRaw.trim(), ignoreCase = true)
+            } ?: continue
+            val fallback = base.profileFor(tier)
+            val leadMinutes = if (tpEl.hasAttribute("preReminderMinutes")) {
+                tpEl.getAttribute("preReminderMinutes")
+                    .split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+            } else {
+                fallback.preReminders.leadMinutes
+            }
+            val preReminders = EffectiveAlertPolicyResolver.sanitizePreReminders(
+                PreReminderConfig(
+                    leadMinutes = leadMinutes,
+                    enableLiveCountdown = tpEl.attrBool("liveCountdown", fallback.preReminders.enableLiveCountdown),
+                    liveCountdownLeadMinutes = tpEl.attrInt(
+                        "liveCountdownLeadMinutes",
+                        fallback.preReminders.liveCountdownLeadMinutes
+                    ),
+                    subtleVibrate = tpEl.attrBool("subtleVibrate", fallback.preReminders.subtleVibrate)
+                ),
+                allowLiveCountdown = tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH
+            )
+            val vhConfig = tpEl.childElements("veryHigh").firstOrNull()?.let { vhEl ->
+                EffectiveAlertPolicyResolver.sanitizeVeryHighConfig(
+                    VeryHighEscalationConfig(
+                        escalationDelaySeconds = vhEl.attrInt("escalationDelaySec", fallback.veryHighConfig.escalationDelaySeconds),
+                        rampDurationSeconds = vhEl.attrInt("rampDurationSec", fallback.veryHighConfig.rampDurationSeconds),
+                        initialVolumeFraction = vhEl.attrFloat("initialVolumeFraction", fallback.veryHighConfig.initialVolumeFraction),
+                        maxVolumeFraction = vhEl.attrFloat("maxVolumeFraction", fallback.veryHighConfig.maxVolumeFraction),
+                        boostSystemAlarmStream = vhEl.attrBool("boostAlarmStream", fallback.veryHighConfig.boostSystemAlarmStream),
+                        minSystemAlarmVolumePercent = vhEl.attrInt("minStreamPct", fallback.veryHighConfig.minSystemAlarmVolumePercent),
+                        bypassDndWhenPermitted = vhEl.attrBool("bypassDnd", fallback.veryHighConfig.bypassDndWhenPermitted),
+                        escalateVibrationCadence = vhEl.attrBool("escalateVibration", fallback.veryHighConfig.escalateVibrationCadence),
+                        dismissalMode = parseEnumOrDefault(
+                            vhEl.attrString("dismissalMode", fallback.veryHighConfig.dismissalMode.name),
+                            fallback.veryHighConfig.dismissalMode
+                        ),
+                        holdDurationSeconds = vhEl.attrInt("holdSec", fallback.veryHighConfig.holdDurationSeconds),
+                        confirmationPhrase = vhEl.attrString("confirmationPhrase", fallback.veryHighConfig.confirmationPhrase),
+                        mathProblemCount = vhEl.attrInt("mathProblemCount", fallback.veryHighConfig.mathProblemCount),
+                        patternNodeCount = vhEl.attrInt("patternNodeCount", fallback.veryHighConfig.patternNodeCount),
+                        safetyNetEnabled = vhEl.attrBool("safetyNetEnabled", fallback.veryHighConfig.safetyNetEnabled),
+                        safetyNetIntervalMinutes = vhEl.attrInt("safetyNetIntervalMin", fallback.veryHighConfig.safetyNetIntervalMinutes),
+                        safetyNetMaxRetriggers = vhEl.attrInt("safetyNetMaxRetriggers", fallback.veryHighConfig.safetyNetMaxRetriggers),
+                        ringCycleTimeoutMinutes = vhEl.attrInt("ringCycleTimeoutMin", fallback.veryHighConfig.ringCycleTimeoutMinutes)
+                    )
+                )
+            } ?: fallback.veryHighConfig
+            val profile = TierDefaultProfile(
+                tier = tier,
+                preReminders = preReminders,
+                alertMode = parseEnumOrDefault(tpEl.attrString("alertMode", fallback.alertMode.name), fallback.alertMode),
+                vibrationPattern = parseEnumOrDefault(
+                    tpEl.attrString("vibrationPattern", fallback.vibrationPattern.name),
+                    fallback.vibrationPattern
+                ),
+                crescendoEnabled = tpEl.attrBool("crescendo", fallback.crescendoEnabled),
+                snoozeDurationMin = tpEl.attrInt("snoozeMinutes", fallback.snoozeDurationMin).coerceIn(1, 60),
+                maxSnoozeCount = tpEl.attrInt("maxSnoozes", fallback.maxSnoozeCount).coerceIn(0, 10),
+                highDismissChallenge = parseEnumOrDefault(
+                    tpEl.attrString("highDismissChallenge", fallback.highDismissChallenge.name),
+                    fallback.highDismissChallenge
+                ),
+                veryHighConfig = vhConfig
+            )
+            resolved = resolved.withProfile(profile)
+        }
+        return resolved
+    }
+
+    private inline fun <reified T : Enum<T>> parseEnumOrDefault(raw: String, default: T): T =
+        enumValues<T>().firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: default
 
     private fun xmlEsc(value: String): String = buildString(value.length) {
         for (ch in value) {
@@ -207,6 +413,15 @@ object TemplateTransferCodec {
     private fun Element.attrInt(name: String, default: Int): Int =
         if (hasAttribute(name)) getAttribute(name).toIntOrNull() ?: default else default
 
+    private fun Element.attrIntOrNull(name: String): Int? =
+        if (hasAttribute(name)) getAttribute(name).toIntOrNull() else null
+
+    private fun Element.attrFloat(name: String, default: Float): Float =
+        if (hasAttribute(name)) getAttribute(name).toFloatOrNull() ?: default else default
+
     private fun Element.attrBool(name: String, default: Boolean): Boolean =
         if (hasAttribute(name)) getAttribute(name).toBooleanStrictOrNull() ?: default else default
+
+    private fun Element.attrBoolOrNull(name: String): Boolean? =
+        if (hasAttribute(name)) getAttribute(name).toBooleanStrictOrNull() else null
 }

@@ -4,7 +4,11 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.InstanceOverride
+import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.OverrideType
+import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
 import org.junit.Assert.assertEquals
@@ -22,7 +26,7 @@ class ScheduleResolverTest {
 
     @Test
     fun `specific date template overrides weekly and daily while overlay stacks`() {
-        val monday = LocalDate.of(2026, 12, 28) // Monday
+        val monday = LocalDate.of(2026, 12, 28)
 
         val daily = AlarmTemplate(
             id = "daily",
@@ -71,7 +75,7 @@ class ScheduleResolverTest {
 
     @Test
     fun `weekly overrides daily when no specific date exists`() {
-        val tuesday = LocalDate.of(2026, 12, 29) // Tuesday
+        val tuesday = LocalDate.of(2026, 12, 29)
         val daily = AlarmTemplate(id = "daily", name = "Daily", scheduleType = ScheduleType.DAILY)
         val weekly = AlarmTemplate(
             id = "weekly",
@@ -157,5 +161,94 @@ class ScheduleResolverTest {
 
         assertTrue(next != null)
         assertEquals("i2", next!!.item.id)
+    }
+
+    @Test
+    fun `attaches effective alert policy and preserves priority tier through cascade delay`() {
+        val date = LocalDate.of(2026, 12, 29)
+        val customSettings = PrioritySettings()
+        val tpl = AlarmTemplate(
+            id = "tpl",
+            name = "Priority Day",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(
+                    id = "vh",
+                    templateId = "tpl",
+                    title = "Critical Meds",
+                    hour = 7,
+                    minute = 0,
+                    priorityTier = PriorityTier.VERY_HIGH,
+                    useGlobalTierDefaults = false,
+                    overrides = ItemPriorityOverrides(
+                        preReminders = PreReminderConfig(leadMinutes = listOf(45, 10), enableLiveCountdown = true)
+                    )
+                ),
+                TemplateItem(
+                    id = "med",
+                    templateId = "tpl",
+                    title = "Standup",
+                    hour = 8,
+                    minute = 0,
+                    priorityTier = PriorityTier.MEDIUM,
+                    useGlobalTierDefaults = true
+                )
+            )
+        )
+
+        val initial = ScheduleResolver.resolveForDate(date, listOf(tpl), emptyList(), zone, customSettings)
+        val vh = initial.first { it.item.id == "vh" }
+        assertEquals(PriorityTier.VERY_HIGH, vh.effectivePolicy.tier)
+        assertEquals(listOf(45, 10), vh.effectivePolicy.preReminders.leadMinutes)
+        assertTrue(vh.effectivePolicy.safetyNetEnabled)
+
+        val overrides = ScheduleResolver.buildDelayOverrides(
+            targetInstance = vh,
+            allInstancesOnDate = initial,
+            existingOverrides = emptyList(),
+            addMinutes = 15,
+            cascadeTemplate = true,
+            zoneId = zone
+        )
+        val shifted = ScheduleResolver.resolveForDate(date, listOf(tpl), overrides, zone, customSettings)
+        val shiftedVh = shifted.first { it.item.id == "vh" }
+        val shiftedMed = shifted.first { it.item.id == "med" }
+
+        assertEquals(PriorityTier.VERY_HIGH, shiftedVh.effectivePolicy.tier)
+        assertEquals(listOf(45, 10), shiftedVh.effectivePolicy.preReminders.leadMinutes)
+        assertEquals(LocalDateTime.of(2026, 12, 29, 7, 15), shiftedVh.effectiveTime)
+        assertEquals(PriorityTier.MEDIUM, shiftedMed.effectivePolicy.tier)
+        assertEquals(LocalDateTime.of(2026, 12, 29, 8, 15), shiftedMed.effectiveTime)
+    }
+
+    @Test
+    fun `completed instance is excluded from upcoming while remaining visible on date`() {
+        val date = LocalDate.of(2026, 12, 29)
+        val tpl = AlarmTemplate(
+            id = "tpl",
+            name = "Daily",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "done1", templateId = "tpl", title = "Done", hour = 7, minute = 0),
+                TemplateItem(id = "next2", templateId = "tpl", title = "Next", hour = 8, minute = 0)
+            )
+        )
+        val completed = InstanceOverride(
+            id = "done1_$date",
+            templateItemId = "done1",
+            targetDate = date,
+            overrideType = OverrideType.COMPLETED
+        )
+
+        val day = ScheduleResolver.resolveForDate(date, listOf(tpl), listOf(completed), zone)
+        assertTrue(day.first { it.item.id == "done1" }.isCompleted)
+
+        val next = ScheduleResolver.findNextUpcoming(
+            now = LocalDateTime.of(2026, 12, 29, 6, 30),
+            templates = listOf(tpl),
+            overrides = listOf(completed),
+            zoneId = zone
+        )
+        assertEquals("next2", next?.item?.id)
     }
 }

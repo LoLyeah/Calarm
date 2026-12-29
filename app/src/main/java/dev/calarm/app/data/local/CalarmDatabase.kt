@@ -8,10 +8,12 @@ import androidx.room.RoomDatabase
         AlarmTemplateEntity::class,
         TemplateItemEntity::class,
         TemplateSpecificDateEntity::class,
-        InstanceOverrideEntity::class
+        InstanceOverrideEntity::class,
+        SafetyNetEntity::class,
+        ScheduledTriggerEntity::class
     ],
-    version = 1,
-    exportSchema = false
+    version = 2,
+    exportSchema = true
 )
 abstract class CalarmDatabase : RoomDatabase() {
     abstract fun calarmDao(): CalarmDao

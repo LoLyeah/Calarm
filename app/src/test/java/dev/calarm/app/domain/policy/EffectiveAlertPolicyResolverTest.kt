@@ -1,0 +1,235 @@
+package dev.calarm.app.domain.policy
+
+import dev.calarm.app.domain.model.AlertMode
+import dev.calarm.app.domain.model.DismissChallenge
+import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.ItemPriorityOverrides
+import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VeryHighDismissalMode
+import dev.calarm.app.domain.model.VeryHighEscalationConfig
+import dev.calarm.app.domain.model.VibrationPattern
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EffectiveAlertPolicyResolverTest {
+
+    @Test
+    fun `global defaults resolve accurately across all four priority tiers`() {
+        val settings = PrioritySettings()
+
+        val low = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Low", hour = 9, minute = 0, priorityTier = PriorityTier.LOW),
+            settings
+        )
+        assertEquals(PriorityTier.LOW, low.tier)
+        assertFalse(low.usesForegroundService)
+        assertFalse(low.playAlarmAudio)
+        assertFalse(low.persistentVibration)
+        assertFalse(low.fullScreenTakeover)
+        assertFalse(low.safetyNetEnabled)
+        assertTrue(low.allowDirectNotificationDismiss)
+        assertTrue(low.preReminders.leadMinutes.isEmpty())
+        assertFalse(low.preReminders.enableLiveCountdown)
+
+        val medium = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Med", hour = 9, minute = 0, priorityTier = PriorityTier.MEDIUM),
+            settings
+        )
+        assertEquals(PriorityTier.MEDIUM, medium.tier)
+        assertTrue(medium.usesForegroundService)
+        assertFalse(medium.playAlarmAudio)
+        assertTrue(medium.persistentVibration)
+        assertFalse(medium.fullScreenTakeover)
+        assertFalse(medium.safetyNetEnabled)
+        assertTrue(medium.allowDirectNotificationDismiss)
+        assertEquals(listOf(10), medium.preReminders.leadMinutes)
+
+        val high = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "High", hour = 7, minute = 0, priorityTier = PriorityTier.HIGH),
+            settings
+        )
+        assertEquals(PriorityTier.HIGH, high.tier)
+        assertTrue(high.usesForegroundService)
+        assertTrue(high.playAlarmAudio)
+        assertTrue(high.persistentVibration)
+        assertTrue(high.fullScreenTakeover)
+        assertFalse(high.safetyNetEnabled)
+        assertFalse(high.allowDirectNotificationDismiss)
+        assertEquals(DismissChallenge.SLIDE, high.highDismissChallenge)
+        assertEquals(listOf(30, 5), high.preReminders.leadMinutes)
+
+        val veryHigh = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Critical", hour = 8, minute = 0, priorityTier = PriorityTier.VERY_HIGH),
+            settings
+        )
+        assertEquals(PriorityTier.VERY_HIGH, veryHigh.tier)
+        assertTrue(veryHigh.usesForegroundService)
+        assertTrue(veryHigh.playAlarmAudio)
+        assertTrue(veryHigh.persistentVibration)
+        assertTrue(veryHigh.fullScreenTakeover)
+        assertTrue(veryHigh.bypassDndWhenPermitted)
+        assertFalse(veryHigh.allowDirectNotificationDismiss)
+        assertTrue(veryHigh.safetyNetEnabled)
+        assertNotNull(veryHigh.veryHighDismissalMode)
+        assertEquals(VeryHighDismissalMode.PRESS_AND_HOLD, veryHigh.veryHighDismissalMode)
+        assertEquals(listOf(60, 15, 5), veryHigh.preReminders.leadMinutes)
+        assertTrue(veryHigh.preReminders.enableLiveCountdown)
+    }
+
+    @Test
+    fun `partial per-item overrides inherit unspecified fields from tier defaults`() {
+        val settings = PrioritySettings()
+        val item = TemplateItem(
+            templateId = "t",
+            title = "Custom High",
+            hour = 7,
+            minute = 30,
+            priorityTier = PriorityTier.HIGH,
+            useGlobalTierDefaults = false,
+            overrides = ItemPriorityOverrides(
+                highDismissChallenge = DismissChallenge.NONE,
+                snoozeDurationMin = 15
+            )
+        )
+
+        val policy = EffectiveAlertPolicyResolver.resolve(item, settings)
+        assertEquals(DismissChallenge.NONE, policy.highDismissChallenge)
+        assertTrue(policy.allowDirectNotificationDismiss)
+        assertEquals(15, policy.snoozeDurationMin)
+        assertEquals(listOf(30, 5), policy.preReminders.leadMinutes)
+        assertEquals(VibrationPattern.ESCALATING, policy.vibrationPattern)
+    }
+
+    @Test
+    fun `pre-reminders are deduplicated sorted descending and capped at five entries`() {
+        val item = TemplateItem(
+            templateId = "t",
+            title = "Busy",
+            hour = 10,
+            minute = 0,
+            priorityTier = PriorityTier.HIGH,
+            useGlobalTierDefaults = false,
+            overrides = ItemPriorityOverrides(
+                preReminders = PreReminderConfig(
+                    leadMinutes = listOf(-5, 0, 5, 60, 15, 60, 120, 30, 240, 2000),
+                    enableLiveCountdown = true,
+                    liveCountdownLeadMinutes = 500
+                )
+            )
+        )
+
+        val policy = EffectiveAlertPolicyResolver.resolve(item)
+        assertEquals(listOf(240, 120, 60, 30, 15), policy.preReminders.leadMinutes)
+        assertTrue(policy.preReminders.enableLiveCountdown)
+        assertEquals(240, policy.preReminders.liveCountdownLeadMinutes)
+    }
+
+    @Test
+    fun `low tier never enables alarm audio persistent vibrate live countdown or safety net`() {
+        val item = TemplateItem(
+            templateId = "t",
+            title = "Gentle",
+            hour = 15,
+            minute = 0,
+            priorityTier = PriorityTier.LOW,
+            useGlobalTierDefaults = false,
+            overrides = ItemPriorityOverrides(
+                alertMode = AlertMode.SOUND_AND_VIBRATE,
+                crescendoEnabled = true,
+                preReminders = PreReminderConfig(
+                    leadMinutes = listOf(10),
+                    enableLiveCountdown = true
+                ),
+                veryHighConfig = VeryHighEscalationConfig(safetyNetEnabled = true)
+            )
+        )
+
+        val policy = EffectiveAlertPolicyResolver.resolve(item)
+        assertFalse(policy.usesForegroundService)
+        assertFalse(policy.playAlarmAudio)
+        assertFalse(policy.persistentVibration)
+        assertFalse(policy.fullScreenTakeover)
+        assertFalse(policy.safetyNetEnabled)
+        assertFalse(policy.preReminders.enableLiveCountdown)
+        assertNull(policy.veryHighConfig)
+        assertNull(policy.veryHighDismissalMode)
+        assertEquals(listOf(10), policy.preReminders.leadMinutes)
+    }
+
+    @Test
+    fun `very high enforces audio vibration non-bypassable dismissal and clamps escalation config`() {
+        val item = TemplateItem(
+            templateId = "t",
+            title = "Insulin",
+            hour = 8,
+            minute = 0,
+            priorityTier = PriorityTier.VERY_HIGH,
+            useGlobalTierDefaults = false,
+            overrides = ItemPriorityOverrides(
+                alertMode = AlertMode.VIBRATE_ONLY,
+                highDismissChallenge = DismissChallenge.NONE,
+                veryHighConfig = VeryHighEscalationConfig(
+                    escalationDelaySeconds = 1,
+                    rampDurationSeconds = 500,
+                    initialVolumeFraction = 0.01f,
+                    maxVolumeFraction = 0.20f,
+                    minSystemAlarmVolumePercent = 150,
+                    dismissalMode = VeryHighDismissalMode.MATH_CHALLENGE,
+                    holdDurationSeconds = 0,
+                    confirmationPhrase = "   ",
+                    mathProblemCount = 9,
+                    patternNodeCount = 1,
+                    safetyNetIntervalMinutes = 1,
+                    safetyNetMaxRetriggers = 99,
+                    ringCycleTimeoutMinutes = 0
+                )
+            )
+        )
+
+        val policy = EffectiveAlertPolicyResolver.resolve(item)
+        assertTrue(policy.playAlarmAudio)
+        assertTrue(policy.persistentVibration)
+        assertFalse(policy.allowDirectNotificationDismiss)
+        assertEquals(AlertMode.SOUND_AND_VIBRATE, policy.alertMode)
+        assertEquals(VeryHighDismissalMode.MATH_CHALLENGE, policy.veryHighDismissalMode)
+
+        val vh = policy.veryHighConfig!!
+        assertEquals(10, vh.escalationDelaySeconds)
+        assertEquals(180, vh.rampDurationSeconds)
+        assertEquals(0.10f, vh.initialVolumeFraction, 0.001f)
+        assertEquals(0.50f, vh.maxVolumeFraction, 0.001f)
+        assertEquals(100, vh.minSystemAlarmVolumePercent)
+        assertEquals(2, vh.holdDurationSeconds)
+        assertEquals("ON IT", vh.confirmationPhrase)
+        assertEquals(3, vh.mathProblemCount)
+        assertEquals(4, vh.patternNodeCount)
+        assertEquals(2, vh.safetyNetIntervalMinutes)
+        assertEquals(20, vh.safetyNetMaxRetriggers)
+        assertEquals(1, vh.ringCycleTimeoutMinutes)
+    }
+
+    @Test
+    fun `syncLegacyFields mirrors priority policy onto legacy TemplateItem properties`() {
+        val raw = TemplateItem(
+            templateId = "t",
+            title = "Quiet Note",
+            entryType = EntryType.ALARM,
+            alertMode = AlertMode.SOUND_AND_VIBRATE,
+            hour = 16,
+            minute = 0,
+            priorityTier = PriorityTier.LOW,
+            useGlobalTierDefaults = true
+        )
+        val synced = raw.withSyncedLegacyFields()
+        assertEquals(EntryType.REMINDER, synced.entryType)
+        assertEquals(0, synced.preNotifyMinutes)
+        assertEquals(DismissChallenge.NONE, synced.dismissChallenge)
+    }
+}

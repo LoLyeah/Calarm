@@ -1,5 +1,6 @@
 package dev.calarm.app.ui.templates
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,11 +15,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,13 +31,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -50,13 +52,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -67,18 +69,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.calarm.app.domain.diagnostics.DiagnosticCheck
+import dev.calarm.app.domain.diagnostics.SystemHealthSnapshot
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.ItemPriorityOverrides
+import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import dev.calarm.app.ui.components.CompactTimeSelector
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
+import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.LiquidGlassSurface
+import dev.calarm.app.ui.components.PreReminderSelector
+import dev.calarm.app.ui.components.PriorityBadge
+import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.TemplateVisuals
+import dev.calarm.app.ui.components.formatPreReminderSummary
+import dev.calarm.app.ui.theme.LocalCalarmColors
+import dev.calarm.app.ui.theme.LocalIsLightTheme
+import dev.calarm.app.ui.theme.accessibleInkColor
+import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -93,507 +118,671 @@ import java.util.UUID
 @Composable
 fun TemplateEditorScreen(
     initialTemplate: AlarmTemplate?,
+    prioritySettings: PrioritySettings,
+    systemHealth: SystemHealthSnapshot,
     use24HourClock: Boolean,
     formatHourMinute: (Int, Int) -> String,
+    onFixCheck: (DiagnosticCheck) -> Unit,
     onAccentPreviewChange: (Long?) -> Unit,
     onSave: (AlarmTemplate) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semanticColors = LocalCalarmColors.current
+    val isLight = LocalIsLightTheme.current
+
     val templateId = remember(initialTemplate) { initialTemplate?.id ?: UUID.randomUUID().toString() }
+    val initialDays = remember(initialTemplate) {
+        initialTemplate?.daysOfWeek ?: setOf(
+            DayOfWeek.MONDAY,
+            DayOfWeek.TUESDAY,
+            DayOfWeek.WEDNESDAY,
+            DayOfWeek.THURSDAY,
+            DayOfWeek.FRIDAY
+        )
+    }
+
     var name by remember(initialTemplate) { mutableStateOf(initialTemplate?.name ?: "") }
     var description by remember(initialTemplate) { mutableStateOf(initialTemplate?.description ?: "") }
     var iconName by remember(initialTemplate) { mutableStateOf(initialTemplate?.iconName ?: "schedule") }
     var accentColorArgb by remember(initialTemplate) {
-        mutableLongStateOf(initialTemplate?.accentColorArgb ?: 0xFF6B8AFF)
+        mutableLongStateOf(initialTemplate?.accentColorArgb ?: 0xFF5B7FFF)
     }
     var scheduleType by remember(initialTemplate) {
         mutableStateOf(initialTemplate?.scheduleType ?: ScheduleType.WEEKLY)
     }
-    var daysOfWeek by remember(initialTemplate) {
-        mutableStateOf(
-            initialTemplate?.daysOfWeek ?: setOf(
-                DayOfWeek.MONDAY,
-                DayOfWeek.TUESDAY,
-                DayOfWeek.WEDNESDAY,
-                DayOfWeek.THURSDAY,
-                DayOfWeek.FRIDAY
-            )
-        )
-    }
+    var daysOfWeek by remember(initialTemplate) { mutableStateOf(initialDays) }
     var intervalDays by remember(initialTemplate) { mutableIntStateOf(initialTemplate?.intervalDays ?: 1) }
-    var specificDates by remember(initialTemplate) {
-        mutableStateOf(initialTemplate?.specificDates ?: emptySet())
+    val initialSpecificDates: Set<LocalDate> = remember(initialTemplate) {
+        initialTemplate?.specificDates ?: emptySet<LocalDate>()
     }
+    val initialItems: List<TemplateItem> = remember(initialTemplate) {
+        initialTemplate?.items ?: emptyList<TemplateItem>()
+    }
+
+    var specificDates by remember(initialTemplate) { mutableStateOf(initialSpecificDates) }
     var isOverlay by remember(initialTemplate) { mutableStateOf(initialTemplate?.isOverlay ?: false) }
-    var items by remember(initialTemplate) { mutableStateOf(initialTemplate?.items ?: emptyList()) }
+    var items by remember(initialTemplate) { mutableStateOf(initialItems) }
 
     var editingItem by remember { mutableStateOf<TemplateItem?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = name != (initialTemplate?.name ?: "") ||
+        description != (initialTemplate?.description ?: "") ||
+        iconName != (initialTemplate?.iconName ?: "schedule") ||
+        accentColorArgb != (initialTemplate?.accentColorArgb ?: 0xFF5B7FFF) ||
+        scheduleType != (initialTemplate?.scheduleType ?: ScheduleType.WEEKLY) ||
+        daysOfWeek != initialDays ||
+        intervalDays != (initialTemplate?.intervalDays ?: 1) ||
+        specificDates != initialSpecificDates ||
+        isOverlay != (initialTemplate?.isOverlay ?: false) ||
+        items != initialItems
+
+    fun buildTemplateToSave(): AlarmTemplate = AlarmTemplate(
+        id = templateId,
+        name = name.trim().ifBlank { "Untitled Template" },
+        description = description.trim(),
+        iconName = iconName,
+        accentColorArgb = accentColorArgb,
+        isEnabled = initialTemplate?.isEnabled ?: true,
+        scheduleType = scheduleType,
+        daysOfWeek = daysOfWeek,
+        intervalDays = intervalDays,
+        anchorDate = initialTemplate?.anchorDate ?: LocalDate.now(),
+        specificDates = specificDates,
+        isOverlay = isOverlay,
+        priority = initialTemplate?.priority ?: 1,
+        items = items.sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute }),
+        createdAtEpochMs = initialTemplate?.createdAtEpochMs ?: System.currentTimeMillis(),
+        updatedAtEpochMs = System.currentTimeMillis()
+    )
+
+    fun handleAttemptExit() {
+        if (hasUnsavedChanges) {
+            showDiscardDialog = true
+        } else {
+            onAccentPreviewChange(null)
+            onBack()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onAccentPreviewChange(null)
+        }
+    }
+
+    BackHandler {
+        handleAttemptExit()
+    }
 
     val accent = Color(accentColorArgb)
+    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
+    val onAccent = accent.accessibleInkColor()
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Top App Bar
-        item(key = "topbar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        onAccentPreviewChange(null)
-                        onBack()
-                    }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 740.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item(key = "topbar") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = ::handleAttemptExit,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        Text(
+                            text = if (initialTemplate == null) "New Template" else "Edit Template",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                     }
-                    Text(
-                        text = if (initialTemplate == null) "New Template" else "Edit Template",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
 
-                Button(
-                    onClick = {
-                        val finalTemplate = AlarmTemplate(
-                            id = templateId,
-                            name = name.trim().ifBlank { "Untitled Template" },
-                            description = description.trim(),
-                            iconName = iconName,
-                            accentColorArgb = accentColorArgb,
-                            isEnabled = initialTemplate?.isEnabled ?: true,
-                            scheduleType = scheduleType,
-                            daysOfWeek = daysOfWeek,
-                            intervalDays = intervalDays,
-                            anchorDate = initialTemplate?.anchorDate ?: LocalDate.now(),
-                            specificDates = specificDates,
-                            isOverlay = isOverlay,
-                            priority = initialTemplate?.priority ?: 1,
-                            items = items.sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute }),
-                            createdAtEpochMs = initialTemplate?.createdAtEpochMs ?: System.currentTimeMillis(),
-                            updatedAtEpochMs = System.currentTimeMillis()
+                    Button(
+                        onClick = {
+                            onAccentPreviewChange(null)
+                            onSave(buildTemplateToSave())
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = onAccent
                         )
-                        onAccentPreviewChange(null)
-                        onSave(finalTemplate)
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color(0xFF060A14)
-                    )
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Save", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Identity & Theme Card
-        item(key = "identity") {
-            LiquidGlassSurface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                tintAlpha = 0.58f
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Template name") },
-                        placeholder = { Text("e.g., Deep Workday, Exam Day") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        label = { Text("Description (optional)") },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Text("Accent glow", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(TemplateVisuals.accentSwatches) { swatch ->
-                            val selected = swatch == accentColorArgb
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(swatch))
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable {
-                                        accentColorArgb = swatch
-                                        onAccentPreviewChange(swatch)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = Color(0xFF060A14),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Text("Shape & icon", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(TemplateVisuals.iconChoices) { (key, _) ->
-                            val selected = key == iconName
-                            Box(
-                                modifier = Modifier
-                                    .clickable { iconName = key }
-                                    .padding(2.dp)
-                            ) {
-                                ExpressiveTemplateBadge(
-                                    iconName = key,
-                                    accentColor = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                    size = 44.dp,
-                                    iconSize = 20.dp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Schedule Activation Card using Expressive Morphing ToggleButtons
-        item(key = "schedule") {
-            LiquidGlassSurface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                tintAlpha = 0.58f
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = "Schedule",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            ScheduleType.DAILY to "Daily",
-                            ScheduleType.WEEKLY to "Weekly",
-                            ScheduleType.SPECIFIC_DATES to "Dates",
-                            ScheduleType.MANUAL to "Manual"
-                        ).forEach { (type, label) ->
-                            ToggleButton(
-                                checked = scheduleType == type,
-                                onCheckedChange = { scheduleType = type },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-                                colors = ToggleButtonDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    checkedContainerColor = accent,
-                                    checkedContentColor = MaterialTheme.colorScheme.onPrimary
-                                )
-                            ) {
-                                Text(label, style = MaterialTheme.typography.labelMedium)
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Save", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            item(key = "identity") {
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    tintAlpha = 0.58f
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("Template name") },
+                            placeholder = { Text("e.g., Deep Workday, Exam Day") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = description,
+                            onValueChange = { description = it },
+                            label = { Text("Description (optional)") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Text("Accent glow", style = MaterialTheme.typography.labelLarge)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            items(TemplateVisuals.accentSwatchEntries) { (swatch, swatchLabel) ->
+                                val isSelected = swatch == accentColorArgb
+                                val swatchColor = Color(swatch)
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .semantics {
+                                            contentDescription = swatchLabel
+                                            role = Role.RadioButton
+                                            selected = isSelected
+                                        }
+                                        .clickable {
+                                            accentColorArgb = swatch
+                                            onAccentPreviewChange(swatch)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (isSelected) 40.dp else 36.dp)
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier
+                                                        .border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                        .padding(3.dp)
+                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                                } else {
+                                                    Modifier.border(1.dp, semanticColors.hairlineBorder, CircleShape)
+                                                }
+                                            )
+                                            .clip(CircleShape)
+                                            .background(swatchColor),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = swatchColor.accessibleInkColor(),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text("Shape & icon", style = MaterialTheme.typography.labelLarge)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(TemplateVisuals.iconChoices) { (key, _) ->
+                                val isSelected = key == iconName
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .semantics {
+                                            contentDescription = key
+                                            role = Role.RadioButton
+                                            selected = isSelected
+                                        }
+                                        .clickable { iconName = key },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ExpressiveTemplateBadge(
+                                        iconName = key,
+                                        accentColor = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                        size = 44.dp,
+                                        iconSize = 20.dp
+                                    )
+                                }
                             }
                         }
                     }
+                }
+            }
 
-                    when (scheduleType) {
-                        ScheduleType.DAILY -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (intervalDays == 1) "Runs every day" else "Runs every $intervalDays days",
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = { intervalDays = (intervalDays - 1).coerceAtLeast(1) }) {
-                                        Text("-", color = accent, fontWeight = FontWeight.Bold)
-                                    }
-                                    Text("${intervalDays}d", style = MaterialTheme.typography.titleMedium)
-                                    TextButton(onClick = { intervalDays = (intervalDays + 1).coerceAtMost(30) }) {
-                                        Text("+", color = accent, fontWeight = FontWeight.Bold)
-                                    }
+            item(key = "schedule") {
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    tintAlpha = 0.58f
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "Schedule",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                ScheduleType.DAILY to "Daily",
+                                ScheduleType.WEEKLY to "Weekly",
+                                ScheduleType.SPECIFIC_DATES to "Dates",
+                                ScheduleType.MANUAL to "Manual"
+                            ).forEach { (type, label) ->
+                                ToggleButton(
+                                    checked = scheduleType == type,
+                                    onCheckedChange = { scheduleType = type },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                                    colors = ToggleButtonDefaults.colors(
+                                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        checkedContainerColor = accent,
+                                        checkedContentColor = onAccent
+                                    )
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
 
-                        ScheduleType.WEEKLY -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                DayOfWeek.entries.forEach { day ->
-                                    val selected = day in daysOfWeek
-                                    ToggleButton(
-                                        checked = selected,
-                                        onCheckedChange = {
-                                            daysOfWeek = if (selected) daysOfWeek - day else daysOfWeek + day
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(0.dp),
-                                        colors = ToggleButtonDefaults.colors(
-                                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
-                                            checkedContainerColor = accent,
-                                            checkedContentColor = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    ) {
-                                        Text(
-                                            text = day.name.take(1),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                        )
+                        when (scheduleType) {
+                            ScheduleType.DAILY -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (intervalDays == 1) "Runs every day" else "Runs every $intervalDays days",
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(
+                                            onClick = { intervalDays = (intervalDays - 1).coerceAtLeast(1) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("-", color = adaptedAccent, fontWeight = FontWeight.Bold)
+                                        }
+                                        Text("${intervalDays}d", style = MaterialTheme.typography.titleMedium)
+                                        TextButton(
+                                            onClick = { intervalDays = (intervalDays + 1).coerceAtMost(30) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("+", color = adaptedAccent, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        ScheduleType.SPECIFIC_DATES, ScheduleType.MANUAL -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = LocalDate.now() in specificDates,
-                                        onClick = {
-                                            val today = LocalDate.now()
-                                            specificDates = if (today in specificDates) specificDates - today else specificDates + today
-                                        },
-                                        label = { Text("+ Today") }
-                                    )
-                                    FilterChip(
-                                        selected = LocalDate.now().plusDays(1) in specificDates,
-                                        onClick = {
-                                            val tmr = LocalDate.now().plusDays(1)
-                                            specificDates = if (tmr in specificDates) specificDates - tmr else specificDates + tmr
-                                        },
-                                        label = { Text("+ Tomorrow") }
-                                    )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { showDatePicker = true },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        label = { Text("Pick Date") }
-                                    )
+                            ScheduleType.WEEKLY -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    DayOfWeek.entries.forEach { day ->
+                                        val isSelected = day in daysOfWeek
+                                        ToggleButton(
+                                            checked = isSelected,
+                                            onCheckedChange = {
+                                                daysOfWeek = if (isSelected) daysOfWeek - day else daysOfWeek + day
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp),
+                                            contentPadding = PaddingValues(0.dp),
+                                            colors = ToggleButtonDefaults.colors(
+                                                containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                checkedContainerColor = accent,
+                                                checkedContentColor = onAccent
+                                            )
+                                        ) {
+                                            Text(
+                                                text = day.name.take(1),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
+                            }
 
-                                if (specificDates.isNotEmpty()) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        specificDates.sorted().forEach { date ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(accent.copy(alpha = 0.24f))
-                                                    .clickable { specificDates = specificDates - date }
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(date.toString(), style = MaterialTheme.typography.labelMedium)
-                                                Spacer(Modifier.width(4.dp))
-                                                Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp))
+                            ScheduleType.SPECIFIC_DATES, ScheduleType.MANUAL -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = LocalDate.now() in specificDates,
+                                            onClick = {
+                                                val today = LocalDate.now()
+                                                specificDates = if (today in specificDates) specificDates - today else specificDates + today
+                                            },
+                                            label = { Text("+ Today") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                        FilterChip(
+                                            selected = LocalDate.now().plusDays(1) in specificDates,
+                                            onClick = {
+                                                val tmr = LocalDate.now().plusDays(1)
+                                                specificDates = if (tmr in specificDates) specificDates - tmr else specificDates + tmr
+                                            },
+                                            label = { Text("+ Tomorrow") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { showDatePicker = true },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text("Pick Date") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                    }
+
+                                    if (specificDates.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            specificDates.sorted().forEach { date ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(accent.copy(alpha = if (isLight) 0.16f else 0.24f))
+                                                        .clickable { specificDates = specificDates - date }
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        date.toString(),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Icon(
+                                                        Icons.Rounded.Close,
+                                                        contentDescription = "Remove $date",
+                                                        tint = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                .clickable { isOverlay = !isOverlay }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Overlay mode", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Stack alongside other active templates (great for medication or hydration)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Switch(
+                                checked = isOverlay,
+                                onCheckedChange = { isOverlay = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = onAccent,
+                                    checkedTrackColor = accent
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "items_header") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Alarms & Reminders (${items.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(semanticColors.high.container)
+                                .border(1.dp, semanticColors.high.border, RoundedCornerShape(16.dp))
+                                .clickable {
+                                    editingItem = TemplateItem(
+                                        templateId = templateId,
+                                        title = "New Alarm",
+                                        entryType = EntryType.ALARM,
+                                        hour = 7,
+                                        minute = 0,
+                                        priorityTier = PriorityTier.HIGH,
+                                        useGlobalTierDefaults = true
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = semanticColors.high.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Alarm",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = semanticColors.high.onContainer
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(semanticColors.low.container)
+                                .border(1.dp, semanticColors.low.border, RoundedCornerShape(16.dp))
+                                .clickable {
+                                    editingItem = TemplateItem(
+                                        templateId = templateId,
+                                        title = "New Reminder",
+                                        entryType = EntryType.REMINDER,
+                                        hour = 12,
+                                        minute = 0,
+                                        priorityTier = PriorityTier.LOW,
+                                        useGlobalTierDefaults = true
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = semanticColors.low.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Reminder",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = semanticColors.low.onContainer
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(items.sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute }), key = { it.id }) { item ->
+                val resolvedPolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
+                val preSummary = formatPreReminderSummary(
+                    leadMinutes = resolvedPolicy.preReminders.leadMinutes,
+                    liveCountdown = resolvedPolicy.preReminders.enableLiveCountdown
+                )
+
+                LiquidGlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editingItem = item },
+                    shape = RoundedCornerShape(24.dp),
+                    tintAlpha = 0.56f,
+                    accentRimColor = if (item.priorityTier.rank >= PriorityTier.HIGH.rank) {
+                        semanticColors.forTier(item.priorityTier).accent
+                    } else {
+                        null
+                    }
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .padding(12.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Overlay mode", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Stack alongside other active templates (great for medication or hydration)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = isOverlay,
-                            onCheckedChange = { isOverlay = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF060A14),
-                                checkedTrackColor = accent
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // Items Header + Add Buttons
-        item(key = "items_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Alarms & Reminders (${items.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(accent.copy(alpha = 0.20f))
-                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                            .clickable {
-                                editingItem = TemplateItem(
-                                    templateId = templateId,
-                                    title = "New Alarm",
-                                    entryType = EntryType.ALARM,
-                                    hour = 7,
-                                    minute = 0
-                                )
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Alarm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF1FBF92).copy(alpha = 0.20f))
-                            .border(1.dp, Color(0xFF1FBF92).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                            .clickable {
-                                editingItem = TemplateItem(
-                                    templateId = templateId,
-                                    title = "New Reminder",
-                                    entryType = EntryType.REMINDER,
-                                    hour = 12,
-                                    minute = 0,
-                                    alertMode = AlertMode.VIBRATE_ONLY,
-                                    vibrationPattern = VibrationPattern.PULSE
-                                )
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF1FBF92), modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Reminder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-            }
-        }
-
-        items(items.sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute }), key = { it.id }) { item ->
-            LiquidGlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { editingItem = item },
-                shape = RoundedCornerShape(24.dp),
-                tintAlpha = 0.56f
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = formatHourMinute(item.hour, item.minute),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = if (item.entryType == EntryType.ALARM) "Alarm" else "Reminder",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent
-                            )
-                            if (item.alertMode == AlertMode.VIBRATE_ONLY) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Rounded.Vibration,
-                                        contentDescription = null,
-                                        tint = Color(0xFF4CD4A9),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        "Vibrate Only",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF4CD4A9)
-                                    )
-                                }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = formatHourMinute(item.hour, item.minute),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                PriorityBadge(tier = item.priorityTier, compact = true)
                             }
                             Text(
-                                text = "Snooze ${item.snoozeDurationMin}m",
+                                text = item.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = buildString {
+                                    if (preSummary != "Off") append("Pre: $preSummary · ")
+                                    append("Snooze ${resolvedPolicy.snoozeDurationMin}m")
+                                    if (resolvedPolicy.veryHighDismissalMode != null) {
+                                        append(" · ${resolvedPolicy.veryHighDismissalMode.displayName}")
+                                    }
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
 
-                    IconButton(onClick = { items = items.filterNot { it.id == item.id } }) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete item",
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
-                        )
+                        IconButton(
+                            onClick = { items = items.filterNot { it.id == item.id } },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete ${item.title}",
+                                tint = semanticColors.statusDanger
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Unsaved changes") },
+            text = { Text("Save your changes to this template before leaving?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardDialog = false
+                        onAccentPreviewChange(null)
+                        onSave(buildTemplateToSave())
+                    }
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { showDiscardDialog = false }) {
+                        Text("Keep editing")
+                    }
+                    TextButton(
+                        onClick = {
+                            showDiscardDialog = false
+                            onAccentPreviewChange(null)
+                            onBack()
+                        }
+                    ) {
+                        Text("Discard", color = semanticColors.statusDanger, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
     }
 
     if (showDatePicker) {
@@ -622,15 +811,19 @@ fun TemplateEditorScreen(
     editingItem?.let { current ->
         TemplateItemEditorSheet(
             item = current,
-            accentColor = accent,
+            prioritySettings = prioritySettings,
+            systemHealth = systemHealth,
             use24HourClock = use24HourClock,
+            formatHourMinute = formatHourMinute,
+            onFixCheck = onFixCheck,
             onDismiss = { editingItem = null },
             onSave = { updated ->
-                val exists = items.any { it.id == updated.id }
+                val synced = updated.withSyncedLegacyFields(prioritySettings)
+                val exists = items.any { it.id == synced.id }
                 items = if (exists) {
-                    items.map { if (it.id == updated.id) updated else it }
+                    items.map { if (it.id == synced.id) synced else it }
                 } else {
-                    items + updated
+                    items + synced
                 }
                 editingItem = null
             }
@@ -646,162 +839,244 @@ fun TemplateEditorScreen(
 @Composable
 private fun TemplateItemEditorSheet(
     item: TemplateItem,
-    accentColor: Color,
+    prioritySettings: PrioritySettings,
+    systemHealth: SystemHealthSnapshot,
     use24HourClock: Boolean,
+    formatHourMinute: (Int, Int) -> String,
+    onFixCheck: (DiagnosticCheck) -> Unit,
     onDismiss: () -> Unit,
     onSave: (TemplateItem) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val timeState = rememberTimePickerState(
-        initialHour = item.hour,
-        initialMinute = item.minute,
-        is24Hour = use24HourClock
-    )
+    val semanticColors = LocalCalarmColors.current
 
+    val initialPolicy = remember(item, prioritySettings) {
+        EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
+    }
+
+    var hour by remember(item) { mutableIntStateOf(item.hour) }
+    var minute by remember(item) { mutableIntStateOf(item.minute) }
     var title by remember(item) { mutableStateOf(item.title) }
     var note by remember(item) { mutableStateOf(item.note) }
-    var entryType by remember(item) { mutableStateOf(item.entryType) }
-    var alertMode by remember(item) { mutableStateOf(item.alertMode) }
-    var vibrationPattern by remember(item) { mutableStateOf(item.vibrationPattern) }
-    var crescendo by remember(item) { mutableStateOf(item.crescendoEnabled) }
-    var snoozeMin by remember(item) { mutableIntStateOf(item.snoozeDurationMin) }
-    var preNotifyMin by remember(item) { mutableIntStateOf(item.preNotifyMinutes) }
-    var dismissChallenge by remember(item) { mutableStateOf(item.dismissChallenge) }
+    var priorityTier by remember(item) { mutableStateOf(item.priorityTier) }
+
+    val activeProfile = prioritySettings.profileFor(priorityTier)
+    val tierColors = semanticColors.forTier(priorityTier)
+
+    var hasCustomPreReminders by remember(item) {
+        mutableStateOf(!item.useGlobalTierDefaults && item.overrides?.preReminders != null)
+    }
+    var preMinutes by remember(item) {
+        mutableStateOf(initialPolicy.preReminders.leadMinutes)
+    }
+    var liveCountdownEnabled by remember(item) {
+        mutableStateOf(initialPolicy.preReminders.enableLiveCountdown)
+    }
+
+    var alertMode by remember(item) { mutableStateOf(initialPolicy.alertMode) }
+    var vibrationPattern by remember(item) { mutableStateOf(initialPolicy.vibrationPattern) }
+    var crescendo by remember(item) { mutableStateOf(initialPolicy.crescendoEnabled) }
+    var snoozeMin by remember(item) { mutableIntStateOf(initialPolicy.snoozeDurationMin) }
+    var dismissChallenge by remember(item) { mutableStateOf(initialPolicy.highDismissChallenge) }
+    var veryHighDismissalOverride by remember(item) {
+        mutableStateOf(item.overrides?.veryHighConfig?.dismissalMode)
+    }
+
+    val tierIssues = remember(systemHealth, priorityTier) {
+        systemHealth.issuesFor(priorityTier)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
+            item(key = "sheet_title") {
                 Text(
-                    text = if (entryType == EntryType.ALARM) "Configure Alarm" else "Configure Reminder",
-                    style = MaterialTheme.typography.headlineMedium
+                    text = "Configure ${priorityTier.displayName} Item",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            item {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TimePicker(state = timeState)
+            item(key = "time_selector") {
+                CompactTimeSelector(
+                    hour = hour,
+                    minute = minute,
+                    use24HourClock = use24HourClock,
+                    timeRevision = 0,
+                    formattedTime = formatHourMinute(hour, minute),
+                    relativeCaption = "Tap to adjust with Keypad or Clock Dial",
+                    accentColor = tierColors.accent,
+                    onTimeChanged = { newH, newM ->
+                        hour = newH
+                        minute = newM
+                    }
+                )
+            }
+
+            item(key = "label_fields") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Note / Checklist (optional)") },
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
-            item {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Label") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            item {
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("Note / Checklist (optional)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Entry Type ToggleButtons
-            item {
-                Text("Type", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ToggleButton(
-                        checked = entryType == EntryType.ALARM,
-                        onCheckedChange = { entryType = EntryType.ALARM },
-                        modifier = Modifier.weight(1f),
-                        colors = ToggleButtonDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.08f),
-                            contentColor = Color.White,
-                            checkedContainerColor = accentColor,
-                            checkedContentColor = Color(0xFF060A14)
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Alarm")
-                    }
-                    ToggleButton(
-                        checked = entryType == EntryType.REMINDER,
-                        onCheckedChange = { entryType = EntryType.REMINDER },
-                        modifier = Modifier.weight(1f),
-                        colors = ToggleButtonDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.08f),
-                            contentColor = Color.White,
-                            checkedContainerColor = Color(0xFF4CD4A9),
-                            checkedContentColor = Color(0xFF041711)
-                        )
-                    ) {
-                        Icon(Icons.Rounded.NotificationsNone, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Reminder")
-                    }
+            item(key = "priority_selector") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Priority Tier",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    PriorityTierSelector(
+                        selected = priorityTier,
+                        veryHighDismissalMode = veryHighDismissalOverride
+                            ?: prioritySettings.veryHigh.veryHighConfig.dismissalMode,
+                        onSelect = { nextTier ->
+                            priorityTier = nextTier
+                            val nextProfile = prioritySettings.profileFor(nextTier)
+                            if (!hasCustomPreReminders) {
+                                preMinutes = nextProfile.preReminders.leadMinutes
+                                liveCountdownEnabled = nextProfile.preReminders.enableLiveCountdown
+                            }
+                            alertMode = nextProfile.alertMode
+                            vibrationPattern = nextProfile.vibrationPattern
+                            crescendo = nextProfile.crescendoEnabled
+                            snoozeMin = nextProfile.snoozeDurationMin
+                            dismissChallenge = nextProfile.highDismissChallenge
+                        }
+                    )
                 }
             }
 
-            // Alert Mode (including Vibrate Only)
-            item {
-                Text("Alert Mode", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        AlertMode.SOUND_AND_VIBRATE to "Sound + Vibrate",
-                        AlertMode.VIBRATE_ONLY to "Vibrate Only",
-                        AlertMode.SOUND_ONLY to "Sound Only"
-                    ).forEach { (mode, label) ->
-                        ToggleButton(
-                            checked = alertMode == mode,
-                            onCheckedChange = { alertMode = mode },
-                            colors = ToggleButtonDefaults.colors(
-                                containerColor = Color.White.copy(alpha = 0.08f),
-                                contentColor = Color.White,
-                                checkedContainerColor = if (mode == AlertMode.VIBRATE_ONLY) Color(0xFF4CD4A9) else accentColor,
-                                checkedContentColor = Color(0xFF060A14)
-                            )
+            item(key = "permission_guardrail") {
+                InlinePermissionGuardrail(
+                    tier = priorityTier,
+                    issues = tierIssues,
+                    onFixCheck = onFixCheck
+                )
+            }
+
+            item(key = "pre_reminders") {
+                PreReminderSelector(
+                    selectedMinutes = preMinutes,
+                    defaultMinutes = activeProfile.preReminders.leadMinutes,
+                    isOverridden = hasCustomPreReminders,
+                    liveCountdownEnabled = liveCountdownEnabled,
+                    showLiveCountdownToggle = priorityTier == PriorityTier.HIGH || priorityTier == PriorityTier.VERY_HIGH,
+                    onMinutesChange = { updated ->
+                        preMinutes = updated
+                        hasCustomPreReminders = updated.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
+                            liveCountdownEnabled != activeProfile.preReminders.enableLiveCountdown
+                    },
+                    onLiveCountdownChange = { enabled ->
+                        liveCountdownEnabled = enabled
+                        hasCustomPreReminders = preMinutes.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
+                            enabled != activeProfile.preReminders.enableLiveCountdown
+                    },
+                    onResetToDefault = {
+                        hasCustomPreReminders = false
+                        preMinutes = activeProfile.preReminders.leadMinutes
+                        liveCountdownEnabled = activeProfile.preReminders.enableLiveCountdown
+                    },
+                    tier = priorityTier
+                )
+            }
+
+            if (priorityTier == PriorityTier.HIGH) {
+                item(key = "alert_mode") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Alert Mode",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium)
+                            listOf(
+                                AlertMode.SOUND_AND_VIBRATE to "Sound + Vibrate",
+                                AlertMode.VIBRATE_ONLY to "Vibrate Only",
+                                AlertMode.SOUND_ONLY to "Sound Only"
+                            ).forEach { (mode, label) ->
+                                ToggleButton(
+                                    checked = alertMode == mode,
+                                    onCheckedChange = { alertMode = mode },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    colors = ToggleButtonDefaults.colors(
+                                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        checkedContainerColor = tierColors.accent,
+                                        checkedContentColor = tierColors.onAccent
+                                    )
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            if (alertMode != AlertMode.SOUND_ONLY) {
-                item {
-                    Text("Vibration Pattern", style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        VibrationPattern.entries.forEach { pat ->
-                            FilterChip(
-                                selected = vibrationPattern == pat,
-                                onClick = { vibrationPattern = pat },
-                                label = { Text(pat.displayName) }
-                            )
+            if (priorityTier != PriorityTier.LOW && (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY)) {
+                item(key = "vibration_pattern") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Vibration Pattern",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            VibrationPattern.entries.forEach { pat ->
+                                FilterChip(
+                                    selected = vibrationPattern == pat,
+                                    onClick = { vibrationPattern = pat },
+                                    label = { Text(pat.displayName) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (alertMode != AlertMode.VIBRATE_ONLY && entryType == EntryType.ALARM) {
-                item {
+            if (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY) {
+                item(key = "crescendo") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                            .clickable { crescendo = !crescendo }
+                            .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -813,73 +1088,185 @@ private fun TemplateItemEditorSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(checked = crescendo, onCheckedChange = { crescendo = it })
-                    }
-                }
-            }
-
-            item {
-                Text("Snooze duration", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(5, 10, 15, 20, 30).forEach { mins ->
-                        FilterChip(
-                            selected = snoozeMin == mins,
-                            onClick = { snoozeMin = mins },
-                            label = { Text("${mins}m") }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = crescendo,
+                            onCheckedChange = { crescendo = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = tierColors.onAccent,
+                                checkedTrackColor = tierColors.accent
+                            )
                         )
                     }
                 }
             }
 
-            item {
-                Text("Upcoming pre-notification (with quick Delay)", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0, 5, 10, 15, 30).forEach { mins ->
-                        FilterChip(
-                            selected = preNotifyMin == mins,
-                            onClick = { preNotifyMin = mins },
-                            label = { Text(if (mins == 0) "Off" else "${mins}m before") }
-                        )
-                    }
-                }
-            }
-
-            if (entryType == EntryType.ALARM) {
-                item {
-                    Text("Dismiss style", style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DismissChallenge.entries.forEach { challenge ->
+            item(key = "snooze") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Snooze duration",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(5, 10, 15, 20, 30).forEach { mins ->
                             FilterChip(
-                                selected = dismissChallenge == challenge,
-                                onClick = { dismissChallenge = challenge },
-                                label = { Text(challenge.displayName) }
+                                selected = snoozeMin == mins,
+                                onClick = { snoozeMin = mins },
+                                label = { Text("${mins}m") },
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             )
                         }
                     }
                 }
             }
 
-            item {
+            if (priorityTier == PriorityTier.HIGH) {
+                item(key = "high_dismiss") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Dismiss style",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            DismissChallenge.entries.forEach { challenge ->
+                                FilterChip(
+                                    selected = dismissChallenge == challenge,
+                                    onClick = { dismissChallenge = challenge },
+                                    label = { Text(challenge.displayName) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (priorityTier == PriorityTier.VERY_HIGH) {
+                item(key = "very_high_gate") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Very High dismissal gate",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = veryHighDismissalOverride == null,
+                                onClick = { veryHighDismissalOverride = null },
+                                label = {
+                                    Text("Default (${activeProfile.veryHighConfig.dismissalMode.displayName})")
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
+                            VeryHighDismissalMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = veryHighDismissalOverride == mode,
+                                    onClick = { veryHighDismissalOverride = mode },
+                                    label = { Text(mode.displayName) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "save_item_cta") {
                 Button(
                     onClick = {
+                        val preOverride = if (hasCustomPreReminders) {
+                            PreReminderConfig(
+                                leadMinutes = preMinutes,
+                                enableLiveCountdown = liveCountdownEnabled,
+                                liveCountdownLeadMinutes = activeProfile.preReminders.liveCountdownLeadMinutes
+                            )
+                        } else {
+                            null
+                        }
+                        val customMode = if (priorityTier == PriorityTier.HIGH && alertMode != activeProfile.alertMode) {
+                            alertMode
+                        } else {
+                            null
+                        }
+                        val customVib = if (vibrationPattern != activeProfile.vibrationPattern) vibrationPattern else null
+                        val customCresc = if (priorityTier == PriorityTier.HIGH && crescendo != activeProfile.crescendoEnabled) {
+                            crescendo
+                        } else {
+                            null
+                        }
+                        val customSnooze = if (snoozeMin != activeProfile.snoozeDurationMin) snoozeMin else null
+                        val preservedMaxSnooze = item.overrides?.maxSnoozeCount
+                        val customChallenge = if (
+                            priorityTier == PriorityTier.HIGH &&
+                            dismissChallenge != activeProfile.highDismissChallenge
+                        ) {
+                            dismissChallenge
+                        } else {
+                            null
+                        }
+                        val existingVh = item.overrides?.veryHighConfig
+                        val customVhConfig = if (priorityTier == PriorityTier.VERY_HIGH) {
+                            when {
+                                veryHighDismissalOverride != null ->
+                                    (existingVh ?: activeProfile.veryHighConfig).copy(
+                                        dismissalMode = veryHighDismissalOverride!!
+                                    )
+                                existingVh != null -> {
+                                    val resetMode = existingVh.copy(
+                                        dismissalMode = activeProfile.veryHighConfig.dismissalMode
+                                    )
+                                    if (resetMode != activeProfile.veryHighConfig) resetMode else null
+                                }
+                                else -> null
+                            }
+                        } else {
+                            null
+                        }
+
+                        val anyOverride = preOverride != null ||
+                            customMode != null ||
+                            customVib != null ||
+                            customCresc != null ||
+                            customSnooze != null ||
+                            preservedMaxSnooze != null ||
+                            customChallenge != null ||
+                            customVhConfig != null
+
+                        val overrides = if (anyOverride) {
+                            ItemPriorityOverrides(
+                                preReminders = preOverride,
+                                alertMode = customMode,
+                                vibrationPattern = customVib,
+                                crescendoEnabled = customCresc,
+                                snoozeDurationMin = customSnooze,
+                                maxSnoozeCount = preservedMaxSnooze,
+                                highDismissChallenge = customChallenge,
+                                veryHighConfig = customVhConfig
+                            )
+                        } else {
+                            null
+                        }
+
                         onSave(
                             item.copy(
-                                title = title.trim().ifBlank {
-                                    if (entryType == EntryType.ALARM) "Alarm" else "Reminder"
-                                },
+                                title = title.trim().ifBlank { "${priorityTier.displayName} Alert" },
                                 note = note.trim(),
-                                entryType = entryType,
-                                hour = timeState.hour,
-                                minute = timeState.minute,
-                                alertMode = alertMode,
-                                vibrationPattern = vibrationPattern,
-                                crescendoEnabled = crescendo,
-                                snoozeDurationMin = snoozeMin,
-                                preNotifyMinutes = preNotifyMin,
-                                dismissChallenge = dismissChallenge
+                                hour = hour,
+                                minute = minute,
+                                priorityTier = priorityTier,
+                                useGlobalTierDefaults = !anyOverride,
+                                overrides = overrides
                             )
                         )
                     },
@@ -888,11 +1275,15 @@ private fun TemplateItemEditorSheet(
                         .height(54.dp),
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = Color(0xFF060A14)
+                        containerColor = tierColors.accent,
+                        contentColor = tierColors.onAccent
                     )
                 ) {
-                    Text("Save Item", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        text = "Save ${priorityTier.displayName} Item",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -29,7 +30,7 @@ interface CalarmDao {
     @Query("SELECT COUNT(*) FROM alarm_templates")
     suspend fun getTemplateCount(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTemplate(entity: AlarmTemplateEntity)
 
     @Query("DELETE FROM alarm_templates WHERE id = :id")
@@ -38,10 +39,10 @@ interface CalarmDao {
     @Query("UPDATE alarm_templates SET isEnabled = :enabled, updatedAtEpochMs = :updatedAt WHERE id = :id")
     suspend fun setTemplateEnabled(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertItem(item: TemplateItemEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertItems(items: List<TemplateItemEntity>)
 
     @Query("DELETE FROM template_items WHERE id = :itemId")
@@ -49,6 +50,9 @@ interface CalarmDao {
 
     @Query("DELETE FROM template_items WHERE templateId = :templateId")
     suspend fun deleteItemsForTemplate(templateId: String)
+
+    @Query("DELETE FROM template_items WHERE templateId = :templateId AND id NOT IN (:keepIds)")
+    suspend fun deleteRemovedItemsForTemplate(templateId: String, keepIds: List<String>)
 
     @Query("UPDATE template_items SET isEnabled = :enabled WHERE id = :itemId")
     suspend fun setItemEnabled(itemId: String, enabled: Boolean)
@@ -69,8 +73,10 @@ interface CalarmDao {
         dates: List<TemplateSpecificDateEntity>
     ) {
         upsertTemplate(template)
-        deleteItemsForTemplate(template.id)
-        if (items.isNotEmpty()) {
+        if (items.isEmpty()) {
+            deleteItemsForTemplate(template.id)
+        } else {
+            deleteRemovedItemsForTemplate(template.id, items.map { it.id })
             upsertItems(items)
         }
         deleteSpecificDatesForTemplate(template.id)
@@ -85,10 +91,10 @@ interface CalarmDao {
     @Query("SELECT * FROM instance_overrides")
     suspend fun getAllOverrides(): List<InstanceOverrideEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertOverride(override: InstanceOverrideEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertOverrides(overrides: List<InstanceOverrideEntity>)
 
     @Query("DELETE FROM instance_overrides WHERE templateItemId = :itemId AND targetDateIso = :dateIso")
@@ -96,4 +102,47 @@ interface CalarmDao {
 
     @Query("DELETE FROM instance_overrides WHERE targetDateIso < :cutoffIso")
     suspend fun purgeOldOverrides(cutoffIso: String)
+
+    @Query("SELECT * FROM active_safety_nets ORDER BY lastTriggeredEpochMs DESC")
+    fun observeAllSafetyNets(): Flow<List<SafetyNetEntity>>
+
+    @Query("SELECT * FROM active_safety_nets ORDER BY lastTriggeredEpochMs DESC")
+    suspend fun getAllSafetyNets(): List<SafetyNetEntity>
+
+    @Query("SELECT * FROM active_safety_nets WHERE instanceKey = :instanceKey")
+    suspend fun getSafetyNetByKey(instanceKey: String): SafetyNetEntity?
+
+    @Upsert
+    suspend fun upsertSafetyNet(entity: SafetyNetEntity)
+
+    @Query("DELETE FROM active_safety_nets WHERE instanceKey = :instanceKey")
+    suspend fun deleteSafetyNet(instanceKey: String)
+
+    @Query("DELETE FROM active_safety_nets WHERE scheduledDateIso < :cutoffIso")
+    suspend fun purgeOldSafetyNets(cutoffIso: String)
+
+    @Query("SELECT * FROM scheduled_triggers ORDER BY triggerEpochMs ASC")
+    suspend fun getAllScheduledTriggers(): List<ScheduledTriggerEntity>
+
+    @Upsert
+    suspend fun upsertScheduledTriggers(triggers: List<ScheduledTriggerEntity>)
+
+    @Query("DELETE FROM scheduled_triggers WHERE triggerId IN (:triggerIds)")
+    suspend fun deleteScheduledTriggersByIds(triggerIds: List<String>)
+
+    @Query("DELETE FROM scheduled_triggers")
+    suspend fun deleteAllScheduledTriggers()
+
+    @Transaction
+    suspend fun syncScheduledTriggers(
+        toDeleteIds: List<String>,
+        toUpsert: List<ScheduledTriggerEntity>
+    ) {
+        if (toDeleteIds.isNotEmpty()) {
+            deleteScheduledTriggersByIds(toDeleteIds)
+        }
+        if (toUpsert.isNotEmpty()) {
+            upsertScheduledTriggers(toUpsert)
+        }
+    }
 }

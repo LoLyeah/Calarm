@@ -3,8 +3,10 @@ package dev.calarm.app.domain.scheduler
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.InstanceOverride
 import dev.calarm.app.domain.model.OverrideType
+import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.ScheduleType
+import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -55,7 +57,8 @@ object ScheduleResolver {
         date: LocalDate,
         templates: List<AlarmTemplate>,
         overrides: List<InstanceOverride>,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        prioritySettings: PrioritySettings = PrioritySettings()
     ): List<ResolvedAlarmInstance> {
         val activeTemplates = templatesActiveOn(date, templates)
         val overrideByItem = overrides
@@ -67,21 +70,25 @@ object ScheduleResolver {
                 template.items
                     .filter { it.isEnabled }
                     .map { item ->
-                        val originalLdt = LocalDateTime.of(date, item.localTime)
+                        val originalZdt = LocalDateTime.of(date, item.localTime).atZone(zoneId)
+                        val originalLdt = originalZdt.toLocalDateTime()
                         val override = overrideByItem[item.id]
 
-                        val effectiveLdt = when {
-                            override?.adjustedTriggerEpochMs != null -> LocalDateTime.ofInstant(
-                                Instant.ofEpochMilli(override.adjustedTriggerEpochMs),
-                                zoneId
-                            )
+                        val effectiveZdt = when {
+                            override?.adjustedTriggerEpochMs != null -> Instant
+                                .ofEpochMilli(override.adjustedTriggerEpochMs)
+                                .atZone(zoneId)
+
                             override != null && override.delayMinutes != 0 -> {
-                                originalLdt.plusMinutes(override.delayMinutes.toLong())
+                                originalZdt.plusMinutes(override.delayMinutes.toLong())
                             }
-                            else -> originalLdt
+
+                            else -> originalZdt
                         }
 
-                        val effectiveEpochMs = effectiveLdt.atZone(zoneId).toInstant().toEpochMilli()
+                        val effectiveLdt = effectiveZdt.toLocalDateTime()
+                        val effectiveEpochMs = effectiveZdt.toInstant().toEpochMilli()
+                        val effectivePolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
 
                         ResolvedAlarmInstance(
                             template = template,
@@ -94,7 +101,9 @@ object ScheduleResolver {
                             isDelayed = override?.overrideType == OverrideType.DELAYED,
                             delayMinutes = override?.delayMinutes ?: 0,
                             isSnoozed = override?.overrideType == OverrideType.SNOOZED,
-                            snoozeCountUsed = override?.snoozeCountUsed ?: 0
+                            snoozeCountUsed = override?.snoozeCountUsed ?: 0,
+                            isCompleted = override?.overrideType == OverrideType.COMPLETED,
+                            effectivePolicy = effectivePolicy
                         )
                     }
             }
@@ -106,16 +115,17 @@ object ScheduleResolver {
         templates: List<AlarmTemplate>,
         overrides: List<InstanceOverride>,
         daysAhead: Int = 14,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        prioritySettings: PrioritySettings = PrioritySettings()
     ): List<ResolvedAlarmInstance> {
         val nowEpochMs = now.atZone(zoneId).toInstant().toEpochMilli()
-        val startDate = now.toLocalDate().minusDays(1) // catches midnight-crossing delayed/snoozed items
+        val startDate = now.toLocalDate().minusDays(1)
         val results = mutableListOf<ResolvedAlarmInstance>()
 
         for (offset in 0..daysAhead) {
             val date = startDate.plusDays(offset.toLong())
-            val resolved = resolveForDate(date, templates, overrides, zoneId)
-            results += resolved.filter { !it.isSkipped && it.effectiveEpochMs > nowEpochMs }
+            val resolved = resolveForDate(date, templates, overrides, zoneId, prioritySettings)
+            results += resolved.filter { !it.isSkipped && !it.isCompleted && it.effectiveEpochMs > nowEpochMs }
         }
         return results.sortedBy { it.effectiveEpochMs }
     }
@@ -125,13 +135,11 @@ object ScheduleResolver {
         templates: List<AlarmTemplate>,
         overrides: List<InstanceOverride>,
         daysAhead: Int = 30,
-        zoneId: ZoneId = ZoneId.systemDefault()
-    ): ResolvedAlarmInstance? = resolveUpcoming(now, templates, overrides, daysAhead, zoneId).firstOrNull()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        prioritySettings: PrioritySettings = PrioritySettings()
+    ): ResolvedAlarmInstance? =
+        resolveUpcoming(now, templates, overrides, daysAhead, zoneId, prioritySettings).firstOrNull()
 
-    /**
-     * Computes overrides to delay either a single item or cascade-delay that item
-     * and all subsequent enabled items in the same template on the same date.
-     */
     fun buildDelayOverrides(
         targetInstance: ResolvedAlarmInstance,
         allInstancesOnDate: List<ResolvedAlarmInstance>,
@@ -144,6 +152,7 @@ object ScheduleResolver {
             allInstancesOnDate.filter {
                 it.template.id == targetInstance.template.id &&
                     !it.isSkipped &&
+                    !it.isCompleted &&
                     it.effectiveEpochMs >= targetInstance.effectiveEpochMs
             }
         } else {
@@ -156,8 +165,9 @@ object ScheduleResolver {
 
         return targets.map { inst ->
             val prev = existingByItem[inst.item.id]
-            val newTime = inst.effectiveTime.plusMinutes(addMinutes.toLong())
-            val newEpochMs = newTime.atZone(zoneId).toInstant().toEpochMilli()
+            val newEpochMs = Instant.ofEpochMilli(inst.effectiveEpochMs)
+                .plusSeconds(addMinutes.toLong() * 60L)
+                .toEpochMilli()
             InstanceOverride(
                 id = prev?.id ?: "${inst.item.id}_${inst.scheduledDate}",
                 templateItemId = inst.item.id,
@@ -171,7 +181,6 @@ object ScheduleResolver {
     }
 
     private fun matchTier(template: AlarmTemplate, date: LocalDate): Int? {
-        // Explicit date pin always matches at tier 3 (works for SPECIFIC_DATES and MANUAL one-tap pins)
         if (date in template.specificDates) return 3
 
         return when (template.scheduleType) {

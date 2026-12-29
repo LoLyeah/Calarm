@@ -10,10 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -30,8 +35,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,27 +49,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.transfer.ImportConflictStrategy
 import dev.calarm.app.domain.transfer.ImportPreview
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
+import dev.calarm.app.ui.theme.LocalCalarmColors
+import dev.calarm.app.ui.theme.accessibleInkColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportTemplatesSheet(
     templates: List<AlarmTemplate>,
     onDismiss: () -> Unit,
-    onSaveToFile: (TemplateTransferFormat) -> Unit,
-    onShareFile: (TemplateTransferFormat) -> Unit,
-    onCopyClipboard: (TemplateTransferFormat) -> Unit
+    onSaveToFile: (TemplateTransferFormat, includePriorityDefaults: Boolean) -> Unit,
+    onShareFile: (TemplateTransferFormat, includePriorityDefaults: Boolean) -> Unit,
+    onCopyClipboard: (TemplateTransferFormat, includePriorityDefaults: Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var format by remember { mutableStateOf(TemplateTransferFormat.JSON) }
+    var includePriorityDefaults by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
-    val title = if (templates.size == 1) "Export \"${templates.first().name}\"" else "Export ${templates.size} Templates"
+    val onAccent = accent.accessibleInkColor()
+    val title = if (templates.size == 1) {
+        "Export \"${templates.first().name}\""
+    } else {
+        "Export ${templates.size} Templates"
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -73,8 +88,11 @@ fun ExportTemplatesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 22.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -95,15 +113,19 @@ fun ExportTemplatesSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                            .background(
+                                if (selected) accent.copy(alpha = 0.20f)
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                            )
                             .border(
                                 1.dp,
                                 if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
                                 RoundedCornerShape(18.dp)
                             )
                             .clickable { format = fmt }
-                            .padding(vertical = 14.dp),
+                            .padding(vertical = 14.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -115,16 +137,49 @@ fun ExportTemplatesSheet(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                    .clickable { includePriorityDefaults = !includePriorityDefaults }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Include global priority defaults",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Embeds your 4-tier pre-reminders & escalation settings in the export",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(
+                    checked = includePriorityDefaults,
+                    onCheckedChange = { includePriorityDefaults = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = onAccent,
+                        checkedTrackColor = accent
+                    )
+                )
+            }
+
             Button(
                 onClick = {
-                    onSaveToFile(format)
+                    onSaveToFile(format, includePriorityDefaults)
                     onDismiss()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF070A14))
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
             ) {
                 Icon(Icons.Rounded.SaveAlt, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
@@ -137,7 +192,7 @@ fun ExportTemplatesSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        onShareFile(format)
+                        onShareFile(format, includePriorityDefaults)
                         onDismiss()
                     },
                     modifier = Modifier
@@ -152,7 +207,7 @@ fun ExportTemplatesSheet(
 
                 OutlinedButton(
                     onClick = {
-                        onCopyClipboard(format)
+                        onCopyClipboard(format, includePriorityDefaults)
                         onDismiss()
                     },
                     modifier = Modifier
@@ -179,6 +234,7 @@ fun ImportTemplatesSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pastedText by remember { mutableStateOf("") }
     val accent = MaterialTheme.colorScheme.primary
+    val onAccent = accent.accessibleInkColor()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -190,8 +246,11 @@ fun ImportTemplatesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 22.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("Import Templates", style = MaterialTheme.typography.headlineMedium)
@@ -210,7 +269,7 @@ fun ImportTemplatesSheet(
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF070A14))
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
@@ -247,9 +306,13 @@ fun ImportTemplatesSheet(
 fun ImportPreviewDialog(
     preview: ImportPreview,
     onDismiss: () -> Unit,
-    onConfirm: (ImportConflictStrategy) -> Unit
+    onConfirm: (ImportConflictStrategy, applyPriorityDefaults: Boolean) -> Unit
 ) {
+    val semanticColors = LocalCalarmColors.current
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = accent.accessibleInkColor()
     var strategy by remember { mutableStateOf(ImportConflictStrategy.IMPORT_AS_COPY) }
+    var applyPriorityDefaults by remember(preview) { mutableStateOf(preview.priorityDefaults != null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -260,19 +323,62 @@ fun ImportPreviewDialog(
             Text("Import ${preview.templates.size} Template${if (preview.templates.size == 1) "" else "s"}")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Detected ${preview.format.name} (schema v${preview.schemaVersion})",
+                    text = buildString {
+                        append("Detected ${preview.format.name} (schema v${preview.schemaVersion})")
+                        if (preview.priorityDefaults != null) {
+                            append(" · Priority defaults included")
+                        }
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
+
+                if (preview.priorityDefaults != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                            .clickable { applyPriorityDefaults = !applyPriorityDefaults }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Apply imported priority defaults",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Updates global 4-tier pre-reminders & escalation settings",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = applyPriorityDefaults,
+                            onCheckedChange = { applyPriorityDefaults = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = onAccent,
+                                checkedTrackColor = accent
+                            )
+                        )
+                    }
+                }
 
                 preview.templates.forEach { tpl ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
                             .padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -280,7 +386,7 @@ fun ImportPreviewDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tpl.name, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "${tpl.items.size} items • ${tpl.scheduleType.name.lowercase()}",
+                                "${tpl.items.size} items · ${tpl.scheduleType.name.lowercase()}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -292,22 +398,27 @@ fun ImportPreviewDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF332616))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(semanticColors.statusWarningContainer)
+                            .border(
+                                1.dp,
+                                semanticColors.statusWarning.copy(alpha = 0.40f),
+                                RoundedCornerShape(14.dp)
+                            )
                             .padding(10.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
                             Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = Color(0xFFFFB74D),
+                            tint = semanticColors.statusWarning,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = preview.warnings.joinToString("\n"),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFFD599)
+                            color = semanticColors.onStatusWarningContainer
                         )
                     }
                 }
@@ -317,18 +428,20 @@ fun ImportPreviewDialog(
                     FilterChip(
                         selected = strategy == ImportConflictStrategy.IMPORT_AS_COPY,
                         onClick = { strategy = ImportConflictStrategy.IMPORT_AS_COPY },
-                        label = { Text("Keep Both") }
+                        label = { Text("Keep Both") },
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     )
                     FilterChip(
                         selected = strategy == ImportConflictStrategy.REPLACE_EXISTING,
                         onClick = { strategy = ImportConflictStrategy.REPLACE_EXISTING },
-                        label = { Text("Replace") }
+                        label = { Text("Replace") },
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     )
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(strategy) }) {
+            Button(onClick = { onConfirm(strategy, applyPriorityDefaults) }) {
                 Text("Import", fontWeight = FontWeight.Bold)
             }
         },

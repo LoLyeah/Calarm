@@ -1,14 +1,23 @@
 package dev.calarm.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -16,11 +25,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,12 +58,14 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,16 +82,26 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.BlurQuality
+import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
+import dev.calarm.app.ui.theme.CalarmMotion
 import dev.calarm.app.ui.theme.LocalBlurQuality
+import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalHazeState
 import dev.calarm.app.ui.theme.LocalIsLightTheme
+import dev.calarm.app.ui.theme.LocalReducedMotion
+import dev.calarm.app.ui.theme.accessibleInkColor
+import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
@@ -85,18 +109,14 @@ import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.hazeGlassContainer
 
-/**
- * Light- & Dark-aware Refractive Liquid Glass container.
- * Automatically switches between bright optical frosted glass (Light / Paper White / Nordic Dawn)
- * and smoked frosted glass (Dark / AMOLED Black / Material Dark / Wallpapers).
- */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(28.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(26.dp),
     tintColor: Color? = null,
     tintAlpha: Float = 0.56f,
     borderAlpha: Float = 0.28f,
+    accentRimColor: Color? = null,
     blurRadius: Dp = 22.dp,
     clearGlass: Boolean = false,
     content: @Composable BoxScope.() -> Unit
@@ -104,7 +124,9 @@ fun LiquidGlassSurface(
     val hazeState = LocalHazeState.current
     val blurQuality = LocalBlurQuality.current
     val isLight = LocalIsLightTheme.current
+    val semanticColors = LocalCalarmColors.current
 
+    val hasCustomTint = tintColor != null
     val resolvedTint = tintColor ?: if (isLight) {
         MaterialTheme.colorScheme.surface
     } else {
@@ -119,15 +141,29 @@ fun LiquidGlassSurface(
         HazeBlurStyle { blurRadius(blurRadius) }
     }
 
-    val overlayBrush = if (isLight) {
-        Brush.verticalGradient(
+    val overlayBrush = when {
+        isLight && hasCustomTint -> Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = (tintAlpha + 0.24f).coerceAtMost(0.86f)),
-                resolvedTint.copy(alpha = (tintAlpha + 0.14f).coerceAtMost(0.78f))
+                resolvedTint.copy(alpha = (tintAlpha + 0.08f).coerceIn(0.55f, 0.94f)),
+                resolvedTint.copy(alpha = tintAlpha.coerceIn(0.50f, 0.90f))
             )
         )
-    } else {
-        Brush.verticalGradient(
+
+        isLight -> Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = (tintAlpha + 0.22f).coerceAtMost(0.86f)),
+                resolvedTint.copy(alpha = (tintAlpha + 0.12f).coerceAtMost(0.78f))
+            )
+        )
+
+        hasCustomTint -> Brush.verticalGradient(
+            colors = listOf(
+                resolvedTint.copy(alpha = (tintAlpha * 0.88f).coerceIn(0.42f, 0.90f)),
+                resolvedTint.copy(alpha = tintAlpha.coerceIn(0.48f, 0.94f))
+            )
+        )
+
+        else -> Brush.verticalGradient(
             colors = listOf(
                 Color.White.copy(alpha = 0.06f),
                 resolvedTint.copy(alpha = tintAlpha * 0.78f),
@@ -152,25 +188,39 @@ fun LiquidGlassSurface(
                 style = softBlurStyle
             )
             .background(
-                if (isLight) resolvedTint.copy(alpha = (tintAlpha + 0.20f).coerceAtMost(0.88f))
-                else resolvedTint.copy(alpha = (tintAlpha + 0.12f).coerceAtMost(0.85f))
+                when {
+                    hasCustomTint -> resolvedTint.copy(alpha = (tintAlpha + 0.10f).coerceAtMost(0.92f))
+                    isLight -> resolvedTint.copy(alpha = (tintAlpha + 0.20f).coerceAtMost(0.88f))
+                    else -> resolvedTint.copy(alpha = (tintAlpha + 0.12f).coerceAtMost(0.85f))
+                }
             )
 
         BlurQuality.SOLID_MATERIAL -> Modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(
+                if (hasCustomTint) resolvedTint else MaterialTheme.colorScheme.surfaceContainerHigh
+            )
     }
 
-    val specularRim = if (isLight) {
-        Brush.linearGradient(
+    val borderWidth = if (accentRimColor != null) 1.5.dp else 1.dp
+    val specularRim = when {
+        accentRimColor != null -> Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.92f),
-                Color(0xFF0E1320).copy(alpha = 0.10f),
-                Color(0xFF0E1320).copy(alpha = 0.14f)
+                accentRimColor.copy(alpha = if (isLight) 0.60f else 0.72f),
+                accentRimColor.copy(alpha = if (isLight) 0.22f else 0.26f),
+                accentRimColor.copy(alpha = if (isLight) 0.42f else 0.50f)
             )
         )
-    } else {
-        Brush.linearGradient(
+
+        isLight -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.90f),
+                semanticColors.hairlineBorder,
+                semanticColors.hairlineBorder.copy(alpha = (semanticColors.hairlineBorder.alpha + 0.04f).coerceAtMost(0.22f))
+            )
+        )
+
+        else -> Brush.linearGradient(
             colors = listOf(
                 Color.White.copy(alpha = borderAlpha * 1.15f),
                 Color.White.copy(alpha = borderAlpha * 0.20f),
@@ -182,14 +232,11 @@ fun LiquidGlassSurface(
     Box(
         modifier = modifier
             .then(effectModifier)
-            .border(width = 1.dp, brush = specularRim, shape = shape),
+            .border(width = borderWidth, brush = specularRim, shape = shape),
         content = content
     )
 }
 
-/**
- * Material 3 Expressive organic shape badge tinted with a luminous glass edge.
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveTemplateBadge(
@@ -200,21 +247,22 @@ fun ExpressiveTemplateBadge(
     modifier: Modifier = Modifier
 ) {
     val isLight = LocalIsLightTheme.current
+    val adaptedInk = accentColor.adaptForTextOnSurface(isLight)
     val shape = TemplateVisuals.expressiveShapeFor(iconName)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(
-                accentColor.copy(alpha = if (isLight) 0.18f else 0.24f)
+                accentColor.copy(alpha = if (isLight) 0.16f else 0.24f)
             )
-            .border(1.dp, accentColor.copy(alpha = if (isLight) 0.42f else 0.52f), shape),
+            .border(1.dp, adaptedInk.copy(alpha = if (isLight) 0.40f else 0.52f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = TemplateVisuals.iconFor(iconName),
             contentDescription = null,
-            tint = accentColor,
+            tint = adaptedInk,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -227,9 +275,6 @@ enum class CalarmTab(val label: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
-/**
- * Proximity-merging Liquid Glass Navigation Dock + Expressive Quick Action Orb.
- */
 @Composable
 fun FloatingGlassNavBar(
     selectedTab: CalarmTab,
@@ -241,6 +286,7 @@ fun FloatingGlassNavBar(
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
     val accent = MaterialTheme.colorScheme.primary
 
     Row(
@@ -255,48 +301,66 @@ fun FloatingGlassNavBar(
         LiquidGlassSurface(
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(34.dp),
-            tintAlpha = if (isLight) 0.68f else 0.68f,
+            tintAlpha = 0.70f,
             borderAlpha = 0.34f,
             clearGlass = true
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 7.dp, vertical = 7.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CalarmTab.entries.forEach { tab ->
-                    val selected = tab == selectedTab
+                    val isSelected = tab == selectedTab
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+
+                    val pressScaleState = animateFloatAsState(
+                        targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
+                        animationSpec = CalarmMotion.PressScaleSpring,
+                        label = "navPressScale"
+                    )
                     val pillBg by animateColorAsState(
-                        targetValue = if (selected) {
+                        targetValue = if (isSelected) {
                             accent.copy(alpha = if (isLight) 0.16f else 0.24f)
                         } else {
                             Color.Transparent
                         },
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        animationSpec = tween(if (reducedMotion) 0 else CalarmMotion.MICRO_COLOR_MS),
                         label = "navPillBg"
                     )
                     val iconTint by animateColorAsState(
-                        targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        targetValue = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(if (reducedMotion) 0 else CalarmMotion.MICRO_COLOR_MS),
                         label = "navTint"
                     )
                     val horizontalPad by animateDpAsState(
-                        targetValue = if (selected) 14.dp else 11.dp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
+                        targetValue = if (isSelected) 14.dp else 12.dp,
+                        animationSpec = if (reducedMotion) tween(0) else spring(
+                            dampingRatio = 0.78f,
+                            stiffness = 560f
                         ),
                         label = "navPad"
                     )
 
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .graphicsLayer {
+                                val s = pressScaleState.value
+                                scaleX = s
+                                scaleY = s
+                            }
                             .clip(RoundedCornerShape(26.dp))
                             .background(pillBg)
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                            }
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = interactionSource,
                                 indication = null
                             ) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -310,16 +374,26 @@ fun FloatingGlassNavBar(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
                             tint = iconTint,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(22.dp)
                         )
-                        if (selected) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
+                        AnimatedVisibility(
+                            visible = isSelected,
+                            enter = if (reducedMotion) EnterTransition.None else expandHorizontally(
+                                animationSpec = tween(CalarmMotion.TAB_FADE_MS, easing = CalarmMotion.StandardEasing)
+                            ) + fadeIn(tween(CalarmMotion.TAB_FADE_MS)),
+                            exit = if (reducedMotion) ExitTransition.None else shrinkHorizontally(
+                                animationSpec = tween(140, easing = CalarmMotion.StandardEasing)
+                            ) + fadeOut(tween(120))
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -327,18 +401,34 @@ fun FloatingGlassNavBar(
         }
 
         if (onQuickAction != null) {
+            val orbInteraction = remember { MutableInteractionSource() }
+            val orbPressed by orbInteraction.collectIsPressedAsState()
+            val orbScaleState = animateFloatAsState(
+                targetValue = if (orbPressed && !reducedMotion) 0.92f else 1f,
+                animationSpec = CalarmMotion.PressScaleSpring,
+                label = "orbPressScale"
+            )
+
             LiquidGlassSurface(
                 modifier = Modifier
                     .size(56.dp)
-                    .clickable {
+                    .graphicsLayer {
+                        val s = orbScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clickable(
+                        interactionSource = orbInteraction,
+                        indication = null
+                    ) {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onQuickAction()
                     },
                 shape = RoundedCornerShape(28.dp),
                 tintColor = accent,
-                tintAlpha = if (isLight) 0.85f else 0.48f,
+                tintAlpha = if (isLight) 0.92f else 0.86f,
                 borderAlpha = 0.44f,
-                clearGlass = !isLight
+                clearGlass = false
             ) {
                 Box(
                     modifier = Modifier.matchParentSize(),
@@ -347,8 +437,8 @@ fun FloatingGlassNavBar(
                     Icon(
                         imageVector = quickActionIcon,
                         contentDescription = quickActionDescription,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp)
+                        tint = accent.accessibleInkColor(),
+                        modifier = Modifier.size(25.dp)
                     )
                 }
             }
@@ -356,9 +446,113 @@ fun FloatingGlassNavBar(
     }
 }
 
-/**
- * Floating Liquid Glass "Next Up" capsule with Material 3 Expressive wavy countdown bar.
- */
+@Composable
+fun CalarmNavigationRail(
+    selectedTab: CalarmTab,
+    onSelectTab: (CalarmTab) -> Unit,
+    onQuickAction: (() -> Unit)? = null,
+    quickActionIcon: ImageVector = Icons.Rounded.Add,
+    quickActionDescription: String = "Quick action",
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
+    val accent = MaterialTheme.colorScheme.primary
+
+    LiquidGlassSurface(
+        modifier = modifier
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
+            .width(84.dp)
+            .fillMaxHeight(),
+        shape = RoundedCornerShape(30.dp),
+        tintAlpha = 0.72f,
+        borderAlpha = 0.34f,
+        clearGlass = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(vertical = 14.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (onQuickAction != null) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(accent)
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onQuickAction()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = quickActionIcon,
+                        contentDescription = quickActionDescription,
+                        tint = accent.accessibleInkColor(),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+
+            CalarmTab.entries.forEach { tab ->
+                val isSelected = tab == selectedTab
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        accent.copy(alpha = if (isLight) 0.18f else 0.26f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(if (reducedMotion) 0 else CalarmMotion.MICRO_COLOR_MS),
+                    label = "railBg"
+                )
+                val tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(pillBg)
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                        }
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(tab)
+                        }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun NextUpMiniBar(
@@ -373,7 +567,11 @@ fun NextUpMiniBar(
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
+    val tier = nextInstance.effectivePolicy.tier
+    val tierColors = LocalCalarmColors.current.forTier(tier)
     val accent = Color(nextInstance.template.accentColorArgb)
+    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
 
     LiquidGlassSurface(
         modifier = modifier
@@ -384,21 +582,22 @@ fun NextUpMiniBar(
                 onOpenDelaySheet()
             },
         shape = RoundedCornerShape(26.dp),
-        tintAlpha = 0.68f,
-        borderAlpha = 0.32f
+        tintAlpha = 0.72f,
+        borderAlpha = 0.34f,
+        accentRimColor = if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) tierColors.accent else null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ExpressiveTemplateBadge(
-                    iconName = if (nextInstance.item.alertMode == AlertMode.VIBRATE_ONLY) "vibrate" else nextInstance.template.iconName,
+                    iconName = if (nextInstance.effectivePolicy.alertMode == AlertMode.VIBRATE_ONLY) "vibrate" else nextInstance.template.iconName,
                     accentColor = accent,
                     size = 40.dp,
                     iconSize = 19.dp
@@ -406,16 +605,26 @@ fun NextUpMiniBar(
 
                 Spacer(Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = nextInstance.item.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        PriorityBadge(tier = tier, compact = true)
+                    }
                     Text(
-                        text = nextInstance.item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "$formattedTime • $countdownText • ${nextInstance.template.name}",
+                        text = "$formattedTime · $countdownText · ${nextInstance.template.name}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -427,46 +636,57 @@ fun NextUpMiniBar(
 
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(accent.copy(alpha = if (isLight) 0.16f else 0.24f))
-                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .background(tierColors.container)
+                        .border(1.dp, tierColors.border, RoundedCornerShape(18.dp))
                         .clickable {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onQuickDelay()
                         }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreTime,
-                        contentDescription = "Delay",
-                        tint = accent,
+                        contentDescription = "Delay by $defaultDelayMinutes minutes",
+                        tint = tierColors.accent,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = "+${defaultDelayMinutes}m",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = tierColors.onContainer
                     )
                 }
             }
 
-            LinearWavyProgressIndicator(
-                progress = { countdownProgress.coerceIn(0.05f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp),
-                color = accent,
-                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-            )
+            if (reducedMotion || tier == PriorityTier.LOW || tier == PriorityTier.MEDIUM) {
+                LinearProgressIndicator(
+                    progress = { countdownProgress.coerceIn(0.04f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = if (tier == PriorityTier.LOW) adaptedAccent else tierColors.accent,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                )
+            } else {
+                LinearWavyProgressIndicator(
+                    progress = { countdownProgress.coerceIn(0.05f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+                    color = tierColors.accent,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                )
+            }
         }
     }
 }
 
-/**
- * Native Material 3 Expressive `SplitButtonLayout` for quick delay actions.
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DelaySplitButton(
@@ -478,15 +698,17 @@ fun DelaySplitButton(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
-    val chevronRotation by animateFloatAsState(
+    val adaptedAccent = accentColor.adaptForTextOnSurface(isLight)
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (menuExpanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "splitChevron"
     )
 
     val buttonColors = ButtonDefaults.buttonColors(
-        containerColor = accentColor.copy(alpha = if (isLight) 0.16f else 0.24f),
+        containerColor = adaptedAccent.copy(alpha = if (isLight) 0.14f else 0.22f),
         contentColor = MaterialTheme.colorScheme.onSurface
     )
 
@@ -499,18 +721,19 @@ fun DelaySplitButton(
                         onDelay(defaultMinutes)
                     },
                     colors = buttonColors,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreTime,
                         contentDescription = null,
-                        tint = accentColor,
+                        tint = adaptedAccent,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Delay +${defaultMinutes}m",
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             },
@@ -523,10 +746,10 @@ fun DelaySplitButton(
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "More delay options",
-                        tint = accentColor,
+                        tint = adaptedAccent,
                         modifier = Modifier
                             .size(SplitButtonDefaults.TrailingIconSize)
-                            .graphicsLayer { rotationZ = chevronRotation }
+                            .graphicsLayer { rotationZ = chevronRotationState.value }
                     )
                 }
             }
@@ -556,7 +779,7 @@ fun DelaySplitButton(
                 text = {
                     Text(
                         text = "Cascade shift / custom…",
-                        color = accentColor,
+                        color = adaptedAccent,
                         fontWeight = FontWeight.Bold
                     )
                 },
@@ -582,15 +805,20 @@ object TemplateVisuals {
         "schedule" to Icons.Rounded.Schedule
     )
 
-    val accentSwatches: List<Long> = listOf(
-        0xFF5B7FFF, // Cobalt
-        0xFF8B6EFF, // Violet
-        0xFFE85D75, // Coral Rose
-        0xFFE8864A, // Warm Amber
-        0xFF1FBF92, // Emerald Mint
-        0xFF28A9D9, // Sky Cyan
-        0xFFD9A62E  // Ochre Gold
+    val accentSwatchEntries: List<Pair<Long, String>> = listOf(
+        0xFF5B7FFF to "Cobalt",
+        0xFF8B6EFF to "Violet",
+        0xFFE85D75 to "Coral Rose",
+        0xFFE8864A to "Warm Amber",
+        0xFF1FBF92 to "Emerald Mint",
+        0xFF28A9D9 to "Sky Cyan",
+        0xFFD9A62E to "Ochre Gold"
     )
+
+    val accentSwatches: List<Long> = accentSwatchEntries.map { it.first }
+
+    fun swatchName(argb: Long): String =
+        accentSwatchEntries.firstOrNull { it.first == argb }?.second ?: "Custom accent"
 
     fun iconFor(name: String): ImageVector = when (name) {
         "vibrate" -> Icons.Rounded.Vibration

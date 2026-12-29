@@ -7,6 +7,16 @@
     <string name="channel_reminder_desc">Gentle template reminders and alerts</string>
     <string name="channel_upcoming_name">Upcoming Alerts</string>
     <string name="channel_upcoming_desc">Pre-ring notifications with quick Delay and Skip actions</string>
+    <string name="channel_tier_low_name">Low Priority Reminders</string>
+    <string name="channel_tier_low_desc">Standard notifications for gentle low-priority nudges</string>
+    <string name="channel_tier_medium_name">Medium Priority Alerts</string>
+    <string name="channel_tier_medium_desc">Persistent vibration alerts until turned off</string>
+    <string name="channel_tier_high_name">High Priority Alarms</string>
+    <string name="channel_tier_high_desc">Full-screen alarms with looping sound and vibration</string>
+    <string name="channel_tier_very_high_name">Very High Critical Alerts</string>
+    <string name="channel_tier_very_high_desc">Escalating full-screen takeover alerts with anti-ignore safety net</string>
+    <string name="channel_pre_reminders_name">Pre-Reminders</string>
+    <string name="channel_pre_reminders_desc">Advance heads-up notifications before scheduled alerts</string>
     <string name="channel_live_capsule_name">Live Island &amp; Status Capsule</string>
     <string name="channel_live_capsule_desc">Promoted live countdown for Origin Island, Now Bar, Hyper Island, Live Alerts, and Android 16 Live Updates</string>
 </resources>
