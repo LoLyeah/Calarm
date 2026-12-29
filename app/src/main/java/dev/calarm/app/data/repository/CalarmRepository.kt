@@ -4,6 +4,7 @@ import dev.calarm.app.data.local.CalarmDao
 import dev.calarm.app.data.local.TemplateSpecificDateEntity
 import dev.calarm.app.data.local.toDomain
 import dev.calarm.app.data.local.toEntity
+import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.data.prefs.UserPreferencesRepository
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
@@ -23,6 +24,7 @@ import dev.calarm.app.domain.policy.SafetyNetStateMachine
 import dev.calarm.app.domain.policy.SafetyNetTransition
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.domain.transfer.ImportConflictStrategy
+import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmScheduler
 import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.LiveIslandFormatter
@@ -72,14 +74,16 @@ class CalarmRepository @Inject constructor(
     suspend fun getAllSafetyNets(): List<SafetyNetState> =
         dao.getAllSafetyNets().map { it.toDomain() }
 
-    suspend fun ensureStarterTemplates() {
+    suspend fun ensureStarterTemplates(reschedule: Boolean = true) {
         val prefs = prefsRepo.preferences.first()
         if (prefs.hasSeededDefaults) return
         if (dao.getTemplateCount() == 0) {
             starterTemplates(prefs.prioritySettings).forEach { saveTemplateInternal(it, prefs.prioritySettings) }
         }
         prefsRepo.markDefaultsSeeded()
-        rescheduleAll()
+        if (reschedule) {
+            rescheduleAll()
+        }
     }
 
     suspend fun updatePrioritySettings(settings: PrioritySettings) {
@@ -232,6 +236,7 @@ class CalarmRepository @Inject constructor(
     }
 
     suspend fun skipOccurrence(itemId: String, date: LocalDate) {
+        if (!hasPersistedTemplateItem(itemId)) return
         val instanceKey = "${itemId}_$date"
         val override = InstanceOverride(
             id = instanceKey,
@@ -248,6 +253,7 @@ class CalarmRepository @Inject constructor(
     }
 
     suspend fun markInstanceCompleted(itemId: String, date: LocalDate) {
+        if (!hasPersistedTemplateItem(itemId)) return
         val instanceKey = "${itemId}_$date"
         val override = InstanceOverride(
             id = instanceKey,
@@ -318,6 +324,7 @@ class CalarmRepository @Inject constructor(
     }
 
     suspend fun snoozeItem(itemId: String, date: LocalDate, snoozeMinutes: Int) {
+        if (!hasPersistedTemplateItem(itemId)) return
         val existing = getAllOverrides().firstOrNull {
             it.templateItemId == itemId && it.targetDate == date
         }
@@ -340,7 +347,10 @@ class CalarmRepository @Inject constructor(
         rescheduleAll()
     }
 
-    suspend fun recordSafetyNetMainTrigger(payload: AlarmTriggerPayload): SafetyNetState? {
+    suspend fun recordSafetyNetMainTrigger(
+        payload: AlarmTriggerPayload,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): SafetyNetState? {
         if (!hasPersistedTemplateItem(payload.itemId)) return null
         val existing = dao.getSafetyNetByKey(payload.instanceKey)?.toDomain()
         val scheduledDate = runCatching { LocalDate.parse(payload.scheduledDateIso) }
@@ -350,8 +360,9 @@ class CalarmRepository @Inject constructor(
             instanceKey = payload.instanceKey,
             templateItemId = payload.itemId,
             scheduledDate = scheduledDate,
-            nowEpochMs = System.currentTimeMillis(),
-            payloadSnapshotJson = payload.toJson()
+            nowEpochMs = nowEpochMs,
+            payloadSnapshotJson = payload.toJson(),
+            config = payload.resolvedPolicy.veryHighConfig
         )
         dao.upsertSafetyNet(transition.nextState.toEntity())
         return transition.nextState
@@ -466,15 +477,17 @@ class CalarmRepository @Inject constructor(
         return count
     }
 
-    suspend fun rescheduleAll() {
+    suspend fun rescheduleAll(forceReRegisterAll: Boolean = false) {
         val cutoff = LocalDate.now().minusDays(2).toString()
         dao.purgeOldOverrides(cutoff)
         dao.purgeOldSafetyNets(cutoff)
 
+        val nowEpochMs = System.currentTimeMillis()
         val prefs = prefsRepo.preferences.first()
         val templates = getAllTemplates()
         val overrides = getAllOverrides()
-        val safetyNets = getAllSafetyNets()
+        val rawSafetyNets = getAllSafetyNets()
+        val safetyNets = recoverStaleRingingSafetyNets(rawSafetyNets, prefs, nowEpochMs)
 
         val upcoming = ScheduleResolver.resolveUpcoming(
             now = LocalDateTime.now(),
@@ -486,8 +499,44 @@ class CalarmRepository @Inject constructor(
 
         alarmScheduler.syncSchedule(
             upcoming = upcoming,
-            activeSafetyNets = safetyNets
+            activeSafetyNets = safetyNets,
+            nowEpochMs = nowEpochMs,
+            forceReRegisterAll = forceReRegisterAll
         )
+
+        syncLiveIslandIfIdle(
+            prefs = prefs,
+            upcoming = upcoming,
+            safetyNets = safetyNets
+        )
+    }
+
+    suspend fun refreshLiveIsland() {
+        if (AlarmRingingService.isRunning()) return
+        val prefs = prefsRepo.preferences.first()
+        val templates = getAllTemplates()
+        val overrides = getAllOverrides()
+        val safetyNets = getAllSafetyNets()
+        val upcoming = ScheduleResolver.resolveUpcoming(
+            now = LocalDateTime.now(),
+            templates = templates,
+            overrides = overrides,
+            daysAhead = 14,
+            prioritySettings = prefs.prioritySettings
+        )
+        syncLiveIslandIfIdle(
+            prefs = prefs,
+            upcoming = upcoming,
+            safetyNets = safetyNets
+        )
+    }
+
+    private fun syncLiveIslandIfIdle(
+        prefs: UserPreferences,
+        upcoming: List<ResolvedAlarmInstance>,
+        safetyNets: List<SafetyNetState>
+    ) {
+        if (AlarmRingingService.isRunning()) return
 
         val pendingSafetyNet = safetyNets
             .filter { it.isPendingRetrigger && it.nextRetriggerEpochMs != null }
@@ -511,6 +560,35 @@ class CalarmRepository @Inject constructor(
             window = prefs.liveIslandWindow,
             defaultDelayMinutes = prefs.defaultQuickDelayMinutes
         )
+    }
+
+    private suspend fun recoverStaleRingingSafetyNets(
+        safetyNets: List<SafetyNetState>,
+        prefs: UserPreferences,
+        nowEpochMs: Long
+    ): List<SafetyNetState> {
+        if (AlarmRingingService.isRunning()) return safetyNets
+        return safetyNets.map { state ->
+            val isStaleRinging = (state.phase == SafetyNetPhase.RINGING || state.phase == SafetyNetPhase.RETRIGGERING) &&
+                (nowEpochMs - state.lastTriggeredEpochMs >= STALE_RINGING_GRACE_MS)
+            if (!isStaleRinging) {
+                state
+            } else {
+                val payload = AlarmTriggerPayload.fromJson(state.payloadSnapshotJson)
+                val vhConfig = payload?.resolvedPolicy?.veryHighConfig
+                    ?: prefs.prioritySettings.veryHigh.veryHighConfig
+                val transition = SafetyNetStateMachine.onRingCycleTimeout(
+                    state = state,
+                    config = vhConfig,
+                    nowEpochMs = nowEpochMs
+                )
+                dao.upsertSafetyNet(transition.nextState.toEntity())
+                if (payload != null) {
+                    applySafetyNetVisualSideEffects(payload, transition)
+                }
+                transition.nextState
+            }
+        }
     }
 
     private suspend fun hasPersistedTemplateItem(itemId: String): Boolean =
@@ -700,5 +778,9 @@ class CalarmRepository @Inject constructor(
                 )
             )
         )
+    }
+
+    companion object {
+        private const val STALE_RINGING_GRACE_MS = 15_000L
     }
 }

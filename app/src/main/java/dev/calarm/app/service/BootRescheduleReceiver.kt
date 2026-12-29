@@ -22,6 +22,9 @@ class BootRescheduleReceiver : BroadcastReceiver() {
     @Inject
     lateinit var repository: Lazy<CalarmRepository>
 
+    @Inject
+    lateinit var audioController: Lazy<AlertAudioController>
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action !in ALLOWED_ACTIONS) return
@@ -37,7 +40,10 @@ class BootRescheduleReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                repository.get().rescheduleAll()
+                if (action == Intent.ACTION_BOOT_COMPLETED) {
+                    runCatching { audioController.get().recoverStrandedStreamVolume() }
+                }
+                repository.get().rescheduleAll(forceReRegisterAll = true)
             } finally {
                 pending.finish()
             }

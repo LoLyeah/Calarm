@@ -53,7 +53,10 @@ class SafetyNetStateMachineTest {
         )
         assertEquals(SafetyNetPhase.RETRIGGERING, retriggered.nextState.phase)
         assertEquals(1, retriggered.nextState.attemptCount)
-        assertNull(retriggered.nextState.nextRetriggerEpochMs)
+        val expectedWatchdogMs = snoozed.nextState.nextRetriggerEpochMs!! +
+            (config.ringCycleTimeoutMinutes + config.safetyNetIntervalMinutes) * 60_000L
+        assertEquals(expectedWatchdogMs, retriggered.nextState.nextRetriggerEpochMs)
+        assertTrue(retriggered.commands.any { it is SafetyNetCommand.ScheduleRetrigger })
 
         val failedGate = SafetyNetStateMachine.onGateAttemptFailed(retriggered.nextState)
         assertEquals(SafetyNetPhase.RETRIGGERING, failedGate.nextState.phase)
@@ -122,6 +125,72 @@ class SafetyNetStateMachineTest {
             assertEquals(SafetyNetPhase.RETRIGGERING, state.phase)
             assertEquals(i, state.attemptCount)
         }
+    }
+
+    @Test
+    fun `main trigger arms watchdog retrigger and async main trigger does not overwrite newer snooze or confirm`() {
+        val t0 = 2_000_000L
+        val key = "watchdog_$date"
+        val main = SafetyNetStateMachine.onMainTrigger(
+            existing = null,
+            instanceKey = key,
+            templateItemId = "watchdog",
+            scheduledDate = date,
+            nowEpochMs = t0,
+            payloadSnapshotJson = """{"title":"Critical"}""",
+            config = config
+        )
+        val expectedWatchdog = t0 + (config.ringCycleTimeoutMinutes + config.safetyNetIntervalMinutes) * 60_000L
+        assertEquals(SafetyNetPhase.RINGING, main.nextState.phase)
+        assertEquals(expectedWatchdog, main.nextState.nextRetriggerEpochMs)
+        assertTrue(main.commands.any { it is SafetyNetCommand.ScheduleRetrigger })
+
+        val snoozed = SafetyNetStateMachine.onSnooze(
+            state = main.nextState,
+            config = config,
+            requestedSnoozeMinutes = 5,
+            nowEpochMs = t0 + 1_000L
+        ).nextState
+        val staleAfterSnooze = SafetyNetStateMachine.onMainTrigger(
+            existing = snoozed,
+            instanceKey = key,
+            templateItemId = "watchdog",
+            scheduledDate = date,
+            nowEpochMs = t0,
+            payloadSnapshotJson = """{"title":"Critical"}""",
+            config = config
+        )
+        assertEquals(SafetyNetPhase.SNOOZED_PENDING_CONFIRMATION, staleAfterSnooze.nextState.phase)
+        assertEquals(snoozed.nextRetriggerEpochMs, staleAfterSnooze.nextState.nextRetriggerEpochMs)
+        assertTrue(staleAfterSnooze.commands.isEmpty())
+
+        val confirmed = SafetyNetStateMachine.onGatePassedConfirmed(
+            state = snoozed,
+            confirmationAction = SafetyNetStateMachine.ACTION_IM_ON_IT,
+            nowEpochMs = t0 + 2_000L
+        ).nextState
+        val staleAfterConfirm = SafetyNetStateMachine.onMainTrigger(
+            existing = confirmed,
+            instanceKey = key,
+            templateItemId = "watchdog",
+            scheduledDate = date,
+            nowEpochMs = t0,
+            payloadSnapshotJson = """{"title":"Critical"}""",
+            config = config
+        )
+        assertEquals(SafetyNetPhase.CONFIRMED_COMPLETED, staleAfterConfirm.nextState.phase)
+        assertTrue(staleAfterConfirm.commands.isEmpty())
+
+        val laterTrigger = SafetyNetStateMachine.onMainTrigger(
+            existing = confirmed,
+            instanceKey = key,
+            templateItemId = "watchdog",
+            scheduledDate = date,
+            nowEpochMs = t0 + 60_000L,
+            payloadSnapshotJson = """{"title":"Critical"}""",
+            config = config
+        )
+        assertEquals(SafetyNetPhase.RINGING, laterTrigger.nextState.phase)
     }
 
     @Test

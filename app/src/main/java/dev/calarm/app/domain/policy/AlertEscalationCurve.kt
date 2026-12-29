@@ -79,7 +79,8 @@ object AlertEscalationCurve {
         maxStreamVolume: Int,
         minPercent: Int,
         rampFraction: Float,
-        boostEnabled: Boolean
+        boostEnabled: Boolean,
+        baselineStreamVolume: Int = currentStreamVolume
     ): Int? {
         if (!boostEnabled || maxStreamVolume <= 0) return null
         val pct = minPercent.coerceIn(1, 100)
@@ -87,11 +88,13 @@ object AlertEscalationCurve {
         val safeCurrent = currentStreamVolume.coerceAtLeast(0)
         if (safeCurrent >= floorVolume) return null
 
+        val safeBaseline = baselineStreamVolume.coerceIn(0, floorVolume)
         val fraction = rampFraction.coerceIn(0f, 1f)
         if (fraction <= 0f) return null
-        val delta = floorVolume - safeCurrent
-        val stepped = safeCurrent + ceil(delta * fraction.toDouble()).toInt()
-        val bounded = stepped.coerceIn(safeCurrent, floorVolume)
+        val delta = floorVolume - safeBaseline
+        if (delta <= 0) return null
+        val stepped = safeBaseline + ceil(delta * fraction.toDouble()).toInt()
+        val bounded = stepped.coerceIn(safeBaseline, floorVolume)
         return bounded.takeIf { it > safeCurrent }
     }
 
@@ -101,7 +104,8 @@ object AlertEscalationCurve {
         currentStreamVolume: Int,
         maxStreamVolume: Int,
         isRetrigger: Boolean = false,
-        activePhoneCall: Boolean = false
+        activePhoneCall: Boolean = false,
+        baselineStreamVolume: Int = currentStreamVolume
     ): EscalationSample {
         val sanitized = EffectiveAlertPolicyResolver.sanitizeVeryHighConfig(config)
         val elapsed = elapsedSeconds.coerceAtLeast(0)
@@ -158,7 +162,8 @@ object AlertEscalationCurve {
                 maxStreamVolume = maxStreamVolume,
                 minPercent = sanitized.minSystemAlarmVolumePercent,
                 rampFraction = streamRampFraction,
-                boostEnabled = sanitized.boostSystemAlarmStream
+                boostEnabled = sanitized.boostSystemAlarmStream,
+                baselineStreamVolume = baselineStreamVolume
             )
         }
 

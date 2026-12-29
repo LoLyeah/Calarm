@@ -78,6 +78,52 @@ class AlertEscalationCurveTest {
     }
 
     @Test
+    fun `baseline-anchored stream volume ramp progresses smoothly across sequential ticks without compounding`() {
+        val config = VeryHighEscalationConfig(
+            escalationDelaySeconds = 30,
+            rampDurationSeconds = 60,
+            initialVolumeFraction = 0.30f,
+            maxVolumeFraction = 1.0f,
+            boostSystemAlarmStream = true,
+            minSystemAlarmVolumePercent = 85
+        )
+        val baseline = 1
+        val maxVol = 15
+        var simulatedOsVolume = baseline
+        var volumeAt10sIntoRamp = baseline
+        var volumeAt30sIntoRamp = baseline
+
+        for (elapsed in 0..95) {
+            val sample = AlertEscalationCurve.evaluateVeryHigh(
+                elapsedSeconds = elapsed,
+                config = config,
+                currentStreamVolume = simulatedOsVolume,
+                maxStreamVolume = maxVol,
+                baselineStreamVolume = baseline
+            )
+            sample.targetStreamVolume?.let { target ->
+                assertTrue("Target volume must strictly increase current OS volume", target > simulatedOsVolume)
+                simulatedOsVolume = target
+            }
+            if (elapsed == 40) volumeAt10sIntoRamp = simulatedOsVolume
+            if (elapsed == 60) volumeAt30sIntoRamp = simulatedOsVolume
+        }
+
+        assertTrue("10s into 60s ramp should still be well below floor 13 (was $volumeAt10sIntoRamp)", volumeAt10sIntoRamp <= 5)
+        assertTrue("Midpoint should be above 10s mark and below floor 13 (was $volumeAt30sIntoRamp)", volumeAt30sIntoRamp in (volumeAt10sIntoRamp + 1)..10)
+        assertEquals("Should reach exact 85% floor (ceil(15 * 0.85) = 13) by Stage 2", 13, simulatedOsVolume)
+
+        val userRaisedMidRamp = AlertEscalationCurve.evaluateVeryHigh(
+            elapsedSeconds = 45,
+            config = config,
+            currentStreamVolume = 12,
+            maxStreamVolume = maxVol,
+            baselineStreamVolume = baseline
+        )
+        assertNull("Manual user volume raise must never be lowered", userRaisedMidRamp.targetStreamVolume)
+    }
+
+    @Test
     fun `retrigger skips delay window and active phone call caps gain and suppresses stream boost`() {
         val config = VeryHighEscalationConfig(escalationDelaySeconds = 30, rampDurationSeconds = 60)
 

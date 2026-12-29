@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.UserManager
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.R
 import dev.calarm.app.data.prefs.UserPreferencesRepository
@@ -16,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -23,13 +27,16 @@ import javax.inject.Singleton
 @Singleton
 class AlertAudioController @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val prefsRepo: UserPreferencesRepository
+    private val prefsRepo: Lazy<UserPreferencesRepository>
 ) {
     private val audioManager: AudioManager
         get() = context.getSystemService(AudioManager::class.java)
 
+    private val volumeMutex = Mutex()
     private var mediaPlayer: MediaPlayer? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+
+    @Volatile
     private var originalStreamVolume: Int? = null
 
     @Volatile
@@ -90,42 +97,52 @@ class AlertAudioController @Inject constructor(
     }
 
     suspend fun applyStreamVolumeBoostIfNeeded(targetVolume: Int): Boolean {
-        if (isInActivePhoneCall()) return false
-        val (current, max) = getAlarmStreamVolumeState()
-        val boundedTarget = targetVolume.coerceIn(1, max)
-        if (boundedTarget <= current) return false
+        return volumeMutex.withLock {
+            if (isInActivePhoneCall()) return@withLock false
+            val (current, max) = getAlarmStreamVolumeState()
+            val boundedTarget = targetVolume.coerceIn(1, max)
+            if (boundedTarget <= current) return@withLock false
 
-        if (originalStreamVolume == null) {
-            originalStreamVolume = current
-            runCatching {
-                withContext(NonCancellable) {
-                    prefsRepo.setSavedAlarmStreamVolume(current)
+            if (originalStreamVolume == null) {
+                originalStreamVolume = current
+                runCatching {
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        deviceProtectedPrefs().edit().putInt(KEY_SAVED_ALARM_STREAM_VOL, current).commit()
+                        if (isUserUnlocked()) {
+                            prefsRepo.get().setSavedAlarmStreamVolume(current)
+                        }
+                    }
                 }
             }
-        }
 
-        val applied = runCatching {
-            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, boundedTarget, 0)
-            true
-        }.getOrDefault(false)
+            val applied = runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, boundedTarget, 0)
+                true
+            }.getOrDefault(false)
 
-        if (applied) {
-            streamVolumeBoosted = true
+            if (applied) {
+                streamVolumeBoosted = true
+            }
+            applied
         }
-        return applied
     }
 
     suspend fun stopAndRestoreVolume() {
-        stopMediaOnly()
-        abandonAlarmAudioFocus()
-        val saved = originalStreamVolume
-        originalStreamVolume = null
-        streamVolumeBoosted = false
-        if (saved != null) {
-            restoreStreamVolumeOnOs(saved)
-            runCatching {
-                withContext(NonCancellable) {
-                    prefsRepo.clearSavedAlarmStreamVolume()
+        volumeMutex.withLock {
+            stopMediaOnly()
+            abandonAlarmAudioFocus()
+            val saved = originalStreamVolume
+            originalStreamVolume = null
+            streamVolumeBoosted = false
+            if (saved != null) {
+                restoreStreamVolumeOnOs(saved)
+                runCatching {
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        deviceProtectedPrefs().edit().remove(KEY_SAVED_ALARM_STREAM_VOL).commit()
+                        if (isUserUnlocked()) {
+                            prefsRepo.get().clearSavedAlarmStreamVolume()
+                        }
+                    }
                 }
             }
         }
@@ -139,19 +156,51 @@ class AlertAudioController @Inject constructor(
         streamVolumeBoosted = false
         if (saved != null) {
             restoreStreamVolumeOnOs(saved)
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                runCatching { prefsRepo.clearSavedAlarmStreamVolume() }
+            runCatching {
+                deviceProtectedPrefs().edit().remove(KEY_SAVED_ALARM_STREAM_VOL).commit()
+            }
+            if (isUserUnlocked()) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    runCatching { prefsRepo.get().clearSavedAlarmStreamVolume() }
+                }
             }
         }
     }
 
     suspend fun recoverStrandedStreamVolume() {
-        val stranded = runCatching { prefsRepo.getSavedAlarmStreamVolume() }.getOrDefault(-1)
-        if (stranded >= 0) {
-            restoreStreamVolumeOnOs(stranded)
-            runCatching { prefsRepo.clearSavedAlarmStreamVolume() }
+        volumeMutex.withLock {
+            if (AlarmRingingService.isRunning() || isPlaying || originalStreamVolume != null) {
+                return@withLock
+            }
+            val deSaved = runCatching {
+                deviceProtectedPrefs().getInt(KEY_SAVED_ALARM_STREAM_VOL, -1)
+            }.getOrDefault(-1)
+            val ceSaved = if (isUserUnlocked()) {
+                runCatching { prefsRepo.get().getSavedAlarmStreamVolume() }.getOrDefault(-1)
+            } else {
+                -1
+            }
+            val stranded = if (deSaved >= 0) deSaved else ceSaved
+            if (stranded >= 0) {
+                restoreStreamVolumeOnOs(stranded)
+            }
+            if (deSaved >= 0) {
+                runCatching {
+                    deviceProtectedPrefs().edit().remove(KEY_SAVED_ALARM_STREAM_VOL).commit()
+                }
+            }
+            if (ceSaved >= 0 && isUserUnlocked()) {
+                runCatching { prefsRepo.get().clearSavedAlarmStreamVolume() }
+            }
         }
     }
+
+    private fun isUserUnlocked(): Boolean =
+        context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+
+    private fun deviceProtectedPrefs() = context
+        .createDeviceProtectedStorageContext()
+        .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
 
     private fun startPlayerWithUri(
         uri: Uri,
@@ -248,5 +297,10 @@ class AlertAudioController @Inject constructor(
         runCatching {
             audioManager.setStreamVolume(AudioManager.STREAM_ALARM, safeVol, 0)
         }
+    }
+
+    companion object {
+        private const val DE_PREFS_NAME = "calarm_de_audio_state"
+        private const val KEY_SAVED_ALARM_STREAM_VOL = "saved_alarm_stream_vol"
     }
 }

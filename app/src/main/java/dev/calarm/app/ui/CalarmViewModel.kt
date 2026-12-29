@@ -34,6 +34,7 @@ import dev.calarm.app.domain.transfer.ImportConflictStrategy
 import dev.calarm.app.domain.transfer.ImportPreview
 import dev.calarm.app.domain.transfer.TemplateTransferCodec
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
+import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.NotificationHelper
@@ -92,6 +93,13 @@ data class CalarmUiState(
     fun formatHourMinute(hour: Int, minute: Int): String {
         val dt = LocalDateTime.of(2026, 1, 1, hour.coerceIn(0, 23), minute.coerceIn(0, 59))
         return formatTime(dt)
+    }
+
+    fun formatAlertTime(rawTime: String): String {
+        val parsed = runCatching { LocalTime.parse(rawTime, DateTimeFormatter.ofPattern("HH:mm")) }.getOrNull()
+            ?: return rawTime
+        val pattern = if (preferences.use24HourClock) "HH:mm" else "h:mm a"
+        return parsed.format(DateTimeFormatter.ofPattern(pattern))
     }
 
     fun formatCountdown(target: ResolvedAlarmInstance): String {
@@ -278,13 +286,27 @@ class CalarmViewModel @Inject constructor(
         confirmationAction: String = SafetyNetStateMachine.ACTION_IM_ON_IT,
         markCompleted: Boolean = false
     ) = viewModelScope.launch {
-        AlarmRingingService.stop(appContext)
+        AlarmRingingService.stopIfMatching(appContext, instanceKey)
         repository.confirmSafetyNetInstance(
             instanceKey = instanceKey,
             confirmationAction = confirmationAction,
             markCompleted = markCompleted
         )
         showMessage("Confirmed — Safety Net disarmed")
+    }
+
+    fun dismissActiveAlert(activeAlert: ActiveAlertState) = viewModelScope.launch {
+        if (activeAlert.tier == PriorityTier.VERY_HIGH || !activeAlert.policy.allowDirectNotificationDismiss) {
+            return@launch
+        }
+        AlarmRingingService.stopIfMatching(appContext, activeAlert.instanceKey)
+        notificationHelper.cancelNotification(activeAlert.requestCode)
+        if (activeAlert.templateId != AlarmReceiver.PREVIEW_TEMPLATE_ID) {
+            repository.rescheduleAll()
+        }
+        showMessage(
+            if (activeAlert.tier == PriorityTier.MEDIUM) "Vibration turned off" else "Alert dismissed"
+        )
     }
 
     fun markInstanceCompleted(instance: ResolvedAlarmInstance) =
@@ -297,7 +319,8 @@ class CalarmViewModel @Inject constructor(
 
     fun triggerTierTestAlert(tier: PriorityTier) {
         val current = uiState.value
-        val formattedTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+        val pattern = if (current.preferences.use24HourClock) "HH:mm" else "h:mm a"
+        val formattedTime = LocalTime.now().format(DateTimeFormatter.ofPattern(pattern))
         val payload = AlarmTriggerPayload.fromTierPreview(
             tier = tier,
             accentColorArgb = current.activeAccentColorArgb,
@@ -425,11 +448,19 @@ class CalarmViewModel @Inject constructor(
         }
     }
 
-    fun confirmImport(strategy: ImportConflictStrategy) = viewModelScope.launch {
+    fun confirmImport(
+        strategy: ImportConflictStrategy,
+        applyPriorityDefaults: Boolean = true
+    ) = viewModelScope.launch {
         val preview = pendingImport.value ?: return@launch
+        val shouldApplyDefaults = applyPriorityDefaults && preview.priorityDefaults != null
+        if (shouldApplyDefaults) {
+            repository.updatePrioritySettings(preview.priorityDefaults!!)
+        }
         val count = repository.importTemplates(preview.templates, strategy)
         pendingImport.value = null
-        showMessage("Imported $count template${if (count == 1) "" else "s"} (${preview.format.name})")
+        val suffix = if (shouldApplyDefaults) " + priority defaults" else ""
+        showMessage("Imported $count template${if (count == 1) "" else "s"} (${preview.format.name})$suffix")
     }
 
     fun dismissImportPreview() {
@@ -474,7 +505,17 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun setDefaultSnoozeMinutes(minutes: Int) = viewModelScope.launch {
-        prefsRepo.setDefaultSnoozeMinutes(minutes)
+        val safe = minutes.coerceIn(1, 60)
+        prefsRepo.setDefaultSnoozeMinutes(safe)
+        val current = uiState.value.prioritySettings
+        repository.updatePrioritySettings(
+            current.copy(
+                low = current.low.copy(snoozeDurationMin = safe),
+                medium = current.medium.copy(snoozeDurationMin = safe),
+                high = current.high.copy(snoozeDurationMin = safe),
+                veryHigh = current.veryHigh.copy(snoozeDurationMin = safe)
+            )
+        )
     }
 
     fun setDefaultQuickDelayMinutes(minutes: Int) = viewModelScope.launch {

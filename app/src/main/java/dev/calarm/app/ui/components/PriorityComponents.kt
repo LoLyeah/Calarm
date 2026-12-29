@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -75,12 +76,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.diagnostics.DiagnosticCheckStatus
@@ -251,11 +254,13 @@ fun PriorityTierSelector(
     val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val rtlSign = if (isRtl) -1f else 1f
     val tiers = PriorityTier.entries
     val selectedIndex = tiers.indexOf(selected).coerceAtLeast(0)
     val selectedColors = semanticColors.forTier(selected)
 
-    val animatedIndex by animateFloatAsState(
+    val animatedIndexState = animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
         animationSpec = if (reducedMotion) tween(CalarmMotion.INSTANT_MS) else CalarmMotion.PrioritySlideSpring,
         label = "prioritySlide"
@@ -288,73 +293,79 @@ fun PriorityTierSelector(
 
             Box(
                 modifier = Modifier
-                    .width(segmentWidthDp)
-                    .height(54.dp)
-                    .graphicsLayer { translationX = animatedIndex * segmentWidthPx }
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(indicatorFill)
-                    .border(
-                        width = if (selected == PriorityTier.VERY_HIGH) 0.dp else 1.dp,
-                        color = indicatorBorder,
-                        shape = RoundedCornerShape(16.dp)
-                    )
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
             ) {
-                tiers.forEach { tier ->
-                    val isSelected = tier == selected
-                    val tierColors = semanticColors.forTier(tier)
-                    val labelColor = when {
-                        isSelected && tier == PriorityTier.VERY_HIGH -> tierColors.onAccent
-                        isSelected -> tierColors.onContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    val iconTint = when {
-                        isSelected && tier == PriorityTier.VERY_HIGH -> tierColors.onAccent
-                        isSelected -> tierColors.accent
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                Box(
+                    modifier = Modifier
+                        .width(segmentWidthDp)
+                        .fillMaxHeight()
+                        .graphicsLayer { translationX = animatedIndexState.value * segmentWidthPx * rtlSign }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(indicatorFill)
+                        .border(
+                            width = if (selected == PriorityTier.VERY_HIGH) 0.dp else 1.dp,
+                            color = indicatorBorder,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                )
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .semantics {
-                                role = Role.RadioButton
-                                this.selected = isSelected
-                            }
-                            .clickable {
-                                if (!isSelected) {
-                                    CalarmHaptics.selectionTick(
-                                        context = context,
-                                        highUrgency = tier == PriorityTier.VERY_HIGH
-                                    )
-                                    onSelect(tier)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tiers.forEach { tier ->
+                        val isSelected = tier == selected
+                        val tierColors = semanticColors.forTier(tier)
+                        val labelColor = when {
+                            isSelected && tier == PriorityTier.VERY_HIGH -> tierColors.onAccent
+                            isSelected -> tierColors.onContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        val iconTint = when {
+                            isSelected && tier == PriorityTier.VERY_HIGH -> tierColors.onAccent
+                            isSelected -> tierColors.accent
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 54.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .semantics {
+                                    role = Role.RadioButton
+                                    this.selected = isSelected
                                 }
-                            }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = priorityIcon(tier),
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (tier == PriorityTier.VERY_HIGH) "Very High" else tier.displayName,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = labelColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .clickable {
+                                    if (!isSelected) {
+                                        CalarmHaptics.selectionTick(
+                                            context = context,
+                                            highUrgency = tier == PriorityTier.VERY_HIGH
+                                        )
+                                        onSelect(tier)
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = priorityIcon(tier),
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (tier == PriorityTier.VERY_HIGH) "Very High" else tier.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = labelColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

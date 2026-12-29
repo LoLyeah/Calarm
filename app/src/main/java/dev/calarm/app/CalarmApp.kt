@@ -38,10 +38,11 @@ class CalarmApp : Application() {
 
         val userManager = getSystemService(UserManager::class.java)
         val isUnlocked = userManager?.isUserUnlocked != false
-        if (isUnlocked) {
-            appScope.launch {
-                runCatching { audioController.get().recoverStrandedStreamVolume() }
-                runCatching { repository.get().ensureStarterTemplates() }
+        appScope.launch {
+            runCatching { audioController.get().recoverStrandedStreamVolume() }
+            if (isUnlocked) {
+                runCatching { repository.get().ensureStarterTemplates(reschedule = false) }
+                runCatching { repository.get().rescheduleAll(forceReRegisterAll = true) }
             }
         }
     }

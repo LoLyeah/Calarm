@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -86,6 +88,7 @@ fun ExportTemplatesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp)
@@ -243,6 +246,7 @@ fun ImportTemplatesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp)
@@ -302,10 +306,13 @@ fun ImportTemplatesSheet(
 fun ImportPreviewDialog(
     preview: ImportPreview,
     onDismiss: () -> Unit,
-    onConfirm: (ImportConflictStrategy) -> Unit
+    onConfirm: (ImportConflictStrategy, applyPriorityDefaults: Boolean) -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = accent.accessibleInkColor()
     var strategy by remember { mutableStateOf(ImportConflictStrategy.IMPORT_AS_COPY) }
+    var applyPriorityDefaults by remember(preview) { mutableStateOf(preview.priorityDefaults != null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -316,7 +323,10 @@ fun ImportPreviewDialog(
             Text("Import ${preview.templates.size} Template${if (preview.templates.size == 1) "" else "s"}")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = buildString {
                         append("Detected ${preview.format.name} (schema v${preview.schemaVersion})")
@@ -327,6 +337,41 @@ fun ImportPreviewDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
+
+                if (preview.priorityDefaults != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                            .clickable { applyPriorityDefaults = !applyPriorityDefaults }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Apply imported priority defaults",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Updates global 4-tier pre-reminders & escalation settings",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = applyPriorityDefaults,
+                            onCheckedChange = { applyPriorityDefaults = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = onAccent,
+                                checkedTrackColor = accent
+                            )
+                        )
+                    }
+                }
 
                 preview.templates.forEach { tpl ->
                     Row(
@@ -396,7 +441,7 @@ fun ImportPreviewDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(strategy) }) {
+            Button(onClick = { onConfirm(strategy, applyPriorityDefaults) }) {
                 Text("Import", fontWeight = FontWeight.Bold)
             }
         },

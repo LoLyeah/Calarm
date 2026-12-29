@@ -3,7 +3,9 @@ package dev.calarm.app.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.UserManager
 import androidx.core.content.ContextCompat
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.data.repository.CalarmRepository
 import dev.calarm.app.domain.model.PriorityTier
@@ -21,7 +23,7 @@ import javax.inject.Inject
 class AlarmReceiver : BroadcastReceiver() {
 
     @Inject
-    lateinit var repository: CalarmRepository
+    lateinit var repository: Lazy<CalarmRepository>
 
     @Inject
     lateinit var notificationHelper: NotificationHelper
@@ -36,39 +38,44 @@ class AlarmReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_ALARM_TRIGGER -> handleMainTrigger(context, payload)
             ACTION_SAFETY_NET_RETRIGGER -> handleSafetyNetRetrigger(context, payload)
-            ACTION_PRE_NOTIFY -> handlePreNotify(payload)
-            ACTION_LIVE_COUNTDOWN_START -> handleLiveCountdownStart(payload)
-            ACTION_HORIZON_REFILL -> runAsyncReschedule()
+            ACTION_PRE_NOTIFY -> handlePreNotify(context, payload)
+            ACTION_LIVE_COUNTDOWN_START -> handleLiveCountdownStart(context, payload)
+            ACTION_HORIZON_REFILL -> runAsyncReschedule(context)
             ACTION_DISMISS_LIVE_ISLAND -> liveIslandManager.clearCapsule()
             ACTION_CONFIRM_VERY_HIGH -> handleConfirmVeryHigh(context, intent, payload)
+            ACTION_COMPLETE -> handleComplete(context, payload)
             ACTION_DISMISS -> handleDismiss(context, payload)
             ACTION_SNOOZE -> handleSnooze(context, intent, payload)
-            ACTION_DELAY -> handleDelay(intent, payload)
-            ACTION_SKIP -> handleSkip(payload)
+            ACTION_DELAY -> handleDelay(context, intent, payload)
+            ACTION_SKIP -> handleSkip(context, payload)
         }
     }
 
     private fun handleMainTrigger(context: Context, payload: AlarmTriggerPayload?) {
+        val triggerReceivedEpochMs = System.currentTimeMillis()
         if (payload != null) {
             val policy = payload.resolvedPolicy
             if (!policy.usesForegroundService) {
                 notificationHelper.ensureChannels()
                 notificationHelper.postLowPriorityNotification(payload)
             } else {
-                startRingingServiceSafely(context, payload)
+                dispatchRingingOrQueue(context, payload)
             }
         }
+
+        if (!isUserUnlocked(context)) return
 
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 if (payload != null &&
+                    payload.templateId != PREVIEW_TEMPLATE_ID &&
                     payload.resolvedPolicy.tier == PriorityTier.VERY_HIGH &&
                     payload.resolvedPolicy.safetyNetEnabled
                 ) {
-                    repository.recordSafetyNetMainTrigger(payload)
+                    repository.get().recordSafetyNetMainTrigger(payload, triggerReceivedEpochMs)
                 }
-                repository.rescheduleAll()
+                repository.get().rescheduleAll()
             } finally {
                 pending.finish()
             }
@@ -77,21 +84,30 @@ class AlarmReceiver : BroadcastReceiver() {
 
     private fun handleSafetyNetRetrigger(context: Context, payload: AlarmTriggerPayload?) {
         if (payload == null) {
-            runAsyncReschedule()
+            runAsyncReschedule(context)
+            return
+        }
+
+        if (!isUserUnlocked(context)) {
+            val updatedPayload = payload.copy(
+                safetyNetAttempt = payload.safetyNetAttempt + 1,
+                isSafetyNetRetrigger = true
+            )
+            dispatchRingingOrQueue(context, updatedPayload)
             return
         }
 
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val transition = repository.handleSafetyNetRetriggerFired(payload)
+                val transition = repository.get().handleSafetyNetRetriggerFired(payload)
                 when (transition?.nextState?.phase) {
                     SafetyNetPhase.RETRIGGERING -> {
                         val updatedPayload = payload.copy(
                             safetyNetAttempt = transition.nextState.attemptCount,
                             isSafetyNetRetrigger = true
                         )
-                        startRingingServiceSafely(context, updatedPayload)
+                        dispatchRingingOrQueue(context, updatedPayload)
                     }
 
                     SafetyNetPhase.EXHAUSTED -> {
@@ -105,14 +121,14 @@ class AlarmReceiver : BroadcastReceiver() {
 
                     else -> Unit
                 }
-                repository.rescheduleAll()
+                repository.get().rescheduleAll()
             } finally {
                 pending.finish()
             }
         }
     }
 
-    private fun handlePreNotify(payload: AlarmTriggerPayload?) {
+    private fun handlePreNotify(context: Context, payload: AlarmTriggerPayload?) {
         if (payload == null) return
         notificationHelper.ensureChannels()
         notificationHelper.postPreReminderNotification(payload, payload.preReminderLeadMinutes)
@@ -125,10 +141,10 @@ class AlarmReceiver : BroadcastReceiver() {
                 leadWindowMinutes = preConfig.liveCountdownLeadMinutes
             )
         }
-        runAsyncReschedule()
+        runAsyncReschedule(context)
     }
 
-    private fun handleLiveCountdownStart(payload: AlarmTriggerPayload?) {
+    private fun handleLiveCountdownStart(context: Context, payload: AlarmTriggerPayload?) {
         if (payload == null) return
         val preConfig = payload.resolvedPolicy.preReminders
         val targetMs = if (payload.targetTriggerEpochMs > System.currentTimeMillis()) {
@@ -141,7 +157,7 @@ class AlarmReceiver : BroadcastReceiver() {
             triggerEpochMs = targetMs,
             leadWindowMinutes = preConfig.liveCountdownLeadMinutes
         )
-        runAsyncReschedule()
+        runAsyncReschedule(context)
     }
 
     private fun handleConfirmVeryHigh(
@@ -149,9 +165,9 @@ class AlarmReceiver : BroadcastReceiver() {
         intent: Intent,
         payload: AlarmTriggerPayload?
     ) {
-        AlarmRingingService.stop(context)
+        AlarmRingingService.stopIfMatching(context, payload?.instanceKey)
         if (payload == null) {
-            runAsyncReschedule()
+            runAsyncReschedule(context)
             return
         }
 
@@ -163,10 +179,12 @@ class AlarmReceiver : BroadcastReceiver() {
         notificationHelper.cancelSafetyNetPendingNotification(payload.instanceKey)
         liveIslandManager.clearCapsule()
 
+        if (payload.templateId == PREVIEW_TEMPLATE_ID || !isUserUnlocked(context)) return
+
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                repository.confirmSafetyNetInstance(
+                repository.get().confirmSafetyNetInstance(
                     instanceKey = payload.instanceKey,
                     confirmationAction = confirmationAction,
                     markCompleted = confirmationAction == SafetyNetStateMachine.ACTION_COMPLETED
@@ -177,24 +195,57 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun handleComplete(context: Context, payload: AlarmTriggerPayload?) {
+        if (payload == null) return
+        AlarmRingingService.stopIfMatching(context, payload.instanceKey)
+        notificationHelper.cancelNotification(payload.requestCode)
+        notificationHelper.cancelNotification(payload.upcomingNotificationId)
+        notificationHelper.cancelSafetyNetPendingNotification(payload.instanceKey)
+
+        if (payload.templateId == PREVIEW_TEMPLATE_ID || !isUserUnlocked(context)) return
+
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val date = runCatching { LocalDate.parse(payload.scheduledDateIso) }
+                    .getOrDefault(LocalDate.now())
+                repository.get().markInstanceCompleted(payload.itemId, date)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
     private fun handleDismiss(context: Context, payload: AlarmTriggerPayload?) {
-        AlarmRingingService.stop(context)
+        AlarmRingingService.stopIfMatching(context, payload?.instanceKey)
         if (payload != null) {
             notificationHelper.cancelNotification(payload.requestCode)
             notificationHelper.cancelNotification(payload.upcomingNotificationId)
             notificationHelper.cancelSafetyNetPendingNotification(payload.instanceKey)
         }
+        if (payload?.templateId == PREVIEW_TEMPLATE_ID || !isUserUnlocked(context)) return
+
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                if (payload != null && payload.priorityTier == PriorityTier.VERY_HIGH) {
-                    repository.confirmSafetyNetInstance(
-                        instanceKey = payload.instanceKey,
-                        confirmationAction = SafetyNetStateMachine.ACTION_IM_ON_IT,
-                        markCompleted = false
-                    )
-                } else {
-                    repository.rescheduleAll()
+                when {
+                    payload != null && payload.priorityTier == PriorityTier.VERY_HIGH -> {
+                        repository.get().confirmSafetyNetInstance(
+                            instanceKey = payload.instanceKey,
+                            confirmationAction = SafetyNetStateMachine.ACTION_IM_ON_IT,
+                            markCompleted = false
+                        )
+                    }
+
+                    payload != null && payload.priorityTier == PriorityTier.LOW -> {
+                        val date = runCatching { LocalDate.parse(payload.scheduledDateIso) }
+                            .getOrDefault(LocalDate.now())
+                        repository.get().markInstanceCompleted(payload.itemId, date)
+                    }
+
+                    else -> {
+                        repository.get().rescheduleAll()
+                    }
                 }
             } finally {
                 pending.finish()
@@ -203,21 +254,36 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun handleSnooze(context: Context, intent: Intent, payload: AlarmTriggerPayload?) {
-        AlarmRingingService.stop(context)
         if (payload == null) return
+        if (payload.templateId == PREVIEW_TEMPLATE_ID) {
+            AlarmRingingService.stopIfMatching(context, payload.instanceKey)
+            notificationHelper.cancelNotification(payload.requestCode)
+            return
+        }
 
+        val policy = payload.resolvedPolicy
+        val canSnooze = if (policy.tier == PriorityTier.VERY_HIGH) {
+            policy.safetyNetEnabled
+        } else {
+            policy.maxSnoozeCount == 0 || payload.snoozeCountUsed < policy.maxSnoozeCount
+        }
+        if (!canSnooze) return
+
+        AlarmRingingService.stopIfMatching(context, payload.instanceKey)
         val mins = intent.getIntExtra(EXTRA_MINUTES, payload.snoozeMinutes)
         notificationHelper.cancelNotification(payload.requestCode)
+
+        if (!isUserUnlocked(context)) return
+
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val policy = payload.resolvedPolicy
                 if (policy.tier == PriorityTier.VERY_HIGH && policy.safetyNetEnabled) {
-                    repository.handleSafetyNetSnooze(payload, mins)
+                    repository.get().handleSafetyNetSnooze(payload, mins)
                 } else {
                     val date = runCatching { LocalDate.parse(payload.scheduledDateIso) }
                         .getOrDefault(LocalDate.now())
-                    repository.snoozeItem(payload.itemId, date, mins)
+                    repository.get().snoozeItem(payload.itemId, date, mins)
                 }
             } finally {
                 pending.finish()
@@ -225,37 +291,51 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun handleDelay(intent: Intent, payload: AlarmTriggerPayload?) {
+    private fun handleDelay(context: Context, intent: Intent, payload: AlarmTriggerPayload?) {
         if (payload == null) return
-        val mins = intent.getIntExtra(EXTRA_MINUTES, 10)
         notificationHelper.cancelNotification(payload.requestCode)
         notificationHelper.cancelNotification(payload.upcomingNotificationId)
+        if (payload.templateId == PREVIEW_TEMPLATE_ID || !isUserUnlocked(context)) return
+
+        val mins = intent.getIntExtra(EXTRA_MINUTES, 10)
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val date = runCatching { LocalDate.parse(payload.scheduledDateIso) }
                     .getOrDefault(LocalDate.now())
-                repository.delayItemById(payload.itemId, date, mins)
+                repository.get().delayItemById(payload.itemId, date, mins)
             } finally {
                 pending.finish()
             }
         }
     }
 
-    private fun handleSkip(payload: AlarmTriggerPayload?) {
+    private fun handleSkip(context: Context, payload: AlarmTriggerPayload?) {
         if (payload == null) return
         notificationHelper.cancelNotification(payload.upcomingNotificationId)
         notificationHelper.cancelSafetyNetPendingNotification(payload.instanceKey)
+        if (payload.templateId == PREVIEW_TEMPLATE_ID || !isUserUnlocked(context)) return
+
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val date = runCatching { LocalDate.parse(payload.scheduledDateIso) }
                     .getOrDefault(LocalDate.now())
-                repository.skipOccurrence(payload.itemId, date)
+                repository.get().skipOccurrence(payload.itemId, date)
             } finally {
                 pending.finish()
             }
         }
+    }
+
+    private fun dispatchRingingOrQueue(context: Context, payload: AlarmTriggerPayload) {
+        val activeTier = AlarmRingingService.activeAlertState.value?.tier
+        if (!SafetyNetStateMachine.shouldPreemptActiveAlert(activeTier, payload.resolvedPolicy.tier)) {
+            notificationHelper.ensureChannels()
+            notificationHelper.postSecondaryQueuedAlertNotification(payload)
+            return
+        }
+        startRingingServiceSafely(context, payload)
     }
 
     private fun startRingingServiceSafely(context: Context, payload: AlarmTriggerPayload) {
@@ -271,23 +351,29 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun runAsyncReschedule() {
+    private fun runAsyncReschedule(context: Context) {
+        if (!isUserUnlocked(context)) return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                repository.rescheduleAll()
+                repository.get().rescheduleAll()
             } finally {
                 pending.finish()
             }
         }
     }
 
+    private fun isUserUnlocked(context: Context): Boolean =
+        context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+
     companion object {
+        const val PREVIEW_TEMPLATE_ID = "preview"
         const val ACTION_ALARM_TRIGGER = TriggerActions.ACTION_ALARM_TRIGGER
         const val ACTION_PRE_NOTIFY = TriggerActions.ACTION_PRE_NOTIFY
         const val ACTION_LIVE_COUNTDOWN_START = TriggerActions.ACTION_LIVE_COUNTDOWN_START
         const val ACTION_SAFETY_NET_RETRIGGER = TriggerActions.ACTION_SAFETY_NET_RETRIGGER
         const val ACTION_HORIZON_REFILL = TriggerActions.ACTION_HORIZON_REFILL
+        const val ACTION_COMPLETE = "dev.calarm.app.action.COMPLETE"
         const val ACTION_DISMISS = "dev.calarm.app.action.DISMISS"
         const val ACTION_CONFIRM_VERY_HIGH = "dev.calarm.app.action.CONFIRM_VERY_HIGH"
         const val ACTION_SNOOZE = "dev.calarm.app.action.SNOOZE"

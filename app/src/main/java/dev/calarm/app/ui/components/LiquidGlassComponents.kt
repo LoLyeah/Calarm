@@ -317,7 +317,7 @@ fun FloatingGlassNavBar(
                     val interactionSource = remember { MutableInteractionSource() }
                     val isPressed by interactionSource.collectIsPressedAsState()
 
-                    val pressScale by animateFloatAsState(
+                    val pressScaleState = animateFloatAsState(
                         targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
                         animationSpec = CalarmMotion.PressScaleSpring,
                         label = "navPressScale"
@@ -349,8 +349,9 @@ fun FloatingGlassNavBar(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .graphicsLayer {
-                                scaleX = pressScale
-                                scaleY = pressScale
+                                val s = pressScaleState.value
+                                scaleX = s
+                                scaleY = s
                             }
                             .clip(RoundedCornerShape(26.dp))
                             .background(pillBg)
@@ -402,7 +403,7 @@ fun FloatingGlassNavBar(
         if (onQuickAction != null) {
             val orbInteraction = remember { MutableInteractionSource() }
             val orbPressed by orbInteraction.collectIsPressedAsState()
-            val orbScale by animateFloatAsState(
+            val orbScaleState = animateFloatAsState(
                 targetValue = if (orbPressed && !reducedMotion) 0.92f else 1f,
                 animationSpec = CalarmMotion.PressScaleSpring,
                 label = "orbPressScale"
@@ -412,8 +413,9 @@ fun FloatingGlassNavBar(
                 modifier = Modifier
                     .size(56.dp)
                     .graphicsLayer {
-                        scaleX = orbScale
-                        scaleY = orbScale
+                        val s = orbScaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
                     .clickable(
                         interactionSource = orbInteraction,
@@ -699,7 +701,7 @@ fun DelaySplitButton(
     val reducedMotion = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
     val adaptedAccent = accentColor.adaptForTextOnSurface(isLight)
-    val chevronRotation by animateFloatAsState(
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (menuExpanded) 180f else 0f,
         animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "splitChevron"
@@ -747,7 +749,7 @@ fun DelaySplitButton(
                         tint = adaptedAccent,
                         modifier = Modifier
                             .size(SplitButtonDefaults.TrailingIconSize)
-                            .graphicsLayer { rotationZ = chevronRotation }
+                            .graphicsLayer { rotationZ = chevronRotationState.value }
                     )
                 }
             }

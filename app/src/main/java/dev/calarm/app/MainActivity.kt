@@ -59,7 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,9 +74,10 @@ import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.diagnostics.DiagnosticCheckId
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
-import dev.calarm.app.domain.policy.SafetyNetStateMachine
+import dev.calarm.app.domain.model.SafetyNetState
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
 import dev.calarm.app.service.AlarmRingingService
+import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.LiveIslandManager
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.CalarmViewModel
@@ -211,7 +212,8 @@ private fun CalarmRootApp(
     var exportSheetTemplates by remember { mutableStateOf<List<AlarmTemplate>?>(null) }
     var showImportSheet by remember { mutableStateOf(false) }
     var todayHeroVisible by remember { mutableStateOf(true) }
-    var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+    var navBarHeightPx by remember { mutableIntStateOf(0) }
+    var miniBarHeightPx by remember { mutableIntStateOf(0) }
     var pendingUndoTemplate by remember { mutableStateOf<AlarmTemplate?>(null) }
 
     var pendingSafExport by remember { mutableStateOf<Pair<TemplateTransferFormat, String>?>(null) }
@@ -309,6 +311,20 @@ private fun CalarmRootApp(
         }
     }
 
+    val handleOpenSafetyNetVerification: (SafetyNetState) -> Unit = { safetyNet ->
+        val snapshotPayload = AlarmTriggerPayload.fromJson(safetyNet.payloadSnapshotJson)
+            ?: AlarmRingingService.activeAlarm.value
+        if (snapshotPayload != null) {
+            val intent = Intent(context, AlarmRingingActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                snapshotPayload.writeToIntent(this)
+            }
+            runCatching { context.startActivity(intent) }
+        } else {
+            viewModel.showMessage("Could not open verification screen")
+        }
+    }
+
     val handleDeleteTemplateWithUndo: (AlarmTemplate) -> Unit = { template ->
         pendingUndoTemplate = template
         viewModel.deleteTemplate(template)
@@ -357,12 +373,13 @@ private fun CalarmRootApp(
         }
 
         val dynamicBottomPadding = with(density) {
-            val measured = bottomChromeHeightPx.toDp()
+            val navDp = if (navBarHeightPx > 0) navBarHeightPx.toDp() else 96.dp
+            val miniDp = if (miniBarHeightPx > 0) miniBarHeightPx.toDp() else 84.dp
             when {
                 editingTemplate.first -> 32.dp
-                isExpandedWidth -> if (showNextUpBar) (measured + 20.dp).coerceAtLeast(108.dp) else 28.dp
-                measured > 0.dp -> measured + 16.dp
-                else -> if (showNextUpBar) 196.dp else 112.dp
+                isExpandedWidth -> if (showNextUpBar) (miniDp + 32.dp).coerceAtLeast(108.dp) else 28.dp
+                showNextUpBar -> navDp + miniDp + 22.dp
+                else -> navDp + 16.dp
             }
         }
 
@@ -424,17 +441,8 @@ private fun CalarmRootApp(
                                         activeAlertState = activeAlertState,
                                         onFixCheck = handleFixCheck,
                                         onOpenActiveAlert = handleOpenActiveAlert,
-                                        onConfirmSafetyNet = { instanceKey, markCompleted ->
-                                            viewModel.confirmSafetyNetInstance(
-                                                instanceKey = instanceKey,
-                                                confirmationAction = if (markCompleted) {
-                                                    SafetyNetStateMachine.ACTION_COMPLETED
-                                                } else {
-                                                    SafetyNetStateMachine.ACTION_IM_ON_IT
-                                                },
-                                                markCompleted = markCompleted
-                                            )
-                                        },
+                                        onDismissActiveAlert = viewModel::dismissActiveAlert,
+                                        onOpenSafetyNetVerification = handleOpenSafetyNetVerification,
                                         onMarkCompleted = { viewModel.markInstanceCompleted(it) },
                                         onDelayInstance = viewModel::delayInstance,
                                         onSkipInstance = viewModel::skipInstance,
@@ -499,14 +507,13 @@ private fun CalarmRootApp(
                                             )
                                         },
                                         onClearWallpaper = {
-                                            runCatching { File(context.filesDir, "custom_wallpaper.jpg").delete() }
+                                            clearCustomWallpaperFiles(context)
                                             viewModel.setCustomWallpaper(null, useLightText = true)
                                         },
                                         onSetWallpaperDimAlpha = viewModel::setWallpaperDimAlpha,
                                         onSetWallpaperUseLightText = viewModel::setWallpaperUseLightText,
                                         onSetBlurQuality = viewModel::setBlurQuality,
                                         onSet24HourClock = viewModel::setUse24HourClock,
-                                        onSetDefaultSnooze = viewModel::setDefaultSnoozeMinutes,
                                         onSetDefaultDelay = viewModel::setDefaultQuickDelayMinutes
                                     )
                                 }
@@ -551,9 +558,6 @@ private fun CalarmRootApp(
                                 Modifier.fillMaxWidth()
                             }
                         )
-                        .onGloballyPositioned { coords ->
-                            bottomChromeHeightPx = coords.size.height
-                        }
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AnimatedVisibility(
@@ -581,7 +585,12 @@ private fun CalarmRootApp(
                                                 cascadeTemplate = false
                                             )
                                         },
-                                        onOpenDelaySheet = { delaySheetInstance = next }
+                                        onOpenDelaySheet = { delaySheetInstance = next },
+                                        modifier = Modifier.onSizeChanged { size ->
+                                            if (size.height > 0 && size.height != miniBarHeightPx) {
+                                                miniBarHeightPx = size.height
+                                            }
+                                        }
                                     )
                                     if (!isExpandedWidth) {
                                         Spacer(Modifier.height(6.dp))
@@ -596,7 +605,12 @@ private fun CalarmRootApp(
                                 onSelectTab = { selectedTab = it },
                                 onQuickAction = quickActionCallback,
                                 quickActionIcon = quickActionIcon,
-                                quickActionDescription = quickActionDesc
+                                quickActionDescription = quickActionDesc,
+                                modifier = Modifier.onSizeChanged { size ->
+                                    if (size.height > 0 && size.height != navBarHeightPx) {
+                                        navBarHeightPx = size.height
+                                    }
+                                }
                             )
                         }
                     }
@@ -654,7 +668,10 @@ private fun CalarmRootApp(
                 onSaveToFile = { fmt, includeDefaults ->
                     val content = viewModel.exportTemplatesContent(toExport, fmt, includeDefaults)
                     val base = if (toExport.size == 1) {
-                        toExport.first().name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                        toExport.first().name.lowercase()
+                            .replace(Regex("[^a-z0-9]+"), "_")
+                            .trim('_')
+                            .ifBlank { "calarm_template" }
                     } else {
                         "calarm_templates"
                     }
@@ -664,7 +681,10 @@ private fun CalarmRootApp(
                 onShareFile = { fmt, includeDefaults ->
                     val content = viewModel.exportTemplatesContent(toExport, fmt, includeDefaults)
                     val base = if (toExport.size == 1) {
-                        toExport.first().name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                        toExport.first().name.lowercase()
+                            .replace(Regex("[^a-z0-9]+"), "_")
+                            .trim('_')
+                            .ifBlank { "calarm_template" }
                     } else {
                         "calarm_templates"
                     }
@@ -693,7 +713,9 @@ private fun CalarmRootApp(
             ImportPreviewDialog(
                 preview = preview,
                 onDismiss = viewModel::dismissImportPreview,
-                onConfirm = viewModel::confirmImport
+                onConfirm = { strategy, applyDefaults ->
+                    viewModel.confirmImport(strategy, applyDefaults)
+                }
             )
         }
     }
@@ -715,10 +737,11 @@ private suspend fun saveWallpaperLocally(context: Context, uri: Uri): Pair<Strin
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return@withContext null
 
-            val dest = File(context.filesDir, "custom_wallpaper.jpg")
+            val dest = File(context.filesDir, "custom_wallpaper_${System.currentTimeMillis()}.jpg")
             FileOutputStream(dest).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
             }
+            clearCustomWallpaperFiles(context, keepFileName = dest.name)
 
             val stepX = (bitmap.width / 12).coerceAtLeast(1)
             val stepY = (bitmap.height / 12).coerceAtLeast(1)
@@ -739,3 +762,16 @@ private suspend fun saveWallpaperLocally(context: Context, uri: Uri): Pair<Strin
             dest.absolutePath to (avgLum < 0.58)
         }.getOrNull()
     }
+
+private fun clearCustomWallpaperFiles(context: Context, keepFileName: String? = null) {
+    runCatching {
+        context.filesDir.listFiles { file ->
+            file.isFile &&
+                file.name.startsWith("custom_wallpaper") &&
+                file.name.endsWith(".jpg") &&
+                file.name != keepFileName
+        }?.forEach { stale ->
+            runCatching { stale.delete() }
+        }
+    }
+}

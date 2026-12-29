@@ -3,6 +3,7 @@ package dev.calarm.app.ui.ringing
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.UserManager
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.data.prefs.UserPreferencesRepository
@@ -112,6 +114,7 @@ import dev.calarm.app.ui.theme.alertClockHero
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -120,7 +123,7 @@ import javax.inject.Inject
 class AlarmRingingActivity : ComponentActivity() {
 
     @Inject
-    lateinit var prefsRepo: UserPreferencesRepository
+    lateinit var prefsRepo: Lazy<UserPreferencesRepository>
 
     private var currentPayload by mutableStateOf<AlarmTriggerPayload?>(null)
 
@@ -137,11 +140,29 @@ class AlarmRingingActivity : ComponentActivity() {
             return
         }
         currentPayload = initialPayload
+        val isUserUnlocked = getSystemService(UserManager::class.java)?.isUserUnlocked != false
 
         setContent {
-            val prefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val prefsFlow = remember(isUserUnlocked) {
+                if (isUserUnlocked) prefsRepo.get().preferences else flowOf(UserPreferences())
+            }
+            val prefs by prefsFlow.collectAsStateWithLifecycle(initialValue = UserPreferences())
             val livePayload by AlarmRingingService.activeAlarm.collectAsStateWithLifecycle()
             val activeState by AlarmRingingService.activeAlertState.collectAsStateWithLifecycle()
+            var sawLiveService by remember { mutableStateOf(livePayload != null) }
+            var isCompleting by remember { mutableStateOf(false) }
+
+            LaunchedEffect(livePayload) {
+                if (livePayload != null) {
+                    sawLiveService = true
+                }
+            }
+            LaunchedEffect(sawLiveService, livePayload, isCompleting) {
+                if (sawLiveService && livePayload == null && !isCompleting) {
+                    finish()
+                }
+            }
+
             val payload = livePayload ?: currentPayload
             if (payload == null) {
                 LaunchedEffect(Unit) { finish() }
@@ -178,8 +199,9 @@ class AlarmRingingActivity : ComponentActivity() {
                     policy = resolvedPolicy,
                     prefs = prefs,
                     onCommitDismiss = { confirmationAction ->
+                        isCompleting = true
                         AlarmRingingService.setGestureVibrationDucking(false)
-                        AlarmRingingService.stop(this@AlarmRingingActivity)
+                        AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)
                         if (tier == PriorityTier.VERY_HIGH) {
                             sendActionBroadcast(
                                 action = AlarmReceiver.ACTION_CONFIRM_VERY_HIGH,
@@ -191,8 +213,9 @@ class AlarmRingingActivity : ComponentActivity() {
                         }
                     },
                     onSnooze = { minutes ->
+                        isCompleting = true
                         AlarmRingingService.setGestureVibrationDucking(false)
-                        AlarmRingingService.stop(this@AlarmRingingActivity)
+                        AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)
                         sendActionBroadcast(AlarmReceiver.ACTION_SNOOZE, payload, minutes)
                         finish()
                     },
@@ -389,7 +412,8 @@ private fun AlarmRingingScreen(
                                 escalationProgress = escalationProgress,
                                 secondsUntilNextStage = secondsUntilNextStage,
                                 safetyNetAttempt = safetyNetAttempt,
-                                isRetrigger = isRetrigger
+                                isRetrigger = isRetrigger,
+                                isServiceActive = activeState != null
                             )
                         } else {
                             AlertContextBadge(
@@ -768,19 +792,22 @@ private fun VeryHighTelemetryStrip(
     escalationProgress: Float,
     secondsUntilNextStage: Int?,
     safetyNetAttempt: Int,
-    isRetrigger: Boolean
+    isRetrigger: Boolean,
+    isServiceActive: Boolean
 ) {
     val semanticColors = LocalCalarmColors.current
     val vhColors = semanticColors.veryHigh
     val elapsedFormatted = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
 
     val stageLabel = when {
+        !isServiceActive -> "SAFETY NET · CONFIRM REQUIRED"
         escalationStage >= 2 || isRetrigger ->
             "STAGE 3 · ANTI-IGNORE ACTIVE (Attempt #${safetyNetAttempt + 1})"
         escalationStage == 1 -> "STAGE 2 · ESCALATING · $elapsedFormatted"
         else -> "STAGE 1 · ALERTING · $elapsedFormatted"
     }
     val nextBumpText = when {
+        !isServiceActive -> "Complete verification to disarm anti-ignore re-triggers"
         secondsUntilNextStage != null && secondsUntilNextStage > 0 ->
             "Next intensity bump in %d:%02d".format(secondsUntilNextStage / 60, secondsUntilNextStage % 60)
         escalationStage >= 2 -> "Maximum audio & haptic urgency active"
@@ -793,25 +820,30 @@ private fun VeryHighTelemetryStrip(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PriorityBadge(tier = PriorityTier.VERY_HIGH)
 
             Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (escalationStage >= 1) vhColors.accent else vhColors.container)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                Text(
-                    text = stageLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (escalationStage >= 1) vhColors.onAccent else vhColors.onContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isServiceActive && escalationStage >= 1) vhColors.accent else vhColors.container)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = stageLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isServiceActive && escalationStage >= 1) vhColors.onAccent else vhColors.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 

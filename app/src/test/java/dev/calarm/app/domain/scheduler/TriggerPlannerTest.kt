@@ -231,4 +231,74 @@ class TriggerPlannerTest {
         assertEquals(3, refillLocal.hour)
         assertEquals(30, refillLocal.minute)
     }
+
+    @Test
+    fun `forceReRegisterAll and payload contentHash changes trigger rescheduling`() {
+        val now = LocalDateTime.of(2026, 12, 29, 6, 0)
+        val nowMs = now.atZone(utc).toInstant().toEpochMilli()
+        val tpl = AlarmTemplate(
+            id = "t",
+            name = "Day",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "a", templateId = "t", title = "Original Title", hour = 7, minute = 0, priorityTier = PriorityTier.HIGH)
+            )
+        )
+        val firstRun = TriggerPlanner.plan(
+            nowMs,
+            utc,
+            ScheduleResolver.resolveForDate(LocalDate.of(2026, 12, 29), listOf(tpl), emptyList(), utc),
+            emptyList()
+        )
+        val existing = firstRun.map {
+            ExistingTriggerRecord(
+                triggerId = it.triggerId,
+                requestCode = it.requestCode,
+                instanceKey = it.instanceKey,
+                triggerKind = it.kind,
+                slotIndex = it.slotIndex,
+                triggerEpochMs = it.triggerEpochMs,
+                priorityTier = it.priorityTier,
+                action = it.action,
+                contentHash = it.contentHash
+            )
+        }
+
+        val forcedDiff = TriggerPlanner.diff(existing, firstRun, forceReRegisterAll = true)
+        assertTrue(forcedDiff.unchanged.isEmpty())
+        assertEquals(firstRun.size, forcedDiff.toSchedule.size)
+
+        val editedTpl = tpl.copy(
+            items = listOf(
+                TemplateItem(id = "a", templateId = "t", title = "Edited Title", hour = 7, minute = 0, priorityTier = PriorityTier.HIGH)
+            )
+        )
+        val editedRun = TriggerPlanner.plan(
+            nowMs,
+            utc,
+            ScheduleResolver.resolveForDate(LocalDate.of(2026, 12, 29), listOf(editedTpl), emptyList(), utc),
+            emptyList(),
+            existingTriggers = existing
+        )
+        val contentDiff = TriggerPlanner.diff(existing, editedRun, forceReRegisterAll = false)
+        assertTrue(contentDiff.toSchedule.any { it.instanceKey == "a_2026-12-29" && it.kind == TriggerKind.MAIN })
+        assertTrue(contentDiff.toCancel.any { it.instanceKey == "a_2026-12-29" && it.kind == TriggerKind.MAIN })
+    }
+
+    @Test
+    fun `plans watchdog safety net retrigger during active ringing and retriggering phases`() {
+        val now = LocalDateTime.of(2026, 12, 29, 7, 0)
+        val nowMs = now.atZone(utc).toInstant().toEpochMilli()
+        val ringingState = SafetyNetState(
+            instanceKey = "vh_2026-12-29",
+            templateItemId = "vh",
+            scheduledDate = LocalDate.of(2026, 12, 29),
+            phase = SafetyNetPhase.RINGING,
+            attemptCount = 0,
+            nextRetriggerEpochMs = nowMs + 9 * 60_000L,
+            lastTriggeredEpochMs = nowMs
+        )
+        val planned = TriggerPlanner.plan(nowMs, utc, emptyList(), listOf(ringingState))
+        assertTrue(planned.any { it.kind == TriggerKind.SAFETY_NET_RETRIGGER && it.instanceKey == "vh_2026-12-29" })
+    }
 }

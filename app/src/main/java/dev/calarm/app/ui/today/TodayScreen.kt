@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,7 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -118,7 +120,8 @@ fun TodayScreen(
     activeAlertState: ActiveAlertState?,
     onFixCheck: (DiagnosticCheck) -> Unit,
     onOpenActiveAlert: () -> Unit,
-    onConfirmSafetyNet: (instanceKey: String, markCompleted: Boolean) -> Unit,
+    onDismissActiveAlert: (ActiveAlertState) -> Unit,
+    onOpenSafetyNetVerification: (SafetyNetState) -> Unit,
     onMarkCompleted: (ResolvedAlarmInstance) -> Unit,
     onDelayInstance: (ResolvedAlarmInstance, Int, Boolean) -> Unit,
     onSkipInstance: (ResolvedAlarmInstance) -> Unit,
@@ -271,8 +274,9 @@ fun TodayScreen(
                             if (activeAlertState != null) {
                                 ActiveRingingNowCard(
                                     activeAlert = activeAlertState,
+                                    formattedTime = state.formatAlertTime(activeAlertState.formattedTime),
                                     onOpenAlert = onOpenActiveAlert,
-                                    onConfirmImOnIt = { onConfirmSafetyNet(activeAlertState.instanceKey, false) }
+                                    onDismissAlert = { onDismissActiveAlert(activeAlertState) }
                                 )
                             }
 
@@ -283,8 +287,7 @@ fun TodayScreen(
                                 SafetyNetPendingCard(
                                     safetyNet = safetyNet,
                                     title = matchingInstance?.item?.title ?: "Critical Alert Pending Confirmation",
-                                    onImOnIt = { onConfirmSafetyNet(safetyNet.instanceKey, false) },
-                                    onCompleted = { onConfirmSafetyNet(safetyNet.instanceKey, true) }
+                                    onOpenVerification = { onOpenSafetyNetVerification(safetyNet) }
                                 )
                             }
                         }
@@ -517,11 +520,14 @@ fun TodayScreen(
 @Composable
 private fun ActiveRingingNowCard(
     activeAlert: ActiveAlertState,
+    formattedTime: String,
     onOpenAlert: () -> Unit,
-    onConfirmImOnIt: () -> Unit
+    onDismissAlert: () -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
     val tierColors = semanticColors.forTier(activeAlert.tier)
+    val canDismissInline = activeAlert.tier != PriorityTier.VERY_HIGH &&
+        activeAlert.policy.allowDirectNotificationDismiss
 
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -561,7 +567,7 @@ private fun ActiveRingingNowCard(
                     color = tierColors.onContainer
                 )
                 Text(
-                    text = "${activeAlert.formattedTime} · ${activeAlert.templateName}",
+                    text = "$formattedTime · ${activeAlert.templateName}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = tierColors.onContainer.copy(alpha = 0.82f)
                 )
@@ -587,15 +593,18 @@ private fun ActiveRingingNowCard(
                     Text("Open Alert", fontWeight = FontWeight.Bold)
                 }
 
-                if (activeAlert.tier != PriorityTier.VERY_HIGH) {
+                if (canDismissInline) {
                     OutlinedButton(
-                        onClick = onConfirmImOnIt,
+                        onClick = onDismissAlert,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(18.dp)
                     ) {
-                        Text("I'm on it", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (activeAlert.tier == PriorityTier.MEDIUM) "Turn Off" else "Dismiss",
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -607,8 +616,7 @@ private fun ActiveRingingNowCard(
 private fun SafetyNetPendingCard(
     safetyNet: SafetyNetState,
     title: String,
-    onImOnIt: () -> Unit,
-    onCompleted: () -> Unit
+    onOpenVerification: () -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
     val vhColors = semanticColors.veryHigh
@@ -662,49 +670,31 @@ private fun SafetyNetPendingCard(
             )
 
             Text(
-                text = "Will re-trigger automatically until confirmed.",
+                text = "Complete your verification gate to disarm anti-ignore re-triggers.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = vhColors.onContainer.copy(alpha = 0.82f)
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Button(
+                onClick = onOpenVerification,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = vhColors.accent,
+                    contentColor = vhColors.onAccent
+                )
             ) {
-                Button(
-                    onClick = onImOnIt,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = vhColors.accent,
-                        contentColor = vhColors.onAccent
-                    )
-                ) {
-                    Text("I'm on it", fontWeight = FontWeight.Bold)
-                }
-
-                FilledTonalButton(
-                    onClick = onCompleted,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = semanticColors.statusSuccessContainer,
-                        contentColor = semanticColors.onStatusSuccessContainer
-                    )
-                ) {
-                    Icon(Icons.Rounded.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Completed", fontWeight = FontWeight.Bold)
-                }
+                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open Verification to Confirm", fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroUpcomingCard(
     instance: ResolvedAlarmInstance,
@@ -852,10 +842,11 @@ private fun HeroUpcomingCard(
                     trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
                 )
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     DelaySplitButton(
                         defaultMinutes = defaultDelayMin,
@@ -864,39 +855,38 @@ private fun HeroUpcomingCard(
                         onOpenAdvancedDelay = onOpenAdvancedDelay
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (instance.isDelayed || instance.isSnoozed) {
-                            ActionPillButton(
-                                label = "Reset",
-                                icon = Icons.Rounded.Restore,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                onClick = onRestore
-                            )
-                        }
-
+                    if (instance.isDelayed || instance.isSnoozed) {
                         ActionPillButton(
-                            label = "Done",
-                            icon = Icons.Rounded.Check,
-                            tint = semanticColors.statusSuccess,
-                            container = semanticColors.statusSuccessContainer,
-                            onClick = onDone
-                        )
-
-                        ActionPillButton(
-                            label = "Skip",
-                            icon = Icons.Rounded.SkipNext,
+                            label = "Reset",
+                            icon = Icons.Rounded.Restore,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                            onClick = onSkip
+                            onClick = onRestore
                         )
                     }
+
+                    ActionPillButton(
+                        label = "Done",
+                        icon = Icons.Rounded.Check,
+                        tint = semanticColors.statusSuccess,
+                        container = semanticColors.statusSuccessContainer,
+                        onClick = onDone
+                    )
+
+                    ActionPillButton(
+                        label = "Skip",
+                        icon = Icons.Rounded.SkipNext,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                        onClick = onSkip
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompactLaterCard(
     instance: ResolvedAlarmInstance,
@@ -1046,10 +1036,11 @@ private fun CompactLaterCard(
                                 color = semanticColors.statusWarning
                             )
                         }
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             DelaySplitButton(
                                 defaultMinutes = defaultDelayMin,
@@ -1058,31 +1049,29 @@ private fun CompactLaterCard(
                                 onOpenAdvancedDelay = onOpenAdvancedDelay
                             )
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (instance.isDelayed || instance.isSnoozed) {
-                                    ActionPillButton(
-                                        label = "Reset",
-                                        icon = Icons.Rounded.Restore,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                        onClick = onRestore
-                                    )
-                                }
+                            if (instance.isDelayed || instance.isSnoozed) {
                                 ActionPillButton(
-                                    label = "Done",
-                                    icon = Icons.Rounded.Check,
-                                    tint = semanticColors.statusSuccess,
-                                    container = semanticColors.statusSuccessContainer,
-                                    onClick = onDone
-                                )
-                                ActionPillButton(
-                                    label = "Skip",
-                                    icon = Icons.Rounded.SkipNext,
+                                    label = "Reset",
+                                    icon = Icons.Rounded.Restore,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    onClick = onSkip
+                                    onClick = onRestore
                                 )
                             }
+                            ActionPillButton(
+                                label = "Done",
+                                icon = Icons.Rounded.Check,
+                                tint = semanticColors.statusSuccess,
+                                container = semanticColors.statusSuccessContainer,
+                                onClick = onDone
+                            )
+                            ActionPillButton(
+                                label = "Skip",
+                                icon = Icons.Rounded.SkipNext,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                onClick = onSkip
+                            )
                         }
                     }
                 }
@@ -1181,7 +1170,7 @@ private fun AlertModeStatusTag(instance: ResolvedAlarmInstance) {
         )
         instance.effectivePolicy.alertMode == AlertMode.SOUND_ONLY -> CompactStatusChip(
             text = "Sound",
-            icon = Icons.AutoMirrored.Rounded.VolumeOff,
+            icon = Icons.AutoMirrored.Rounded.VolumeUp,
             tint = semanticColors.statusWarning,
             container = semanticColors.statusWarningContainer
         )

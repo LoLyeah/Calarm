@@ -1,5 +1,6 @@
 package dev.calarm.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -80,7 +81,9 @@ data class TemplateItemEntity(
     val maxSnoozeCount: Int,
     val dismissChallenge: String,
     val preNotifyMinutes: Int,
+    @ColumnInfo(defaultValue = "'HIGH'")
     val priorityTier: String = PriorityTier.HIGH.name,
+    @ColumnInfo(defaultValue = "1")
     val useGlobalTierDefaults: Boolean = true,
     val overridesJson: String? = null
 )

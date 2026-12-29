@@ -6,6 +6,7 @@ import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
@@ -263,7 +264,10 @@ class TemplateTransferCodecTest {
 
         val parsedV1 = TemplateTransferCodec.parse(v1Xml)
         assertEquals(PriorityTier.LOW, parsedV1.templates.single().items[0].priorityTier)
-        assertEquals(PriorityTier.HIGH, parsedV1.templates.single().items[1].priorityTier)
+        val wakeV1 = parsedV1.templates.single().items[1]
+        assertEquals(PriorityTier.HIGH, wakeV1.priorityTier)
+        assertFalse("v1 HIGH preNotifyMinutes=0 must preserve disabled pre-reminders", wakeV1.useGlobalTierDefaults)
+        assertEquals(emptyList<Int>(), wakeV1.overrides?.preReminders?.leadMinutes)
         assertTrue(parsedV1.warnings.any { it.contains("legacy schema v1", ignoreCase = true) })
 
         val v3Json = """
@@ -285,5 +289,65 @@ class TemplateTransferCodecTest {
         assertEquals(3, parsedV3.schemaVersion)
         assertTrue(parsedV3.warnings.any { it.contains("schema v3", ignoreCase = true) })
         assertEquals(PriorityTier.VERY_HIGH, parsedV3.templates.single().items.single().priorityTier)
+    }
+
+    @Test
+    fun `json and xml export round trip preserves priorityDefaults including veryHigh config`() {
+        val base = PrioritySettings()
+        val customDefaults = base.copy(
+            low = base.low.copy(preReminders = PreReminderConfig(leadMinutes = listOf(10))),
+            medium = base.medium.copy(
+                snoozeDurationMin = 15,
+                maxSnoozeCount = 2,
+                vibrationPattern = VibrationPattern.HEARTBEAT
+            ),
+            high = base.high.copy(
+                alertMode = AlertMode.SOUND_ONLY,
+                snoozeDurationMin = 20,
+                maxSnoozeCount = 5,
+                highDismissChallenge = DismissChallenge.MATH,
+                preReminders = PreReminderConfig(leadMinutes = emptyList(), enableLiveCountdown = true, liveCountdownLeadMinutes = 90)
+            ),
+            veryHigh = base.veryHigh.copy(
+                snoozeDurationMin = 5,
+                veryHighConfig = VeryHighEscalationConfig(
+                    escalationDelaySeconds = 45,
+                    rampDurationSeconds = 90,
+                    dismissalMode = VeryHighDismissalMode.PATTERN_CHECK,
+                    patternNodeCount = 6,
+                    confirmationPhrase = "AWAKE",
+                    safetyNetEnabled = true,
+                    safetyNetIntervalMinutes = 3,
+                    safetyNetMaxRetriggers = 8
+                )
+            )
+        )
+
+        for (format in listOf(TemplateTransferFormat.JSON, TemplateTransferFormat.XML)) {
+            val encoded = TemplateTransferCodec.export(sampleTemplates(), format, customDefaults)
+            if (format == TemplateTransferFormat.XML) {
+                assertTrue(encoded.contains("<priorityDefaults>"))
+                assertTrue(encoded.contains("""tier="VERY_HIGH""""))
+            }
+            val parsed = TemplateTransferCodec.parse(encoded)
+            val defaults = parsed.priorityDefaults
+            assertNotNull("Expected priorityDefaults for $format", defaults)
+            assertEquals(listOf(10), defaults!!.low.preReminders.leadMinutes)
+            assertEquals(15, defaults.medium.snoozeDurationMin)
+            assertEquals(2, defaults.medium.maxSnoozeCount)
+            assertEquals(VibrationPattern.HEARTBEAT, defaults.medium.vibrationPattern)
+            assertEquals(AlertMode.SOUND_ONLY, defaults.high.alertMode)
+            assertEquals(20, defaults.high.snoozeDurationMin)
+            assertEquals(5, defaults.high.maxSnoozeCount)
+            assertEquals(DismissChallenge.MATH, defaults.high.highDismissChallenge)
+            assertEquals(emptyList<Int>(), defaults.high.preReminders.leadMinutes)
+            assertTrue(defaults.high.preReminders.enableLiveCountdown)
+            assertEquals(90, defaults.high.preReminders.liveCountdownLeadMinutes)
+            assertEquals(VeryHighDismissalMode.PATTERN_CHECK, defaults.veryHigh.veryHighConfig.dismissalMode)
+            assertEquals(6, defaults.veryHigh.veryHighConfig.patternNodeCount)
+            assertEquals("AWAKE", defaults.veryHigh.veryHighConfig.confirmationPhrase)
+            assertEquals(3, defaults.veryHigh.veryHighConfig.safetyNetIntervalMinutes)
+            assertEquals(8, defaults.veryHigh.veryHighConfig.safetyNetMaxRetriggers)
+        }
     }
 }

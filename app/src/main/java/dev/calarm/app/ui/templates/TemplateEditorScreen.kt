@@ -585,10 +585,11 @@ fun TemplateEditorScreen(
             }
 
             item(key = "items_header") {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Alarms & Reminders (${items.size})",
@@ -1200,6 +1201,7 @@ private fun TemplateItemEditorSheet(
                             null
                         }
                         val customSnooze = if (snoozeMin != activeProfile.snoozeDurationMin) snoozeMin else null
+                        val preservedMaxSnooze = item.overrides?.maxSnoozeCount
                         val customChallenge = if (
                             priorityTier == PriorityTier.HIGH &&
                             dismissChallenge != activeProfile.highDismissChallenge
@@ -1208,8 +1210,21 @@ private fun TemplateItemEditorSheet(
                         } else {
                             null
                         }
-                        val customVhConfig = if (priorityTier == PriorityTier.VERY_HIGH && veryHighDismissalOverride != null) {
-                            activeProfile.veryHighConfig.copy(dismissalMode = veryHighDismissalOverride!!)
+                        val existingVh = item.overrides?.veryHighConfig
+                        val customVhConfig = if (priorityTier == PriorityTier.VERY_HIGH) {
+                            when {
+                                veryHighDismissalOverride != null ->
+                                    (existingVh ?: activeProfile.veryHighConfig).copy(
+                                        dismissalMode = veryHighDismissalOverride!!
+                                    )
+                                existingVh != null -> {
+                                    val resetMode = existingVh.copy(
+                                        dismissalMode = activeProfile.veryHighConfig.dismissalMode
+                                    )
+                                    if (resetMode != activeProfile.veryHighConfig) resetMode else null
+                                }
+                                else -> null
+                            }
                         } else {
                             null
                         }
@@ -1219,6 +1234,7 @@ private fun TemplateItemEditorSheet(
                             customVib != null ||
                             customCresc != null ||
                             customSnooze != null ||
+                            preservedMaxSnooze != null ||
                             customChallenge != null ||
                             customVhConfig != null
 
@@ -1229,6 +1245,7 @@ private fun TemplateItemEditorSheet(
                                 vibrationPattern = customVib,
                                 crescendoEnabled = customCresc,
                                 snoozeDurationMin = customSnooze,
+                                maxSnoozeCount = preservedMaxSnooze,
                                 highDismissChallenge = customChallenge,
                                 veryHighConfig = customVhConfig
                             )

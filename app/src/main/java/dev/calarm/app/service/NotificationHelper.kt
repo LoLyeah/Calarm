@@ -170,19 +170,29 @@ class NotificationHelper @Inject constructor(
             .setAutoCancel(false)
             .setContentIntent(fullScreenPending)
 
+        val canSnooze = if (policy.tier == PriorityTier.VERY_HIGH) {
+            policy.safetyNetEnabled
+        } else {
+            policy.maxSnoozeCount == 0 || payload.snoozeCountUsed < policy.maxSnoozeCount
+        }
+
         when {
             policy.tier == PriorityTier.VERY_HIGH -> {
                 builder
                     .addAction(0, "Open Verification", fullScreenPending)
-                    .addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
                     .setFullScreenIntent(fullScreenPending, true)
+                if (canSnooze) {
+                    builder.addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
+                }
             }
 
             policy.tier == PriorityTier.HIGH && !policy.allowDirectNotificationDismiss -> {
                 builder
                     .addAction(0, "Open to Dismiss", fullScreenPending)
-                    .addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
                     .setFullScreenIntent(fullScreenPending, true)
+                if (canSnooze) {
+                    builder.addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
+                }
             }
 
             policy.tier == PriorityTier.HIGH -> {
@@ -193,8 +203,10 @@ class NotificationHelper @Inject constructor(
                 )
                 builder
                     .addAction(0, "Dismiss", dismissPending)
-                    .addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
                     .setFullScreenIntent(fullScreenPending, true)
+                if (canSnooze) {
+                    builder.addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
+                }
             }
 
             else -> {
@@ -203,9 +215,10 @@ class NotificationHelper @Inject constructor(
                     payload = payload,
                     salt = 11
                 )
-                builder
-                    .addAction(0, "Turn Off", turnOffPending)
-                    .addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
+                builder.addAction(0, "Turn Off", turnOffPending)
+                if (canSnooze) {
+                    builder.addAction(0, "Snooze +${policy.snoozeDurationMin}m", snoozePending)
+                }
             }
         }
 
@@ -245,7 +258,7 @@ class NotificationHelper @Inject constructor(
         )
         val delay10 = actionBroadcast(AlarmReceiver.ACTION_DELAY, payload, extraMinutes = 10, salt = 21)
         val delay30 = actionBroadcast(AlarmReceiver.ACTION_DELAY, payload, extraMinutes = 30, salt = 22)
-        val done = actionBroadcast(AlarmReceiver.ACTION_DISMISS, payload, salt = 23)
+        val done = actionBroadcast(AlarmReceiver.ACTION_COMPLETE, payload, salt = 23)
 
         val text = buildString {
             append(payload.templateName.ifBlank { "Calarm" })
@@ -389,6 +402,10 @@ class NotificationHelper @Inject constructor(
 
     fun cancelSafetyNetPendingNotification(instanceKey: String) {
         manager.cancel(safetyNetPendingNotificationId(instanceKey))
+    }
+
+    fun notify(id: Int, notification: Notification) {
+        runCatching { manager.notify(id, notification) }
     }
 
     fun cancelNotification(id: Int) {

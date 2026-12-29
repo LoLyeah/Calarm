@@ -236,9 +236,14 @@ object TemplateTransferMapper {
                     migratedLegacyV1 = true
                     resolvedTier = EffectiveAlertPolicyResolver.inferTierFromLegacy(entryType, alertMode)
                     val profile = defaultSettings.profileFor(resolvedTier)
-                    val legacyPre = if (legacyPreNotify > 0) {
+                    val legacyLeadMinutes = if (legacyPreNotify > 0) {
+                        listOf(legacyPreNotify)
+                    } else {
+                        emptyList()
+                    }
+                    val legacyPre = if (legacyLeadMinutes != profile.preReminders.leadMinutes) {
                         PreReminderConfig(
-                            leadMinutes = listOf(legacyPreNotify),
+                            leadMinutes = legacyLeadMinutes,
                             enableLiveCountdown = false
                         )
                     } else {

@@ -126,7 +126,6 @@ fun SettingsScreen(
     onSetWallpaperUseLightText: (Boolean) -> Unit,
     onSetBlurQuality: (BlurQuality) -> Unit,
     onSet24HourClock: (Boolean) -> Unit,
-    onSetDefaultSnooze: (Int) -> Unit,
     onSetDefaultDelay: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -402,6 +401,60 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Default snooze duration", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(5, 10, 15, 20, 30).forEach { mins ->
+                                        ToggleButton(
+                                            checked = selectedProfile.snoozeDurationMin == mins,
+                                            onCheckedChange = {
+                                                onUpdateTierDefault(selectedProfile.copy(snoozeDurationMin = mins))
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                            colors = ToggleButtonDefaults.colors(
+                                                containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                checkedContainerColor = selectedTierColors.accent,
+                                                checkedContentColor = selectedTierColors.onAccent
+                                            )
+                                        ) {
+                                            Text("${mins}m")
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (selectedPriorityTier == PriorityTier.MEDIUM || selectedPriorityTier == PriorityTier.HIGH) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Max snoozes allowed", style = MaterialTheme.typography.labelLarge)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(0 to "Unlimited", 1 to "1x", 2 to "2x", 3 to "3x", 5 to "5x").forEach { (maxVal, label) ->
+                                            ToggleButton(
+                                                checked = selectedProfile.maxSnoozeCount == maxVal,
+                                                onCheckedChange = {
+                                                    onUpdateTierDefault(selectedProfile.copy(maxSnoozeCount = maxVal))
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                                colors = ToggleButtonDefaults.colors(
+                                                    containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                                    checkedContainerColor = selectedTierColors.accent,
+                                                    checkedContentColor = selectedTierColors.onAccent
+                                                )
+                                            ) {
+                                                Text(label, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         Button(
@@ -460,6 +513,7 @@ fun SettingsScreen(
                                         DismissalModeTile(
                                             mode = mode,
                                             selected = vhConfig.dismissalMode == mode,
+                                            patternNodeCount = vhConfig.patternNodeCount,
                                             onClick = {
                                                 onUpdateTierDefault(
                                                     vhProfile.copy(
@@ -540,6 +594,40 @@ fun SettingsScreen(
                                                 )
                                             ) {
                                                 Text("$count")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            VeryHighDismissalMode.PATTERN_CHECK -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Pattern nodes to trace", style = MaterialTheme.typography.labelLarge)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(4, 5, 6).forEach { count ->
+                                            ToggleButton(
+                                                checked = vhConfig.patternNodeCount == count,
+                                                onCheckedChange = {
+                                                    onUpdateTierDefault(
+                                                        vhProfile.copy(
+                                                            veryHighConfig = vhConfig.copy(patternNodeCount = count)
+                                                        )
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp),
+                                                colors = ToggleButtonDefaults.colors(
+                                                    containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                                    checkedContainerColor = vhColors.accent,
+                                                    checkedContentColor = vhColors.onAccent
+                                                )
+                                            ) {
+                                                Text("$count nodes")
                                             }
                                         }
                                     }
@@ -1182,30 +1270,6 @@ fun SettingsScreen(
                                 }
                             }
                         }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Default snooze duration", style = MaterialTheme.typography.labelLarge)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(5, 10, 15, 20, 30).forEach { mins ->
-                                    ToggleButton(
-                                        checked = prefs.defaultSnoozeMinutes == mins,
-                                        onCheckedChange = { onSetDefaultSnooze(mins) },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        colors = ToggleButtonDefaults.colors(
-                                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
-                                            checkedContainerColor = accent,
-                                            checkedContentColor = onAccent
-                                        )
-                                    ) {
-                                        Text("${mins}m")
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1388,6 +1452,7 @@ private fun DiagnosticCheckRow(
 private fun DismissalModeTile(
     mode: VeryHighDismissalMode,
     selected: Boolean,
+    patternNodeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1403,7 +1468,7 @@ private fun DismissalModeTile(
         VeryHighDismissalMode.PRESS_AND_HOLD -> "Continuous hold & haptic ramp"
         VeryHighDismissalMode.DRAG_TO_UNLOCK -> "Full-width slide with detent"
         VeryHighDismissalMode.MATH_CHALLENGE -> "Built-in numeric keypad check"
-        VeryHighDismissalMode.PATTERN_CHECK -> "Guided 4-node 3×3 trace"
+        VeryHighDismissalMode.PATTERN_CHECK -> "Guided $patternNodeCount-node 3×3 trace"
         VeryHighDismissalMode.TYPE_CONFIRMATION -> "Type short wake phrase"
     }
 
@@ -1517,6 +1582,15 @@ private fun BackdropStyleTile(
         )
     }
 
+    val rightEdgeColor = when (style) {
+        BackgroundStyle.MATERIAL_DYNAMIC -> MaterialTheme.colorScheme.surfaceContainerHigh
+        BackgroundStyle.PURE_BLACK -> Color(0xFF141418)
+        BackgroundStyle.PURE_WHITE -> Color(0xFFEAEEF6)
+        BackgroundStyle.GRADIENT -> Color(0xFF152822)
+        BackgroundStyle.TEMPLATE_TONAL -> MaterialTheme.colorScheme.surfaceContainer
+        BackgroundStyle.CUSTOM_WALLPAPER -> Color(0xFF9DB2BF)
+    }
+
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
@@ -1550,7 +1624,7 @@ private fun BackdropStyleTile(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = "Selected",
-                    tint = if (style == BackgroundStyle.PURE_WHITE) Color(0xFF0E1320) else Color.White,
+                    tint = rightEdgeColor.accessibleInkColor(),
                     modifier = Modifier
                         .padding(end = 7.dp)
                         .size(18.dp)

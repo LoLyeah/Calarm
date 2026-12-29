@@ -45,6 +45,7 @@
 
         <activity
             android:name=".ui.ringing.AlarmRingingActivity"
+            android:directBootAware="true"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
@@ -57,11 +58,13 @@
 
         <service
             android:name=".service.AlarmRingingService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|systemExempted" />
 
         <receiver
             android:name=".service.AlarmReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <receiver

@@ -48,7 +48,7 @@ data class CalarmSemanticColors(
 }
 
 fun Color.accessibleInkColor(): Color =
-    if (luminance() > 0.36f) Color(0xFF090D16) else Color(0xFFF8FAFF)
+    if (luminance() > 0.183f) Color(0xFF090D16) else Color(0xFFF8FAFF)
 
 fun Color.adaptForTextOnSurface(isLight: Boolean): Color =
     if (isLight && luminance() > 0.28f) {

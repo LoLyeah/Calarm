@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,10 +69,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -80,6 +84,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.calarm.app.ui.components.LiquidGlassSurface
@@ -87,6 +92,7 @@ import dev.calarm.app.ui.theme.CalarmHaptics
 import dev.calarm.app.ui.theme.CalarmMotion
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalReducedMotion
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -114,6 +120,7 @@ fun HoldToConfirmGate(
     val durationSec = holdDurationSeconds.coerceIn(2, 10)
     val durationMs = durationSec * 1000
     val progressAnim = remember { Animatable(0f) }
+    val filledPastCenter by remember { derivedStateOf { progressAnim.value >= 0.48f } }
 
     var isHolding by remember { mutableStateOf(false) }
     var remainingTenths by remember(durationSec) { mutableIntStateOf(durationSec * 10) }
@@ -173,11 +180,17 @@ fun HoldToConfirmGate(
                         }
                         val tickerJob = scope.launch {
                             val startMs = System.currentTimeMillis()
+                            var lastDuckRefreshMs = startMs
                             var nextStepIndex = 0
                             while (true) {
-                                val elapsed = (System.currentTimeMillis() - startMs).toInt()
+                                val nowMs = System.currentTimeMillis()
+                                val elapsed = (nowMs - startMs).toInt()
                                 val leftMs = (durationMs - elapsed).coerceAtLeast(0)
                                 remainingTenths = (leftMs + 99) / 100
+                                if (nowMs - lastDuckRefreshMs >= 2_500L && elapsed < durationMs) {
+                                    currentOnGestureEngaged(true)
+                                    lastDuckRefreshMs = nowMs
+                                }
                                 val stepThreshold = (nextStepIndex + 1) * 500
                                 if (elapsed >= stepThreshold && nextStepIndex < totalTickSteps) {
                                     CalarmHaptics.tickRamp(context, nextStepIndex, totalTickSteps)
@@ -195,20 +208,31 @@ fun HoldToConfirmGate(
                             }
                         }
 
-                        waitForUpOrCancellation()
-                        if (!completed) {
-                            fillJob.cancel()
-                            tickerJob.cancel()
-                            isHolding = false
-                            showEarlyHint = true
-                            remainingTenths = durationSec * 10
-                            currentOnGestureEngaged(false)
-                            CalarmHaptics.reject(context)
-                            scope.launch {
-                                if (reducedMotion) {
-                                    progressAnim.snapTo(0f)
+                        var cancelledByScope = false
+                        try {
+                            waitForUpOrCancellation()
+                        } catch (e: CancellationException) {
+                            cancelledByScope = true
+                            throw e
+                        } finally {
+                            if (!completed) {
+                                fillJob.cancel()
+                                tickerJob.cancel()
+                                isHolding = false
+                                remainingTenths = durationSec * 10
+                                currentOnGestureEngaged(false)
+                                if (!cancelledByScope) {
+                                    showEarlyHint = true
+                                    CalarmHaptics.reject(context)
+                                    scope.launch {
+                                        if (reducedMotion) {
+                                            progressAnim.snapTo(0f)
+                                        } else {
+                                            progressAnim.animateTo(0f, CalarmMotion.DetentSpringBack)
+                                        }
+                                    }
                                 } else {
-                                    progressAnim.animateTo(0f, CalarmMotion.DetentSpringBack)
+                                    scope.launch { progressAnim.snapTo(0f) }
                                 }
                             }
                         }
@@ -242,14 +266,14 @@ fun HoldToConfirmGate(
                     Icon(
                         imageVector = Icons.Rounded.TouchApp,
                         contentDescription = null,
-                        tint = if (isHolding) onAccentColor else accentColor,
+                        tint = if (filledPastCenter) onAccentColor else accentColor,
                         modifier = Modifier.size(24.dp)
                     )
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (isHolding) onAccentColor else MaterialTheme.colorScheme.onSurface
+                        color = if (filledPastCenter) onAccentColor else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -298,6 +322,8 @@ fun DragToUnlockGate(
     val context = LocalContext.current
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dragSign = if (isRtl) -1f else 1f
     val scope = rememberCoroutineScope()
 
     val currentOnGatePassed by rememberUpdatedState(onGatePassed)
@@ -347,8 +373,8 @@ fun DragToUnlockGate(
                     val fraction = (animOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
                     if (fraction > 0.02f) {
                         drawRoundRect(
-                            color = accentColor.copy(alpha = 0.20f + fraction * 0.42f),
-                            topLeft = Offset.Zero,
+                            color = accentColor.copy(alpha = 0.14f + fraction * 0.22f),
+                            topLeft = if (isRtl) Offset(size.width - progressWidth, 0f) else Offset.Zero,
                             size = Size(progressWidth, size.height),
                             cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
                         )
@@ -370,7 +396,7 @@ fun DragToUnlockGate(
 
             Box(
                 modifier = Modifier
-                    .graphicsLayer { translationX = animOffsetPx.value }
+                    .graphicsLayer { translationX = animOffsetPx.value * dragSign }
                     .size(thumbSizeDp)
                     .clip(CircleShape)
                     .background(accentColor)
@@ -380,7 +406,7 @@ fun DragToUnlockGate(
                             currentOnGestureEngaged(true)
                         },
                         state = rememberDraggableState { delta ->
-                            rawOffsetPx = (rawOffsetPx + delta).coerceIn(0f, maxDragPx)
+                            rawOffsetPx = (rawOffsetPx + delta * dragSign).coerceIn(0f, maxDragPx)
                             scope.launch { animOffsetPx.snapTo(rawOffsetPx) }
                             val frac = (rawOffsetPx / maxDragPx).coerceIn(0f, 1f)
                             val milestone = when {
@@ -426,7 +452,9 @@ fun DragToUnlockGate(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = label,
                     tint = onAccentColor,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier
+                        .size(30.dp)
+                        .graphicsLayer { scaleX = dragSign }
                 )
             }
         }
@@ -448,12 +476,16 @@ fun QuickMathKeypadGate(
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
 
+    val currentOnGatePassed by rememberUpdatedState(onGatePassed)
+    val currentOnGestureEngaged by rememberUpdatedState(onGestureEngagedChanged)
+
     val totalProblems = problemCount.coerceIn(1, 3)
     var currentIndex by rememberSaveable { mutableIntStateOf(0) }
     var operandA by rememberSaveable { mutableIntStateOf(Random.nextInt(12, 39)) }
     var operandB by rememberSaveable { mutableIntStateOf(Random.nextInt(7, 29)) }
     var inputDigits by rememberSaveable { mutableStateOf("") }
     var wrongAttempt by remember { mutableStateOf(false) }
+    var inputLocked by remember { mutableStateOf(false) }
     var lastTapEpochMs by remember { mutableLongStateOf(0L) }
     val shakeAnim = remember { Animatable(0f) }
 
@@ -461,20 +493,20 @@ fun QuickMathKeypadGate(
     val answerStr = answer.toString()
 
     DisposableEffect(Unit) {
-        onDispose { onGestureEngagedChanged(false) }
+        onDispose { currentOnGestureEngaged(false) }
     }
 
     LaunchedEffect(lastTapEpochMs) {
         if (lastTapEpochMs > 0L) {
             delay(2_500L)
-            onGestureEngagedChanged(false)
+            currentOnGestureEngaged(false)
         }
     }
 
     fun handleDigit(digit: String) {
-        if (inputDigits.length >= 4) return
+        if (inputLocked || inputDigits.length >= 4) return
         CalarmHaptics.keyTick(context, view)
-        onGestureEngagedChanged(true)
+        currentOnGestureEngaged(true)
         lastTapEpochMs = System.currentTimeMillis()
         wrongAttempt = false
 
@@ -482,31 +514,41 @@ fun QuickMathKeypadGate(
         inputDigits = next
         if (next.length >= answerStr.length) {
             if (next.toIntOrNull() == answer) {
+                inputLocked = true
                 scope.launch {
-                    delay(120L)
-                    if (currentIndex + 1 < totalProblems) {
-                        CalarmHaptics.patternNodeTick(context, currentIndex)
-                        currentIndex++
-                        operandA = Random.nextInt(12, 44)
-                        operandB = Random.nextInt(8, 34)
-                        inputDigits = ""
-                    } else {
-                        onGestureEngagedChanged(false)
-                        CalarmHaptics.confirm(context)
-                        onGatePassed()
+                    try {
+                        delay(120L)
+                        if (currentIndex + 1 < totalProblems) {
+                            CalarmHaptics.patternNodeTick(context, currentIndex)
+                            currentIndex++
+                            operandA = Random.nextInt(12, 44)
+                            operandB = Random.nextInt(8, 34)
+                            inputDigits = ""
+                        } else {
+                            currentOnGestureEngaged(false)
+                            CalarmHaptics.confirm(context)
+                            currentOnGatePassed()
+                        }
+                    } finally {
+                        inputLocked = false
                     }
                 }
             } else {
+                inputLocked = true
                 wrongAttempt = true
                 CalarmHaptics.reject(context)
                 scope.launch {
-                    if (!reducedMotion) {
-                        shakeAnim.snapTo(0f)
-                        shakeAnim.animateTo(0f, CalarmMotion.ErrorShakeSpec)
-                    } else {
-                        delay(260L)
+                    try {
+                        if (!reducedMotion) {
+                            shakeAnim.snapTo(0f)
+                            shakeAnim.animateTo(0f, CalarmMotion.ErrorShakeSpec)
+                        } else {
+                            delay(260L)
+                        }
+                        inputDigits = ""
+                    } finally {
+                        inputLocked = false
                     }
-                    inputDigits = ""
                 }
             }
         }
@@ -515,7 +557,7 @@ fun QuickMathKeypadGate(
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { translationX = shakeAnim.value },
+            .graphicsLayer { translationX = shakeAnim.value * density },
         shape = RoundedCornerShape(28.dp),
         tintAlpha = 0.78f,
         accentRimColor = if (wrongAttempt) semanticColors.statusDanger else accentColor
@@ -615,7 +657,14 @@ fun QuickMathKeypadGate(
                                         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                     )
                                     .border(1.dp, semanticColors.hairlineBorder, RoundedCornerShape(16.dp))
+                                    .semantics {
+                                        role = Role.Button
+                                        if (key == "CLR") {
+                                            contentDescription = "Clear"
+                                        }
+                                    }
                                     .clickable {
+                                        if (inputLocked) return@clickable
                                         when (key) {
                                             "CLR" -> {
                                                 CalarmHaptics.keyTick(context, view)
@@ -726,7 +775,7 @@ fun PatternTraceGate(
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { translationX = shakeAnim.value }
+            .graphicsLayer { translationX = shakeAnim.value * density }
             .semantics {
                 customActions = listOf(
                     CustomAccessibilityAction("Step through pattern confirmation") {
@@ -766,20 +815,34 @@ fun PatternTraceGate(
                     .onSizeChanged { gridSizePx = it.width.toFloat().coerceAtLeast(1f) }
                     .pointerInput(targetSequence) {
                         awaitEachGesture {
+                            var lastVisitedNode: Int? = null
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             currentOnGestureEngaged(true)
-                            hitTestPatternNode(down.position, gridSizePx)?.let(::handleNodeSelection)
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull() ?: break
-                                if (!change.pressed) {
-                                    currentOnGestureEngaged(false)
-                                    break
+                            try {
+                                val initialHit = hitTestPatternNode(down.position, gridSizePx)
+                                lastVisitedNode = initialHit
+                                if (initialHit != null) {
+                                    handleNodeSelection(initialHit)
                                 }
-                                change.consume()
-                                hitTestPatternNode(change.position, gridSizePx)?.let(::handleNodeSelection)
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull() ?: break
+                                    if (!change.pressed) {
+                                        break
+                                    }
+                                    change.consume()
+                                    val hit = hitTestPatternNode(change.position, gridSizePx)
+                                    if (hit != lastVisitedNode) {
+                                        lastVisitedNode = hit
+                                        if (hit != null) {
+                                            handleNodeSelection(hit)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                currentOnGestureEngaged(false)
                             }
                         }
                     }

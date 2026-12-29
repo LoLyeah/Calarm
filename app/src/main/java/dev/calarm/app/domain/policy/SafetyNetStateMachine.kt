@@ -55,23 +55,48 @@ object SafetyNetStateMachine {
         templateItemId: String,
         scheduledDate: LocalDate,
         nowEpochMs: Long,
-        payloadSnapshotJson: String
+        payloadSnapshotJson: String,
+        config: VeryHighEscalationConfig? = null
     ): SafetyNetTransition {
+        if (existing != null && existing.instanceKey == instanceKey) {
+            val isNewerSnooze = existing.phase == SafetyNetPhase.SNOOZED_PENDING_CONFIRMATION &&
+                (existing.lastTriggeredEpochMs >= nowEpochMs ||
+                    (existing.nextRetriggerEpochMs != null && existing.nextRetriggerEpochMs > nowEpochMs))
+            val isNewerConfirm = existing.phase == SafetyNetPhase.CONFIRMED_COMPLETED &&
+                maxOf(existing.acknowledgedAtEpochMs ?: 0L, existing.lastTriggeredEpochMs) >= nowEpochMs
+            if (isNewerSnooze || isNewerConfirm) {
+                return SafetyNetTransition(nextState = existing, commands = emptyList())
+            }
+        }
+
+        val sanitized = config?.let { EffectiveAlertPolicyResolver.sanitizeVeryHighConfig(it) }
+        val attemptCount = existing?.attemptCount ?: 0
+        val watchdogEpochMs = if (sanitized != null && sanitized.safetyNetEnabled) {
+            nowEpochMs + (sanitized.ringCycleTimeoutMinutes + sanitized.safetyNetIntervalMinutes) * 60_000L
+        } else {
+            null
+        }
+
         val next = SafetyNetState(
             instanceKey = instanceKey,
             templateItemId = templateItemId,
             scheduledDate = scheduledDate,
             phase = SafetyNetPhase.RINGING,
-            attemptCount = existing?.attemptCount ?: 0,
-            nextRetriggerEpochMs = null,
+            attemptCount = attemptCount,
+            nextRetriggerEpochMs = watchdogEpochMs,
             lastTriggeredEpochMs = nowEpochMs,
             acknowledgedAtEpochMs = null,
             confirmationAction = null,
             payloadSnapshotJson = payloadSnapshotJson.ifBlank { existing?.payloadSnapshotJson.orEmpty() }
         )
+        val commands = if (watchdogEpochMs != null) {
+            listOf(SafetyNetCommand.ScheduleRetrigger(instanceKey, watchdogEpochMs, attemptCount))
+        } else {
+            listOf(SafetyNetCommand.CancelRetrigger(instanceKey))
+        }
         return SafetyNetTransition(
             nextState = next,
-            commands = listOf(SafetyNetCommand.CancelRetrigger(instanceKey))
+            commands = commands
         )
     }
 
@@ -119,7 +144,8 @@ object SafetyNetStateMachine {
         val nextTriggerMs = nowEpochMs + delayMin * 60_000L
         val next = state.copy(
             phase = SafetyNetPhase.SNOOZED_PENDING_CONFIRMATION,
-            nextRetriggerEpochMs = nextTriggerMs
+            nextRetriggerEpochMs = nextTriggerMs,
+            lastTriggeredEpochMs = maxOf(state.lastTriggeredEpochMs, nowEpochMs)
         )
         return SafetyNetTransition(
             nextState = next,
@@ -209,15 +235,26 @@ object SafetyNetStateMachine {
             )
         }
 
+        val watchdogEpochMs = if (sanitized.safetyNetEnabled) {
+            nowEpochMs + (sanitized.ringCycleTimeoutMinutes + sanitized.safetyNetIntervalMinutes) * 60_000L
+        } else {
+            null
+        }
         val next = state.copy(
             phase = SafetyNetPhase.RETRIGGERING,
             attemptCount = nextAttempt,
-            nextRetriggerEpochMs = null,
+            nextRetriggerEpochMs = watchdogEpochMs,
             lastTriggeredEpochMs = nowEpochMs
         )
+        val commands = buildList {
+            add(SafetyNetCommand.ClearLiveIsland(state.instanceKey))
+            if (watchdogEpochMs != null) {
+                add(SafetyNetCommand.ScheduleRetrigger(state.instanceKey, watchdogEpochMs, nextAttempt))
+            }
+        }
         return SafetyNetTransition(
             nextState = next,
-            commands = listOf(SafetyNetCommand.ClearLiveIsland(state.instanceKey))
+            commands = commands
         )
     }
 

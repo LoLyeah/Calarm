@@ -9,6 +9,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.UserManager
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.data.repository.CalarmRepository
 import dev.calarm.app.domain.model.ActiveAlertState
@@ -45,14 +47,17 @@ class AlarmRingingService : Service() {
     lateinit var vibrationController: AlertVibrationController
 
     @Inject
-    lateinit var repository: CalarmRepository
+    lateinit var repository: Lazy<CalarmRepository>
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var outputStartJob: Job? = null
     private var escalationJob: Job? = null
     private var ringCycleTimeoutJob: Job? = null
+    private var stopJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var isInForeground: Boolean = false
+    private var lastStartId: Int = -1
+    private var sessionBaselineStreamVolume: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -62,6 +67,7 @@ class AlarmRingingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         notificationHelper.ensureChannels()
 
         if (intent?.action == ACTION_STOP) {
@@ -132,12 +138,13 @@ class AlarmRingingService : Service() {
         }
     }
 
-    private fun beginActiveOutput(
+    private suspend fun beginActiveOutput(
         payload: AlarmTriggerPayload,
         policy: EffectiveAlertPolicy
     ) {
         val inCall = audioController.isInActivePhoneCall()
         val (curVol, maxVol) = audioController.getAlarmStreamVolumeState()
+        sessionBaselineStreamVolume = curVol
         val vhConfig = policy.veryHighConfig
 
         val initialSample = if (policy.tier == PriorityTier.VERY_HIGH && vhConfig != null) {
@@ -147,7 +154,8 @@ class AlarmRingingService : Service() {
                 currentStreamVolume = curVol,
                 maxStreamVolume = maxVol,
                 isRetrigger = payload.isSafetyNetRetrigger,
-                activePhoneCall = inCall
+                activePhoneCall = inCall,
+                baselineStreamVolume = sessionBaselineStreamVolume
             )
         } else {
             null
@@ -164,6 +172,9 @@ class AlarmRingingService : Service() {
                 )
             }
             audioStarted = audioController.startLoopingAlarm(payload.ringtoneUri, initialGain)
+            initialSample?.targetStreamVolume?.let { targetVol ->
+                audioController.applyStreamVolumeBoostIfNeeded(targetVol)
+            }
         }
 
         if (policy.persistentVibration) {
@@ -201,9 +212,13 @@ class AlarmRingingService : Service() {
         ringCycleTimeoutJob = scope.launch {
             delay(timeoutMinutes * 60_000L)
             if (!isActive || _activeAlertState.value?.instanceKey != payload.instanceKey) return@launch
-            if (policy.tier == PriorityTier.VERY_HIGH && policy.safetyNetEnabled) {
+            if (policy.tier == PriorityTier.VERY_HIGH &&
+                policy.safetyNetEnabled &&
+                payload.templateId != AlarmReceiver.PREVIEW_TEMPLATE_ID &&
+                isUserUnlocked()
+            ) {
                 runCatching {
-                    repository.handleSafetyNetRingCycleTimeout(payload)
+                    repository.get().handleSafetyNetRingCycleTimeout(payload)
                 }
             }
             stopEverythingAndSelf()
@@ -219,6 +234,7 @@ class AlarmRingingService : Service() {
         val vhConfig = policy.veryHighConfig
 
         if (policy.tier == PriorityTier.VERY_HIGH && vhConfig != null) {
+            val previousStage = _activeAlertState.value?.escalationStage ?: 0
             val (curVol, maxVol) = audioController.getAlarmStreamVolumeState()
             val sample = AlertEscalationCurve.evaluateVeryHigh(
                 elapsedSeconds = elapsedSeconds,
@@ -226,7 +242,8 @@ class AlarmRingingService : Service() {
                 currentStreamVolume = curVol,
                 maxStreamVolume = maxVol,
                 isRetrigger = payload.isSafetyNetRetrigger,
-                activePhoneCall = inCall
+                activePhoneCall = inCall,
+                baselineStreamVolume = sessionBaselineStreamVolume
             )
 
             if (policy.playAlarmAudio) {
@@ -239,7 +256,7 @@ class AlarmRingingService : Service() {
                 vibrationController.updateEscalationStage(sample.stage)
             }
 
-            _activeAlertState.value = _activeAlertState.value?.copy(
+            val updatedState = _activeAlertState.value?.copy(
                 elapsedSeconds = elapsedSeconds,
                 escalationStage = sample.stage,
                 escalationProgress = sample.stageProgress,
@@ -249,6 +266,11 @@ class AlarmRingingService : Service() {
                 isVibrationDuckedForGesture = vibrationController.isDuckedForGesture,
                 streamVolumeBoosted = audioController.streamVolumeBoosted
             )
+            _activeAlertState.value = updatedState
+            if (updatedState != null && sample.stage != previousStage && isInForeground) {
+                val updatedNotification = notificationHelper.buildRingingNotification(payload, updatedState)
+                notificationHelper.notify(NotificationHelper.RINGING_NOTIFICATION_ID, updatedNotification)
+            }
         } else {
             if (policy.playAlarmAudio && policy.crescendoEnabled) {
                 val gain = AlertEscalationCurve.evaluateHighCrescendo(
@@ -349,7 +371,7 @@ class AlarmRingingService : Service() {
         wantsMediaPlayback: Boolean,
         wantsSystemExempted: Boolean
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val canExempt = canUseSystemExemptedFgs()
             val fgsType = when {
                 wantsMediaPlayback && wantsSystemExempted && canExempt ->
@@ -360,27 +382,45 @@ class AlarmRingingService : Service() {
                 else ->
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             }
-            startForeground(notificationId, notification, fgsType)
+            runCatching {
+                startForeground(notificationId, notification, fgsType)
+                true
+            }.getOrElse { error ->
+                if (error is SecurityException && fgsType != ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) {
+                    runCatching {
+                        startForeground(
+                            notificationId,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                        )
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+            }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                notificationId,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
+            runCatching {
+                startForeground(
+                    notificationId,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+                true
+            }.getOrDefault(false)
         } else {
-            startForeground(notificationId, notification)
+            runCatching {
+                startForeground(notificationId, notification)
+                true
+            }.getOrDefault(false)
         }
-        isInForeground = true
+        isInForeground = started
     }
 
     private fun canUseSystemExemptedFgs(): Boolean {
-        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             runCatching { getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true }
                 .getOrDefault(false)
-        val batteryExempt = runCatching {
-            getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
-        }.getOrDefault(false)
-        return exactAllowed || batteryExempt
     }
 
     private fun acquireWakeLock(policy: EffectiveAlertPolicy) {
@@ -410,21 +450,30 @@ class AlarmRingingService : Service() {
         escalationJob = null
         ringCycleTimeoutJob?.cancel()
         ringCycleTimeoutJob = null
+        stopJob?.cancel()
+        stopJob = null
     }
 
     private fun stopEverythingAndSelf() {
+        val targetStartId = lastStartId
         cancelTrackedJobs()
         vibrationController.stop()
         _activeAlarm.value = null
         _activeAlertState.value = null
         releaseWakeLock()
-        scope.launch {
+        stopJob = scope.launch {
             audioController.stopAndRestoreVolume()
+            if (!isActive || _activeAlertState.value != null) return@launch
             if (isInForeground) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 isInForeground = false
             }
-            stopSelf()
+            scheduleLiveIslandRefreshAfterStop()
+            if (targetStartId >= 0) {
+                stopSelf(targetStartId)
+            } else {
+                stopSelf()
+            }
         }
     }
 
@@ -442,8 +491,22 @@ class AlarmRingingService : Service() {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             isInForeground = false
         }
+        scheduleLiveIslandRefreshAfterStop()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun isUserUnlocked(): Boolean =
+        getSystemService(UserManager::class.java)?.isUserUnlocked != false
+
+    private fun scheduleLiveIslandRefreshAfterStop() {
+        if (!isUserUnlocked() || _activeAlertState.value != null) return
+        val repoLazy = repository
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            if (!isRunning()) {
+                runCatching { repoLazy.get().refreshLiveIsland() }
+            }
+        }
     }
 
     companion object {
@@ -464,6 +527,18 @@ class AlarmRingingService : Service() {
 
         fun setGestureVibrationDucking(paused: Boolean) {
             activeInstance?.applyGestureVibrationDucking(paused)
+        }
+
+        fun stopIfMatching(context: Context, instanceKey: String?): Boolean {
+            val currentKey = _activeAlertState.value?.instanceKey
+            if (instanceKey != null && currentKey != null && currentKey != instanceKey) {
+                return false
+            }
+            if (currentKey == null && activeInstance == null) {
+                return false
+            }
+            stop(context)
+            return true
         }
 
         fun stop(context: Context) {

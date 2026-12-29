@@ -26,6 +26,8 @@ import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import dev.calarm.app.domain.scheduler.PlannedTrigger
 import dev.calarm.app.domain.scheduler.TriggerPlanner
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -311,6 +313,10 @@ class AlarmScheduler @Inject constructor(
     private val alarmManager: AlarmManager
         get() = context.getSystemService(AlarmManager::class.java)
 
+    private val syncMutex = Mutex()
+    private val syncedContentHashes = mutableMapOf<String, Int>()
+    private var lastSyncedExactAllowed: Boolean? = null
+
     fun canScheduleExactAlarms(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             alarmManager.canScheduleExactAlarms()
@@ -319,18 +325,33 @@ class AlarmScheduler @Inject constructor(
         }
     }
 
-    suspend fun scheduleUpcoming(upcoming: List<ResolvedAlarmInstance>) {
+    suspend fun scheduleUpcoming(
+        upcoming: List<ResolvedAlarmInstance>,
+        forceReRegisterAll: Boolean = false
+    ) {
         val safetyNets = dao.getAllSafetyNets().map { it.toDomain() }
-        syncSchedule(upcoming = upcoming, activeSafetyNets = safetyNets)
+        syncSchedule(
+            upcoming = upcoming,
+            activeSafetyNets = safetyNets,
+            forceReRegisterAll = forceReRegisterAll
+        )
     }
 
     suspend fun syncSchedule(
         upcoming: List<ResolvedAlarmInstance>,
         activeSafetyNets: List<SafetyNetState>,
         nowEpochMs: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        forceReRegisterAll: Boolean = false
     ) {
-        val existingRecords = dao.getAllScheduledTriggers().map { it.toExistingRecord() }
+        syncMutex.withLock {
+        val exactAllowed = canScheduleExactAlarms()
+        val effectiveForce = forceReRegisterAll ||
+            (lastSyncedExactAllowed != null && lastSyncedExactAllowed != exactAllowed)
+
+        val existingRecords = dao.getAllScheduledTriggers().map { entity ->
+            entity.toExistingRecord().copy(contentHash = syncedContentHashes[entity.triggerId])
+        }
         val planned = TriggerPlanner.plan(
             nowEpochMs = nowEpochMs,
             zoneId = zoneId,
@@ -338,14 +359,19 @@ class AlarmScheduler @Inject constructor(
             activeSafetyNets = activeSafetyNets,
             existingTriggers = existingRecords
         )
-        val diff = TriggerPlanner.diff(existingRecords, planned)
+        val diff = TriggerPlanner.diff(
+            existing = existingRecords,
+            planned = planned,
+            forceReRegisterAll = effectiveForce
+        )
 
         for (stale in diff.toCancel) {
             cancelPendingTrigger(stale.action, stale.requestCode)
+            syncedContentHashes.remove(stale.triggerId)
         }
 
-        val exactAllowed = canScheduleExactAlarms()
         val payloadByTriggerId = mutableMapOf<String, AlarmTriggerPayload?>()
+        val plannedById = planned.associateBy { it.triggerId }
 
         for (trigger in planned) {
             payloadByTriggerId[trigger.triggerId] = buildPayloadForTrigger(trigger)
@@ -354,12 +380,44 @@ class AlarmScheduler @Inject constructor(
         for (trigger in diff.toSchedule) {
             val payload = payloadByTriggerId[trigger.triggerId]
             scheduleSingleTrigger(trigger, payload, exactAllowed)
+            syncedContentHashes[trigger.triggerId] = trigger.contentHash
         }
 
+        for (record in diff.unchanged) {
+            val trigger = plannedById[record.triggerId] ?: continue
+            val payload = payloadByTriggerId[trigger.triggerId]
+            val existingPi = PendingIntent.getBroadcast(
+                context,
+                trigger.requestCode,
+                Intent(context, AlarmReceiver::class.java).apply {
+                    action = trigger.action
+                },
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (existingPi == null) {
+                scheduleSingleTrigger(trigger, payload, exactAllowed)
+            } else {
+                val refreshIntent = Intent(context, AlarmReceiver::class.java).apply {
+                    action = trigger.action
+                    payload?.writeToIntent(this)
+                }
+                PendingIntent.getBroadcast(
+                    context,
+                    trigger.requestCode,
+                    refreshIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+            syncedContentHashes[trigger.triggerId] = trigger.contentHash
+        }
+
+        val toScheduleIds = diff.toSchedule.mapTo(mutableSetOf()) { it.triggerId }
+        val toDeleteIds = diff.toCancel.map { it.triggerId }.filterNot { it in toScheduleIds }
         dao.syncScheduledTriggers(
-            toDeleteIds = diff.toCancel.map { it.triggerId },
+            toDeleteIds = toDeleteIds,
             toUpsert = diff.toSchedule.map { it.toEntity() }
         )
+        lastSyncedExactAllowed = exactAllowed
 
         val directBootRecords = planned.map { trigger ->
             DirectBootTriggerRecord(
@@ -372,6 +430,7 @@ class AlarmScheduler @Inject constructor(
             )
         }
         directBootSnapshotStore.saveSnapshot(directBootRecords, nowEpochMs)
+        }
     }
 
     private fun buildPayloadForTrigger(trigger: PlannedTrigger): AlarmTriggerPayload? = when (trigger.kind) {

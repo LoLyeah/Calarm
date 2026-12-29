@@ -29,7 +29,8 @@ data class PlannedTrigger(
     val preReminderLeadMinutes: Int = 0,
     val safetyNetAttempt: Int = 0,
     val instance: ResolvedAlarmInstance? = null,
-    val safetyNetState: SafetyNetState? = null
+    val safetyNetState: SafetyNetState? = null,
+    val contentHash: Int = 0
 )
 
 data class ExistingTriggerRecord(
@@ -40,7 +41,8 @@ data class ExistingTriggerRecord(
     val slotIndex: Int,
     val triggerEpochMs: Long,
     val priorityTier: PriorityTier,
-    val action: String
+    val action: String,
+    val contentHash: Int? = null
 )
 
 data class TriggerSyncDiff(
@@ -115,7 +117,7 @@ object TriggerPlanner {
 
         val safetyNetCandidates = activeSafetyNets
             .asSequence()
-            .filter { it.isPendingRetrigger && it.nextRetriggerEpochMs != null }
+            .filter { it.isActiveIncident && it.nextRetriggerEpochMs != null }
             .map { state ->
                 val triggerMs = state.nextRetriggerEpochMs!!.coerceAtLeast(nowEpochMs + 1_000L)
                 CandidateTrigger(
@@ -238,7 +240,8 @@ object TriggerPlanner {
                 preReminderLeadMinutes = candidate.preReminderLeadMinutes,
                 safetyNetAttempt = candidate.safetyNetAttempt,
                 instance = candidate.instance,
-                safetyNetState = candidate.safetyNetState
+                safetyNetState = candidate.safetyNetState,
+                contentHash = computeContentHash(candidate)
             )
         }.toMutableList()
 
@@ -265,10 +268,23 @@ object TriggerPlanner {
 
     fun diff(
         existing: List<ExistingTriggerRecord>,
-        planned: List<PlannedTrigger>
+        planned: List<PlannedTrigger>,
+        forceReRegisterAll: Boolean = false
     ): TriggerSyncDiff {
         val existingById = existing.associateBy { it.triggerId }
         val plannedById = planned.associateBy { it.triggerId }
+
+        if (forceReRegisterAll) {
+            val toCancel = existing.filter { old ->
+                val desired = plannedById[old.triggerId]
+                desired == null || old.requestCode != desired.requestCode || old.action != desired.action
+            }
+            return TriggerSyncDiff(
+                toCancel = toCancel,
+                toSchedule = planned,
+                unchanged = emptyList()
+            )
+        }
 
         val toCancel = mutableListOf<ExistingTriggerRecord>()
         val toSchedule = mutableListOf<PlannedTrigger>()
@@ -282,7 +298,8 @@ object TriggerPlanner {
                 old.requestCode == desired.requestCode &&
                 old.triggerEpochMs == desired.triggerEpochMs &&
                 old.action == desired.action &&
-                old.priorityTier == desired.priorityTier
+                old.priorityTier == desired.priorityTier &&
+                (old.contentHash == null || old.contentHash == desired.contentHash)
             ) {
                 unchanged += old
             } else {
@@ -302,6 +319,31 @@ object TriggerPlanner {
             toSchedule = toSchedule,
             unchanged = unchanged
         )
+    }
+
+    private fun computeContentHash(candidate: CandidateTrigger): Int {
+        val signature = buildString {
+            append(candidate.kind.name).append('|')
+            append(candidate.action).append('|')
+            append(candidate.priorityTier.name).append('|')
+            append(candidate.useAlarmClock).append('|')
+            append(candidate.preReminderLeadMinutes).append('|')
+            append(candidate.safetyNetAttempt).append('|')
+            candidate.instance?.let { inst ->
+                append(inst.template.id).append('|')
+                append(inst.template.name).append('|')
+                append(inst.template.accentColorArgb).append('|')
+                append(inst.item.title).append('|')
+                append(inst.item.note).append('|')
+                append(inst.item.ringtoneUri.orEmpty()).append('|')
+                append(inst.snoozeCountUsed).append('|')
+                append(inst.effectivePolicy.toString())
+            }
+            candidate.safetyNetState?.let { sn ->
+                append(sn.payloadSnapshotJson)
+            }
+        }
+        return fnv1a32(signature)
     }
 
     private fun computeRefillEpochMs(

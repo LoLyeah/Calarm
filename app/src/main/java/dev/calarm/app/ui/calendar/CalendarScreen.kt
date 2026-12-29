@@ -262,6 +262,7 @@ private fun CalendarMonthGridCard(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .aspectRatio(0.95f)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(
@@ -363,72 +364,75 @@ private fun LazyListScope.selectedDaySections(
         }
     }
 
-    item(key = "pin_templates") {
-        val isLight = LocalIsLightTheme.current
-        LiquidGlassSurface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
-            tintAlpha = 0.54f
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+    val pinnableTemplates = state.templates.filterNot { it.id.startsWith("quick_schedule_") }
+    if (pinnableTemplates.isNotEmpty()) {
+        item(key = "pin_templates") {
+            val isLight = LocalIsLightTheme.current
+            LiquidGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp),
+                tintAlpha = 0.54f
             ) {
-                state.templates.forEach { tpl ->
-                    val isPinned = selectedDate in tpl.specificDates
-                    val isActive = state.selectedDateTemplates.any { it.id == tpl.id }
-                    val accent = Color(tpl.accentColorArgb)
-                    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    pinnableTemplates.forEach { tpl ->
+                        val isPinned = selectedDate in tpl.specificDates
+                        val isActive = state.selectedDateTemplates.any { it.id == tpl.id }
+                        val accent = Color(tpl.accentColorArgb)
+                        val adaptedAccent = accent.adaptForTextOnSurface(isLight)
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (isActive) accent.copy(alpha = if (isLight) 0.14f else 0.18f)
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    if (isActive) accent.copy(alpha = if (isLight) 0.14f else 0.18f)
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                                    RoundedCornerShape(18.dp)
+                                )
+                                .clickable { onToggleDatePin(tpl.id, selectedDate, !isPinned) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ExpressiveTemplateBadge(
+                                iconName = tpl.iconName,
+                                accentColor = accent,
+                                size = 34.dp,
+                                iconSize = 17.dp
                             )
-                            .border(
-                                1.dp,
-                                if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                                RoundedCornerShape(18.dp)
-                            )
-                            .clickable { onToggleDatePin(tpl.id, selectedDate, !isPinned) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ExpressiveTemplateBadge(
-                            iconName = tpl.iconName,
-                            accentColor = accent,
-                            size = 34.dp,
-                            iconSize = 17.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                tpl.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    isPinned -> "Pinned override for this date"
-                                    isActive -> "Active via regular schedule"
-                                    else -> "Tap to pin on this date"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    tpl.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        isPinned -> "Pinned override for this date"
+                                        isActive -> "Active via regular schedule"
+                                        else -> "Tap to pin on this date"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (isPinned) "Unpin template" else "Pin to date",
+                                tint = if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = if (isPinned) "Unpin template" else "Pin to date",
-                            tint = if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
                 }
             }
