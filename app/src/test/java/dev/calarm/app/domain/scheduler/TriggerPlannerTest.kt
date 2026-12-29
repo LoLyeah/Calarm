@@ -282,7 +282,7 @@ class TriggerPlannerTest {
         )
         val contentDiff = TriggerPlanner.diff(existing, editedRun, forceReRegisterAll = false)
         assertTrue(contentDiff.toSchedule.any { it.instanceKey == "a_2026-12-29" && it.kind == TriggerKind.MAIN })
-        assertTrue(contentDiff.toCancel.any { it.instanceKey == "a_2026-12-29" && it.kind == TriggerKind.MAIN })
+        assertTrue(contentDiff.toCancel.any { it.instanceKey == "a_2026-12-29" && it.triggerKind == TriggerKind.MAIN })
     }
 
     @Test

@@ -291,7 +291,7 @@ object TemplateTransferMapper {
                         null
                     }
                 } else {
-                    resolvedTier = parseEnumOrDefault(expItem.priorityTier!!, PriorityTier.HIGH) {
+                    resolvedTier = parseEnumOrDefault(expItem.priorityTier, PriorityTier.HIGH) {
                         warnings += "Unknown priorityTier '${expItem.priorityTier}' in '${expItem.title}', defaulted to HIGH."
                     }
                     val profile = defaultSettings.profileFor(resolvedTier)

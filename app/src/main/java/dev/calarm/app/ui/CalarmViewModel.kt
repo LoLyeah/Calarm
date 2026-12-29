@@ -453,13 +453,13 @@ class CalarmViewModel @Inject constructor(
         applyPriorityDefaults: Boolean = true
     ) = viewModelScope.launch {
         val preview = pendingImport.value ?: return@launch
-        val shouldApplyDefaults = applyPriorityDefaults && preview.priorityDefaults != null
-        if (shouldApplyDefaults) {
-            repository.updatePrioritySettings(preview.priorityDefaults!!)
+        val importedDefaults = if (applyPriorityDefaults) preview.priorityDefaults else null
+        if (importedDefaults != null) {
+            repository.updatePrioritySettings(importedDefaults)
         }
         val count = repository.importTemplates(preview.templates, strategy)
         pendingImport.value = null
-        val suffix = if (shouldApplyDefaults) " + priority defaults" else ""
+        val suffix = if (importedDefaults != null) " + priority defaults" else ""
         showMessage("Imported $count template${if (count == 1) "" else "s"} (${preview.format.name})$suffix")
     }
 
