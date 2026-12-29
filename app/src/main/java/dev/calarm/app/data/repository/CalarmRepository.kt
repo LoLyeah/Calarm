@@ -18,6 +18,7 @@ import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.domain.transfer.ImportConflictStrategy
 import dev.calarm.app.service.AlarmScheduler
+import dev.calarm.app.service.LiveIslandManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -33,7 +34,8 @@ import javax.inject.Singleton
 class CalarmRepository @Inject constructor(
     private val dao: CalarmDao,
     private val prefsRepo: UserPreferencesRepository,
-    private val alarmScheduler: AlarmScheduler
+    private val alarmScheduler: AlarmScheduler,
+    private val liveIslandManager: LiveIslandManager
 ) {
 
     val templates: Flow<List<AlarmTemplate>> =
@@ -219,6 +221,13 @@ class CalarmRepository @Inject constructor(
             daysAhead = 14
         )
         alarmScheduler.scheduleUpcoming(upcoming)
+        val prefs = prefsRepo.preferences.first()
+        liveIslandManager.syncUpcoming(
+            nextUpcoming = upcoming.firstOrNull(),
+            enabled = prefs.liveIslandEnabled,
+            window = prefs.liveIslandWindow,
+            defaultDelayMinutes = prefs.defaultQuickDelayMinutes
+        )
     }
 
     private suspend fun saveTemplateInternal(template: AlarmTemplate) {

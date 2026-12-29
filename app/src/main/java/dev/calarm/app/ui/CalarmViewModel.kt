@@ -11,6 +11,7 @@ import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.GradientPreset
 import dev.calarm.app.domain.model.InstanceOverride
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.TemplateItem
 import dev.calarm.app.domain.model.ThemePolarity
@@ -296,6 +297,12 @@ class CalarmViewModel @Inject constructor(
 
     fun setDefaultQuickDelayMinutes(minutes: Int) = viewModelScope.launch {
         prefsRepo.setDefaultQuickDelayMinutes(minutes)
+        repository.rescheduleAll()
+    }
+
+    fun setLiveIslandWindow(window: LiveIslandWindow) = viewModelScope.launch {
+        prefsRepo.setLiveIslandWindow(window)
+        repository.rescheduleAll()
     }
 
     fun setDynamicTemplateAmbient(enabled: Boolean) = viewModelScope.launch {

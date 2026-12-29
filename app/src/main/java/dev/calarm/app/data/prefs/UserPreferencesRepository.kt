@@ -13,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.GradientPreset
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.ThemePolarity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,8 @@ data class UserPreferences(
     val use24HourClock: Boolean = false,
     val defaultSnoozeMinutes: Int = 10,
     val defaultQuickDelayMinutes: Int = 10,
+    val liveIslandEnabled: Boolean = true,
+    val liveIslandWindow: LiveIslandWindow = LiveIslandWindow.WITHIN_2_HOURS,
     val dynamicTemplateAmbient: Boolean = true,
     val hasSeededDefaults: Boolean = false
 )
@@ -51,6 +54,8 @@ class UserPreferencesRepository @Inject constructor(
         val USE_24_HOUR = booleanPreferencesKey("use_24_hour")
         val DEFAULT_SNOOZE = intPreferencesKey("default_snooze_min")
         val DEFAULT_DELAY = intPreferencesKey("default_delay_min")
+        val LIVE_ISLAND_ENABLED = booleanPreferencesKey("live_island_enabled")
+        val LIVE_ISLAND_WINDOW = stringPreferencesKey("live_island_window")
         val DYNAMIC_AMBIENT = booleanPreferencesKey("dynamic_ambient")
         val SEEDED_DEFAULTS = booleanPreferencesKey("seeded_defaults")
     }
@@ -75,6 +80,10 @@ class UserPreferencesRepository @Inject constructor(
             use24HourClock = prefs[Keys.USE_24_HOUR] ?: false,
             defaultSnoozeMinutes = prefs[Keys.DEFAULT_SNOOZE] ?: 10,
             defaultQuickDelayMinutes = prefs[Keys.DEFAULT_DELAY] ?: 10,
+            liveIslandEnabled = prefs[Keys.LIVE_ISLAND_ENABLED] ?: true,
+            liveIslandWindow = prefs[Keys.LIVE_ISLAND_WINDOW]
+                ?.let { runCatching { LiveIslandWindow.valueOf(it) }.getOrNull() }
+                ?: LiveIslandWindow.WITHIN_2_HOURS,
             dynamicTemplateAmbient = prefs[Keys.DYNAMIC_AMBIENT] ?: true,
             hasSeededDefaults = prefs[Keys.SEEDED_DEFAULTS] ?: false
         )
@@ -126,6 +135,17 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setDefaultQuickDelayMinutes(minutes: Int) {
         context.dataStore.edit { it[Keys.DEFAULT_DELAY] = minutes.coerceIn(1, 120) }
+    }
+
+    suspend fun setLiveIslandEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LIVE_ISLAND_ENABLED] = enabled }
+    }
+
+    suspend fun setLiveIslandWindow(window: LiveIslandWindow) {
+        context.dataStore.edit {
+            it[Keys.LIVE_ISLAND_WINDOW] = window.name
+            it[Keys.LIVE_ISLAND_ENABLED] = window != LiveIslandWindow.OFF
+        }
     }
 
     suspend fun setDynamicTemplateAmbient(enabled: Boolean) {

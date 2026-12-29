@@ -36,6 +36,9 @@ class AlarmRingingService : Service() {
     @Inject
     lateinit var notificationHelper: NotificationHelper
 
+    @Inject
+    lateinit var liveIslandManager: LiveIslandManager
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var crescendoJob: Job? = null
@@ -58,6 +61,7 @@ class AlarmRingingService : Service() {
 
         notificationHelper.ensureChannels()
         notificationHelper.cancelNotification(payload.upcomingNotificationId)
+        liveIslandManager.clearCapsule()
 
         if (payload.entryType == EntryType.REMINDER) {
             handleReminderTrigger(payload)

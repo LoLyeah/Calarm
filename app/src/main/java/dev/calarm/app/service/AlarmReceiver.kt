@@ -22,6 +22,9 @@ class AlarmReceiver : BroadcastReceiver() {
     @Inject
     lateinit var notificationHelper: NotificationHelper
 
+    @Inject
+    lateinit var liveIslandManager: LiveIslandManager
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val payload = AlarmTriggerPayload.fromIntent(intent)
@@ -48,7 +51,19 @@ class AlarmReceiver : BroadcastReceiver() {
                 if (payload != null) {
                     notificationHelper.ensureChannels()
                     notificationHelper.postUpcomingNotification(payload)
+                    val pending = goAsync()
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        try {
+                            repository.rescheduleAll()
+                        } finally {
+                            pending.finish()
+                        }
+                    }
                 }
+            }
+
+            ACTION_DISMISS_LIVE_ISLAND -> {
+                liveIslandManager.clearCapsule()
             }
 
             ACTION_DISMISS -> {
@@ -128,6 +143,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_SNOOZE = "dev.calarm.app.action.SNOOZE"
         const val ACTION_DELAY = "dev.calarm.app.action.DELAY"
         const val ACTION_SKIP = "dev.calarm.app.action.SKIP"
+        const val ACTION_DISMISS_LIVE_ISLAND = "dev.calarm.app.action.DISMISS_LIVE_ISLAND"
         const val EXTRA_MINUTES = "calarm_extra_minutes"
     }
 }

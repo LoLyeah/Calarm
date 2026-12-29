@@ -40,6 +40,14 @@
 - **Quick Delay & Cascade Template Shift**:
   - Expressive **Delay** split-button (`+5m`, `+10m`, `+15m`, `+30m`, `+1h`, or custom) on every card, pre-ring notification, and the floating **Next Up** mini-bar.
   - **Cascade Shift**: Shift the remaining items in today's template together when your morning starts late.
+- **Live Island & OEM Status Capsule Support**:
+  - Built on **Android 16+ Live Updates** (`POST_PROMOTED_NOTIFICATIONS`, `setRequestPromotedOngoing`, `setShortCriticalText`, `Notification.ProgressStyle`, and live countdown chronometer) for cross-brand capsule integration:
+    - **Vivo / iQOO** — *Origin Island* (OriginOS 6+)
+    - **Samsung** — *Now Bar & Live Notifications* (One UI 7/8+)
+    - **Xiaomi / Redmi / POCO** — *Hyper Island / Super Island* (Android 16 Live Updates + HyperOS `miui.focus.param` payload)
+    - **OPPO / OnePlus / Realme** — *Live Alerts / Fluid Cloud* (ColorOS / OxygenOS / Realme UI)
+    - **Honor** — *Magic Capsule* (MagicOS) & **Pixel / AOSP** — *Android 16 Live Updates*
+  - Configurable visibility window (*Off*, *Pre-ring & Snooze*, *2h before*, *Always next*) plus a 1-tap **Test Capsule** preview in Settings.
 - **Liquid Glass × Material 3 Expressive UI & Custom Backdrops**:
   - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer`)**.
   - **Backdrop Studio** in Settings: choose **Material 3 Dynamic (Material You)**, **AMOLED Pure Black**, **Paper White (Light Liquid Glass)**, **5 Studio Gradients** (*Slate Mist*, *Nordic Dawn*, *Warm Dusk*, *Deep Forest*, *Oceanic*), **Template Tint**, or your own **Custom Wallpaper** with adjustable contrast scrim & automatic light/dark text polarity.

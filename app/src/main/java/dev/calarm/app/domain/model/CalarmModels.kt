@@ -103,6 +103,13 @@ enum class ThemePolarity(val displayName: String) {
     LIGHT("Light")
 }
 
+enum class LiveIslandWindow(val displayName: String, val maxMinutesAhead: Long?) {
+    OFF("Off", 0L),
+    PRE_RING_AND_SNOOZE("Pre-ring & Snooze", 30L),
+    WITHIN_2_HOURS("2h before", 120L),
+    ALWAYS_NEXT("Always next", null)
+}
+
 data class AlarmTemplate(
     val id: String = UUID.randomUUID().toString(),
     val name: String,

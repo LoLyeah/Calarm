@@ -127,7 +127,19 @@ class NotificationHelper @Inject constructor(
             builder.setFullScreenIntent(fullScreenPending, true)
         }
 
-        return builder.build()
+        val built = builder.build()
+        // Request Android 16 Live Updates promotion (Origin Island / Now Bar / Hyper Island / Live Alerts)
+        if (payload.entryType == EntryType.ALARM) {
+            built.extras.putBoolean("android.requestPromotedOngoing", true)
+            built.extras.putString("android.shortCriticalText", "Ring")
+            if (DeviceIslandDetector.detect().supportsHyperOsFocusExtras) {
+                built.extras.putString(
+                    "miui.focus.param",
+                    LiveIslandFormatter.buildHyperOsFocusJson(payload.title, subtitle, "Ring")
+                )
+            }
+        }
+        return built
     }
 
     fun postReminderNotification(payload: AlarmTriggerPayload) {

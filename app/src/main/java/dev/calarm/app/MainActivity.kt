@@ -68,6 +68,7 @@ import dev.calarm.app.domain.transfer.TemplateTransferFormat
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmScheduler
 import dev.calarm.app.service.AlarmTriggerPayload
+import dev.calarm.app.service.LiveIslandManager
 import dev.calarm.app.ui.CalarmViewModel
 import dev.calarm.app.ui.calendar.CalendarScreen
 import dev.calarm.app.ui.components.CalarmTab
@@ -106,6 +107,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var alarmScheduler: AlarmScheduler
 
+    @Inject
+    lateinit var liveIslandManager: LiveIslandManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -115,6 +119,7 @@ class MainActivity : ComponentActivity() {
             CalarmRootApp(
                 viewModel = viewModel,
                 alarmScheduler = alarmScheduler,
+                liveIslandManager = liveIslandManager,
                 onLaunchTestAlarm = ::launchTestAlarm,
                 onShareExportText = ::shareExportText,
                 onCopyClipboard = ::copyToClipboard
@@ -195,6 +200,7 @@ class MainActivity : ComponentActivity() {
 private fun CalarmRootApp(
     viewModel: CalarmViewModel,
     alarmScheduler: AlarmScheduler,
+    liveIslandManager: LiveIslandManager,
     onLaunchTestAlarm: (Boolean) -> Unit,
     onShareExportText: (filename: String, mimeType: String, content: String) -> Unit,
     onCopyClipboard: (label: String, text: String) -> Unit
@@ -395,6 +401,20 @@ private fun CalarmRootApp(
 
                             CalarmTab.SETTINGS -> SettingsScreen(
                                 state = state,
+                                deviceIslandInfo = liveIslandManager.deviceInfo,
+                                canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications(),
+                                onSetLiveIslandWindow = viewModel::setLiveIslandWindow,
+                                onTestLiveIsland = {
+                                    liveIslandManager.showTestCapsule(state.activeAccentColorArgb)
+                                    viewModel.showMessage("Posted live ${liveIslandManager.deviceInfo.featureName} preview")
+                                },
+                                onOpenLiveIslandSettings = {
+                                    runCatching {
+                                        context.startActivity(liveIslandManager.createPromotionSettingsIntent())
+                                    }.onFailure {
+                                        viewModel.showMessage("Open App Info → Notifications to allow Live Updates")
+                                    }
+                                },
                                 onSetBackgroundStyle = viewModel::setBackgroundStyle,
                                 onSetGradientPreset = viewModel::setGradientPreset,
                                 onSetThemePolarity = viewModel::setThemePolarity,

@@ -7,4 +7,6 @@
     <string name="channel_reminder_desc">Gentle template reminders and alerts</string>
     <string name="channel_upcoming_name">Upcoming Alerts</string>
     <string name="channel_upcoming_desc">Pre-ring notifications with quick Delay and Skip actions</string>
+    <string name="channel_live_capsule_name">Live Island &amp; Status Capsule</string>
+    <string name="channel_live_capsule_desc">Promoted live countdown for Origin Island, Now Bar, Hyper Island, Live Alerts, and Android 16 Live Updates</string>
 </resources>

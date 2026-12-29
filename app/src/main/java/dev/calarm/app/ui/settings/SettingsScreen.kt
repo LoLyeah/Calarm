@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SmartButton
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,7 +56,9 @@ import dev.calarm.app.BuildConfig
 import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.GradientPreset
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.ThemePolarity
+import dev.calarm.app.service.DeviceIslandInfo
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import kotlin.math.roundToInt
@@ -64,6 +67,11 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     state: CalarmUiState,
+    deviceIslandInfo: DeviceIslandInfo,
+    canPostPromotedLiveUpdates: Boolean,
+    onSetLiveIslandWindow: (LiveIslandWindow) -> Unit,
+    onTestLiveIsland: () -> Unit,
+    onOpenLiveIslandSettings: () -> Unit,
     onSetBackgroundStyle: (BackgroundStyle) -> Unit,
     onSetGradientPreset: (GradientPreset) -> Unit,
     onSetThemePolarity: (ThemePolarity) -> Unit,
@@ -299,6 +307,112 @@ fun SettingsScreen(
                         }
 
                         BackgroundStyle.PURE_BLACK, BackgroundStyle.PURE_WHITE -> Unit
+                    }
+                }
+            }
+        }
+
+        // Live Island / Origin Island / Now Bar / Hyper Island Card
+        item(key = "live_island") {
+            LiquidGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(30.dp),
+                tintAlpha = 0.58f
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.SmartButton, contentDescription = null, tint = accent)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(deviceIslandInfo.featureName, style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    deviceIslandInfo.osName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (canPostPromotedLiveUpdates) Color(0xFF1FBF92).copy(alpha = 0.18f)
+                                    else MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                                )
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (canPostPromotedLiveUpdates) "Ready" else "Allow in OS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (canPostPromotedLiveUpdates) Color(0xFF1FBF92) else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = deviceIslandInfo.setupHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = "Supports Vivo Origin Island, Samsung Now Bar, Xiaomi Hyper Island, OPPO/OnePlus/Realme Live Alerts, Honor Magic Capsule & Android 16 Live Updates.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("When to show live countdown capsule", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LiveIslandWindow.entries.forEach { window ->
+                                ToggleButton(
+                                    checked = prefs.liveIslandWindow == window,
+                                    onCheckedChange = { onSetLiveIslandWindow(window) },
+                                    colors = ToggleButtonDefaults.colors(
+                                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        checkedContainerColor = accent,
+                                        checkedContentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Text(window.displayName, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onTestLiveIsland,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Text("Test Capsule", fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenLiveIslandSettings,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text("OS Permission")
+                        }
                     }
                 }
             }
