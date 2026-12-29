@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer alarm ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E8EEFF"
+        android:strokeWidth="5.5"
+        android:pathData="M54,56m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Top calendar/alarm bells -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7DA6FF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M34,34 L41,28 M74,34 L67,28" />
+    <!-- Clock hands -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M54,43 L54,56 L64,61" />
+    <!-- Center accent dot -->
+    <path
+        android:fillColor="#7DA6FF"
+        android:pathData="M54,56m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+</vector>

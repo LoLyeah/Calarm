@@ -1,0 +1,161 @@
+package dev.calarm.app.domain.scheduler
+
+import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.AlertMode
+import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.InstanceOverride
+import dev.calarm.app.domain.model.OverrideType
+import dev.calarm.app.domain.model.ScheduleType
+import dev.calarm.app.domain.model.TemplateItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class ScheduleResolverTest {
+
+    private val zone = ZoneId.of("UTC")
+
+    @Test
+    fun `specific date template overrides weekly and daily while overlay stacks`() {
+        val monday = LocalDate.of(2026, 12, 28) // Monday
+
+        val daily = AlarmTemplate(
+            id = "daily",
+            name = "Daily Fallback",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(TemplateItem(id = "d1", templateId = "daily", title = "Daily", hour = 7, minute = 0))
+        )
+        val weekly = AlarmTemplate(
+            id = "weekly",
+            name = "Workday",
+            scheduleType = ScheduleType.WEEKLY,
+            daysOfWeek = setOf(DayOfWeek.MONDAY),
+            items = listOf(TemplateItem(id = "w1", templateId = "weekly", title = "Work", hour = 6, minute = 30))
+        )
+        val holiday = AlarmTemplate(
+            id = "holiday",
+            name = "Holiday",
+            scheduleType = ScheduleType.SPECIFIC_DATES,
+            specificDates = setOf(monday),
+            items = listOf(TemplateItem(id = "h1", templateId = "holiday", title = "Sleep In", hour = 9, minute = 30))
+        )
+        val medsOverlay = AlarmTemplate(
+            id = "meds",
+            name = "Medication",
+            scheduleType = ScheduleType.DAILY,
+            isOverlay = true,
+            items = listOf(
+                TemplateItem(
+                    id = "m1",
+                    templateId = "meds",
+                    title = "Vitamins",
+                    entryType = EntryType.REMINDER,
+                    alertMode = AlertMode.VIBRATE_ONLY,
+                    hour = 9,
+                    minute = 0
+                )
+            )
+        )
+
+        val active = ScheduleResolver.templatesActiveOn(monday, listOf(daily, weekly, holiday, medsOverlay))
+        assertEquals(setOf("holiday", "meds"), active.map { it.id }.toSet())
+
+        val resolved = ScheduleResolver.resolveForDate(monday, listOf(daily, weekly, holiday, medsOverlay), emptyList(), zone)
+        assertEquals(listOf("m1", "h1"), resolved.map { it.item.id })
+    }
+
+    @Test
+    fun `weekly overrides daily when no specific date exists`() {
+        val tuesday = LocalDate.of(2026, 12, 29) // Tuesday
+        val daily = AlarmTemplate(id = "daily", name = "Daily", scheduleType = ScheduleType.DAILY)
+        val weekly = AlarmTemplate(
+            id = "weekly",
+            name = "Workday",
+            scheduleType = ScheduleType.WEEKLY,
+            daysOfWeek = setOf(DayOfWeek.TUESDAY)
+        )
+
+        val active = ScheduleResolver.templatesActiveOn(tuesday, listOf(daily, weekly))
+        assertEquals(listOf("weekly"), active.map { it.id })
+    }
+
+    @Test
+    fun `cascade delay shifts target and all subsequent items in same template only`() {
+        val date = LocalDate.of(2026, 12, 29)
+        val tplA = AlarmTemplate(
+            id = "tplA",
+            name = "Morning Flow",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "a1", templateId = "tplA", title = "Wake", hour = 7, minute = 0),
+                TemplateItem(id = "a2", templateId = "tplA", title = "Shower", hour = 7, minute = 30),
+                TemplateItem(id = "a3", templateId = "tplA", title = "Commute", hour = 8, minute = 15)
+            )
+        )
+        val overlay = AlarmTemplate(
+            id = "ov",
+            name = "Meds",
+            scheduleType = ScheduleType.DAILY,
+            isOverlay = true,
+            items = listOf(
+                TemplateItem(id = "o1", templateId = "ov", title = "Pill", hour = 8, minute = 0)
+            )
+        )
+
+        val initial = ScheduleResolver.resolveForDate(date, listOf(tplA, overlay), emptyList(), zone)
+        val wake = initial.first { it.item.id == "a1" }
+
+        val overrides = ScheduleResolver.buildDelayOverrides(
+            targetInstance = wake,
+            allInstancesOnDate = initial,
+            existingOverrides = emptyList(),
+            addMinutes = 20,
+            cascadeTemplate = true,
+            zoneId = zone
+        )
+
+        assertEquals(setOf("a1", "a2", "a3"), overrides.map { it.templateItemId }.toSet())
+        assertFalse(overrides.any { it.templateItemId == "o1" })
+
+        val updated = ScheduleResolver.resolveForDate(date, listOf(tplA, overlay), overrides, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 29, 7, 20), updated.first { it.item.id == "a1" }.effectiveTime)
+        assertEquals(LocalDateTime.of(2026, 12, 29, 7, 50), updated.first { it.item.id == "a2" }.effectiveTime)
+        assertEquals(LocalDateTime.of(2026, 12, 29, 8, 35), updated.first { it.item.id == "a3" }.effectiveTime)
+        assertEquals(LocalDateTime.of(2026, 12, 29, 8, 0), updated.first { it.item.id == "o1" }.effectiveTime)
+    }
+
+    @Test
+    fun `skipped instance is excluded from upcoming`() {
+        val date = LocalDate.of(2026, 12, 29)
+        val tpl = AlarmTemplate(
+            id = "tpl",
+            name = "Daily",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "i1", templateId = "tpl", title = "Early", hour = 7, minute = 0),
+                TemplateItem(id = "i2", templateId = "tpl", title = "Late", hour = 8, minute = 0)
+            )
+        )
+        val skip = InstanceOverride(
+            id = "i1_$date",
+            templateItemId = "i1",
+            targetDate = date,
+            overrideType = OverrideType.SKIPPED
+        )
+
+        val next = ScheduleResolver.findNextUpcoming(
+            now = LocalDateTime.of(2026, 12, 29, 6, 30),
+            templates = listOf(tpl),
+            overrides = listOf(skip),
+            zoneId = zone
+        )
+
+        assertTrue(next != null)
+        assertEquals("i2", next!!.item.id)
+    }
+}
