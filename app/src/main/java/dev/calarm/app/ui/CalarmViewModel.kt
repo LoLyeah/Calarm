@@ -34,17 +34,25 @@ import dev.calarm.app.domain.transfer.ImportConflictStrategy
 import dev.calarm.app.domain.transfer.ImportPreview
 import dev.calarm.app.domain.transfer.TemplateTransferCodec
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
+import dev.calarm.app.domain.update.AppReleaseInfo
+import dev.calarm.app.domain.update.AppUpdateState
+import dev.calarm.app.domain.update.AppVersionComparator
 import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.AlertVibrationController
+import dev.calarm.app.service.ApkDownloadEvent
+import dev.calarm.app.service.AppUpdateManager
 import dev.calarm.app.service.NotificationHelper
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
@@ -125,7 +133,8 @@ class CalarmViewModel @Inject constructor(
     private val prefsRepo: UserPreferencesRepository,
     private val diagnosticsEngine: ReliabilityDiagnosticsEngine,
     private val notificationHelper: NotificationHelper,
-    private val vibrationController: AlertVibrationController
+    private val vibrationController: AlertVibrationController,
+    private val updateManager: AppUpdateManager
 ) : ViewModel() {
 
     private val selectedMonth = MutableStateFlow(YearMonth.now())
@@ -133,8 +142,14 @@ class CalarmViewModel @Inject constructor(
     private val pendingImport = MutableStateFlow<ImportPreview?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val systemHealth = MutableStateFlow(diagnosticsEngine.evaluate())
+    private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    private val _showUpdateDialog = MutableStateFlow(false)
+    private var updateDownloadJob: Job? = null
+    private var hasAttemptedAutoCheck = false
 
     val activeAlertState: StateFlow<ActiveAlertState?> = AlarmRingingService.activeAlertState
+    val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
     private val clockTicker = flow {
         while (true) {
@@ -540,6 +555,130 @@ class CalarmViewModel @Inject constructor(
 
     fun setDynamicTemplateAmbient(enabled: Boolean) = viewModelScope.launch {
         prefsRepo.setDynamicTemplateAmbient(enabled)
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setAutoCheckUpdates(enabled)
+    }
+
+    fun maybeAutoCheckForUpdates() {
+        if (hasAttemptedAutoCheck) return
+        val prefs = uiState.value.preferences
+        if (!prefs.autoCheckUpdates) return
+        val elapsed = System.currentTimeMillis() - prefs.lastUpdateCheckEpochMs
+        if (prefs.lastUpdateCheckEpochMs > 0L && elapsed < AppUpdateManager.AUTO_CHECK_INTERVAL_MS) {
+            return
+        }
+        hasAttemptedAutoCheck = true
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        val current = _updateState.value
+        if (current is AppUpdateState.Checking || current is AppUpdateState.Downloading) return
+
+        viewModelScope.launch {
+            if (manual) {
+                _updateState.value = AppUpdateState.Checking
+            }
+            val result = updateManager.checkForUpdate()
+            result.onSuccess { outcome ->
+                prefsRepo.setLastUpdateCheckEpochMs(outcome.checkedAtEpochMs)
+                val latest = outcome.latestRelease
+                if (outcome.isUpdateAvailable && latest != null) {
+                    _updateState.value = AppUpdateState.UpdateAvailable(
+                        currentVersion = outcome.currentVersion,
+                        release = latest
+                    )
+                    val dismissedTag = uiState.value.preferences.dismissedUpdateTag
+                    if (manual || !latest.tagName.equals(dismissedTag, ignoreCase = true)) {
+                        _showUpdateDialog.value = true
+                    }
+                } else {
+                    _updateState.value = AppUpdateState.UpToDate(
+                        currentVersion = outcome.currentVersion,
+                        latestRelease = latest,
+                        checkedAtEpochMs = outcome.checkedAtEpochMs
+                    )
+                    if (manual) {
+                        val cleanVer = AppVersionComparator.normalize(outcome.currentVersion)
+                        showMessage("Calarm v$cleanVer is up to date")
+                    }
+                }
+            }.onFailure { err ->
+                if (manual) {
+                    val detail = err.message?.takeIf { it.isNotBlank() } ?: "Check your internet connection"
+                    _updateState.value = AppUpdateState.Error(detail)
+                    showMessage("Update check failed: $detail")
+                }
+            }
+        }
+    }
+
+    fun downloadUpdate(release: AppReleaseInfo) {
+        updateDownloadJob?.cancel()
+        _showUpdateDialog.value = true
+        _updateState.value = AppUpdateState.Downloading(
+            release = release,
+            progress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes
+        )
+        updateDownloadJob = viewModelScope.launch {
+            updateManager.downloadApk(release)
+                .catch { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() } ?: "Download failed"
+                    _updateState.value = AppUpdateState.Error(msg)
+                    _showUpdateDialog.value = false
+                    showMessage("Update download failed: $msg")
+                }
+                .collect { event ->
+                    when (event) {
+                        is ApkDownloadEvent.Progress -> {
+                            _updateState.value = AppUpdateState.Downloading(
+                                release = release,
+                                progress = event.fraction,
+                                downloadedBytes = event.downloadedBytes,
+                                totalBytes = event.totalBytes
+                            )
+                        }
+                        is ApkDownloadEvent.Completed -> {
+                            _updateState.value = AppUpdateState.ReadyToInstall(
+                                release = release,
+                                apkPath = event.apkFile.absolutePath
+                            )
+                            _showUpdateDialog.value = true
+                        }
+                    }
+                }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        val current = _updateState.value
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        if (current is AppUpdateState.Downloading) {
+            _updateState.value = AppUpdateState.UpdateAvailable(
+                currentVersion = dev.calarm.app.BuildConfig.VERSION_NAME,
+                release = current.release
+            )
+        }
+        _showUpdateDialog.value = false
+    }
+
+    fun openUpdateDialog() {
+        _showUpdateDialog.value = true
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun skipUpdateVersion(tagName: String) = viewModelScope.launch {
+        prefsRepo.setDismissedUpdateTag(tagName)
+        _showUpdateDialog.value = false
+        showMessage("Skipped $tagName — you can still update anytime in Settings")
     }
 
     fun clearStatusMessage() {

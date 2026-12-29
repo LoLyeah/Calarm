@@ -54,6 +54,9 @@
   - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer`)**.
   - **Backdrop Studio** in Settings: choose **Material 3 Dynamic (Material You)**, **AMOLED Pure Black**, **Paper White (Light Liquid Glass)**, **5 Studio Gradients** (*Slate Mist*, *Nordic Dawn*, *Warm Dusk*, *Deep Forest*, *Oceanic*), **Template Tint**, or your own **Custom Wallpaper** with adjustable contrast scrim & automatic light/dark text polarity.
   - Configurable blur quality (*Liquid Glass*, *Soft Blur*, *Solid Material*).
+- **Built-In GitHub Update Checker**:
+  - Checks [GitHub Releases](https://github.com/LoLyeah/Calarm/releases) directly over HTTPS with zero tracking or third-party update SDKs.
+  - Optional daily auto-check on launch, manual **Check Now** in Settings, release notes preview, skip-version option, and in-app APK download with progress bar & 1-tap system install.
 
 ## Building from Source
 Requirements: **JDK 17** and **Android SDK (API 37)**.

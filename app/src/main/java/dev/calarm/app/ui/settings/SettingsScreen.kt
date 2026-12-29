@@ -32,25 +32,31 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartButton
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -93,12 +99,18 @@ import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.domain.update.AppReleaseInfo
+import dev.calarm.app.domain.update.AppUpdateState
 import dev.calarm.app.service.DeviceIslandInfo
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.VariableVibrationDesigner
+import dev.calarm.app.ui.components.formatByteSize
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import dev.calarm.app.ui.theme.LocalBottomChromePadding
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
@@ -131,6 +143,13 @@ fun SettingsScreen(
     onSetBlurQuality: (BlurQuality) -> Unit,
     onSet24HourClock: (Boolean) -> Unit,
     onSetDefaultDelay: (Int) -> Unit,
+    updateState: AppUpdateState,
+    onSetAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (AppReleaseInfo) -> Unit,
+    onInstallUpdate: (String) -> Unit,
+    onOpenUpdateDetails: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val prefs = state.preferences
@@ -1274,6 +1293,279 @@ fun SettingsScreen(
                                         Text("+${mins}m")
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "app_updates") {
+                val badgeBg: Color
+                val badgeFg: Color
+                val badgeLabel: String
+                when (updateState) {
+                    is AppUpdateState.Checking -> {
+                        badgeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
+                        badgeLabel = "Checking…"
+                    }
+                    is AppUpdateState.UpdateAvailable -> {
+                        badgeBg = accent.copy(alpha = 0.18f)
+                        badgeFg = adaptedAccent
+                        badgeLabel = "v${updateState.release.versionName} New"
+                    }
+                    is AppUpdateState.Downloading -> {
+                        badgeBg = accent.copy(alpha = 0.18f)
+                        badgeFg = adaptedAccent
+                        badgeLabel = "${(updateState.progress * 100f).roundToInt()}%"
+                    }
+                    is AppUpdateState.ReadyToInstall -> {
+                        badgeBg = semanticColors.statusSuccessContainer
+                        badgeFg = semanticColors.statusSuccess
+                        badgeLabel = "Ready"
+                    }
+                    is AppUpdateState.UpToDate -> {
+                        badgeBg = semanticColors.statusSuccessContainer
+                        badgeFg = semanticColors.statusSuccess
+                        badgeLabel = "Up to date"
+                    }
+                    is AppUpdateState.Error -> {
+                        badgeBg = semanticColors.statusWarningContainer
+                        badgeFg = semanticColors.statusWarning
+                        badgeLabel = "Retry"
+                    }
+                    AppUpdateState.Idle -> {
+                        badgeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
+                        badgeLabel = "v${BuildConfig.VERSION_NAME}"
+                    }
+                }
+
+                val lastCheckedLabel = remember(prefs.lastUpdateCheckEpochMs) {
+                    if (prefs.lastUpdateCheckEpochMs <= 0L) {
+                        "Checks GitHub Releases (LoLyeah/Calarm)"
+                    } else {
+                        val dt = Instant.ofEpochMilli(prefs.lastUpdateCheckEpochMs)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDateTime()
+                        "Last checked ${dt.format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))}"
+                    }
+                }
+
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(30.dp),
+                    tintAlpha = 0.58f,
+                    accentRimColor = if (updateState is AppUpdateState.UpdateAvailable || updateState is AppUpdateState.ReadyToInstall) {
+                        accent
+                    } else {
+                        null
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = adaptedAccent)
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text("App Updates", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        text = lastCheckedLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(badgeBg)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeFg
+                                )
+                            }
+                        }
+
+                        SettingsSwitchRow(
+                            title = "Auto-check on launch",
+                            subtitle = "Quietly check GitHub Releases once a day (no tracking)",
+                            checked = prefs.autoCheckUpdates,
+                            accent = accent,
+                            onAccent = onAccent,
+                            onCheckedChange = onSetAutoCheckUpdates
+                        )
+
+                        when (updateState) {
+                            is AppUpdateState.UpdateAvailable -> {
+                                val rel = updateState.release
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(accent.copy(alpha = 0.12f))
+                                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                                        .clickable { onOpenUpdateDetails() }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Calarm v${rel.versionName} available",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (rel.apkSizeBytes > 0L) {
+                                            Text(
+                                                text = formatByteSize(rel.apkSizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (rel.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = rel.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (rel.apkDownloadUrl != null) onDownloadUpdate(rel)
+                                            else onOpenUpdateDetails()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = accent,
+                                            contentColor = onAccent
+                                        )
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Download & Install", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            is AppUpdateState.Downloading -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Downloading v${updateState.release.versionName}…",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (updateState.totalBytes > 0L) {
+                                        LinearWavyProgressIndicator(
+                                            progress = { updateState.progress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            color = accent
+                                        )
+                                    } else {
+                                        LinearWavyProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            color = accent
+                                        )
+                                    }
+                                }
+                            }
+
+                            is AppUpdateState.ReadyToInstall -> {
+                                Button(
+                                    onClick = { onInstallUpdate(updateState.apkPath) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = semanticColors.statusSuccess,
+                                        contentColor = semanticColors.statusSuccess.accessibleInkColor()
+                                    )
+                                ) {
+                                    Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Install v${updateState.release.versionName}", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            is AppUpdateState.Error -> {
+                                Text(
+                                    text = updateState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semanticColors.statusWarning
+                                )
+                            }
+
+                            else -> Unit
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onCheckForUpdates,
+                                enabled = updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                if (updateState is AppUpdateState.Checking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Checking…", fontWeight = FontWeight.SemiBold)
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Check Now", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenReleasesPage,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Releases")
                             }
                         }
                     }

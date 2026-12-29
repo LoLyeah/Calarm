@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -42,7 +43,10 @@ data class UserPreferences(
     val dynamicTemplateAmbient: Boolean = true,
     val hasSeededDefaults: Boolean = false,
     val prioritySettings: PrioritySettings = PrioritySettings(),
-    val savedAlarmStreamVolume: Int = -1
+    val savedAlarmStreamVolume: Int = -1,
+    val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckEpochMs: Long = 0L,
+    val dismissedUpdateTag: String? = null
 )
 
 @Singleton
@@ -72,6 +76,9 @@ class UserPreferencesRepository @Inject constructor(
         val SEEDED_DEFAULTS = booleanPreferencesKey("seeded_defaults")
         val PRIORITY_SETTINGS_JSON = stringPreferencesKey("priority_settings_json")
         val SAVED_ALARM_STREAM_VOLUME = intPreferencesKey("saved_alarm_stream_vol")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -101,7 +108,10 @@ class UserPreferencesRepository @Inject constructor(
             dynamicTemplateAmbient = prefs[Keys.DYNAMIC_AMBIENT] ?: true,
             hasSeededDefaults = prefs[Keys.SEEDED_DEFAULTS] ?: false,
             prioritySettings = decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON]),
-            savedAlarmStreamVolume = prefs[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1
+            savedAlarmStreamVolume = prefs[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckEpochMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -207,5 +217,23 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun markDefaultsSeeded() {
         context.dataStore.edit { it[Keys.SEEDED_DEFAULTS] = true }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = epochMs }
+    }
+
+    suspend fun setDismissedUpdateTag(tag: String?) {
+        context.dataStore.edit { prefs ->
+            if (tag.isNullOrBlank()) {
+                prefs.remove(Keys.DISMISSED_UPDATE_TAG)
+            } else {
+                prefs[Keys.DISMISSED_UPDATE_TAG] = tag
+            }
+        }
     }
 }

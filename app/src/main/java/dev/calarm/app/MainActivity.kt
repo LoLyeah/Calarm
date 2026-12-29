@@ -81,10 +81,12 @@ import dev.calarm.app.domain.transfer.TemplateTransferFormat
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.AlertVibrationController
+import dev.calarm.app.service.AppUpdateManager
 import dev.calarm.app.service.LiveIslandManager
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.CalarmViewModel
 import dev.calarm.app.ui.calendar.CalendarScreen
+import dev.calarm.app.ui.components.AppUpdateDialog
 import dev.calarm.app.ui.components.CalarmNavigationRail
 import dev.calarm.app.ui.components.CalarmTab
 import dev.calarm.app.ui.components.FloatingGlassNavBar
@@ -130,6 +132,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var vibrationController: AlertVibrationController
 
+    @Inject
+    lateinit var updateManager: AppUpdateManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -141,6 +146,7 @@ class MainActivity : ComponentActivity() {
                 liveIslandManager = liveIslandManager,
                 diagnosticsEngine = diagnosticsEngine,
                 vibrationController = vibrationController,
+                updateManager = updateManager,
                 onShareExportText = ::shareExportText,
                 onCopyClipboard = ::copyToClipboard
             )
@@ -196,6 +202,7 @@ private fun CalarmRootApp(
     liveIslandManager: LiveIslandManager,
     diagnosticsEngine: ReliabilityDiagnosticsEngine,
     vibrationController: AlertVibrationController,
+    updateManager: AppUpdateManager,
     onShareExportText: (filename: String, mimeType: String, content: String) -> Unit,
     onCopyClipboard: (label: String, text: String) -> Unit
 ) {
@@ -208,9 +215,13 @@ private fun CalarmRootApp(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val activeAlertState by viewModel.activeAlertState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val prefs = state.preferences
     val hazeState = rememberHazeState()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    var pendingInstallApkPath by remember { mutableStateOf<String?>(null) }
 
     var selectedTab by remember { mutableStateOf(CalarmTab.TODAY) }
     var editingTemplate by remember { mutableStateOf<Pair<Boolean, AlarmTemplate?>>(false to null) }
@@ -276,6 +287,46 @@ private fun CalarmRootApp(
                     viewModel.showMessage("Could not load selected wallpaper")
                 }
             }
+        }
+    }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val pendingPath = pendingInstallApkPath
+        pendingInstallApkPath = null
+        if (pendingPath != null && updateManager.canRequestPackageInstalls()) {
+            val file = File(pendingPath)
+            if (file.exists()) {
+                runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
+                    .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
+            }
+        }
+    }
+
+    val handleOpenUrl: (String) -> Unit = { url ->
+        runCatching { context.startActivity(updateManager.createOpenUrlIntent(url)) }
+            .onFailure { viewModel.showMessage("Could not open link in browser") }
+    }
+
+    val handleInstallApk: (String) -> Unit = { apkPath ->
+        val file = File(apkPath)
+        if (!file.exists()) {
+            viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
+        } else if (updateManager.canRequestPackageInstalls()) {
+            runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
+                .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
+        } else {
+            pendingInstallApkPath = apkPath
+            viewModel.showMessage("Allow Calarm to install updates, then return")
+            runCatching { unknownSourcesLauncher.launch(updateManager.createUnknownSourcesIntent()) }
+                .onFailure { viewModel.showMessage("Open Settings -> Install unknown apps for Calarm") }
+        }
+    }
+
+    LaunchedEffect(state.isLoaded) {
+        if (state.isLoaded) {
+            viewModel.maybeAutoCheckForUpdates()
         }
     }
 
@@ -537,7 +588,14 @@ private fun CalarmRootApp(
                                         onSetWallpaperUseLightText = viewModel::setWallpaperUseLightText,
                                         onSetBlurQuality = viewModel::setBlurQuality,
                                         onSet24HourClock = viewModel::setUse24HourClock,
-                                        onSetDefaultDelay = viewModel::setDefaultQuickDelayMinutes
+                                        onSetDefaultDelay = viewModel::setDefaultQuickDelayMinutes,
+                                        updateState = updateState,
+                                        onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                                        onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                                        onDownloadUpdate = viewModel::downloadUpdate,
+                                        onInstallUpdate = handleInstallApk,
+                                        onOpenUpdateDetails = viewModel::openUpdateDialog,
+                                        onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) }
                                     )
                                 }
                             }
@@ -741,6 +799,18 @@ private fun CalarmRootApp(
                 onConfirm = { strategy, applyDefaults ->
                     viewModel.confirmImport(strategy, applyDefaults)
                 }
+            )
+        }
+
+        if (showUpdateDialog) {
+            AppUpdateDialog(
+                updateState = updateState,
+                onDownload = viewModel::downloadUpdate,
+                onCancelDownload = viewModel::cancelUpdateDownload,
+                onInstallApk = handleInstallApk,
+                onOpenReleasePage = handleOpenUrl,
+                onSkipVersion = viewModel::skipUpdateVersion,
+                onDismiss = viewModel::dismissUpdateDialog
             )
         }
     }
