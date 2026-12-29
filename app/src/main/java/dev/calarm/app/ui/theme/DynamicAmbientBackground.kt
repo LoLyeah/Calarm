@@ -25,11 +25,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/**
- * Clean, user-selectable backdrop canvas rendered behind Calarm's Liquid Glass surfaces.
- * Supports Material 3 Dynamic surfaces, AMOLED Pure Black, Crisp Paper White,
- * architectural studio gradients, subtle template tonal washes, and custom user wallpapers.
- */
+private object WallpaperBitmapCache {
+    private var cachedKey: Pair<String, Long>? = null
+    private var cachedBitmap: ImageBitmap? = null
+
+    @Synchronized
+    fun get(path: String, lastModified: Long): ImageBitmap? =
+        if (cachedKey == (path to lastModified)) cachedBitmap else null
+
+    @Synchronized
+    fun put(path: String, lastModified: Long, bitmap: ImageBitmap) {
+        cachedKey = path to lastModified
+        cachedBitmap = bitmap
+    }
+
+    @Synchronized
+    fun clear() {
+        cachedKey = null
+        cachedBitmap = null
+    }
+}
+
 @Composable
 fun DynamicAmbientBackground(
     accentColor: Color,
@@ -38,16 +54,18 @@ fun DynamicAmbientBackground(
     gradientPreset: GradientPreset = GradientPreset.SLATE_MIST,
     customWallpaperPath: String? = null,
     wallpaperDimAlpha: Float = 0.35f,
+    minScrimAlpha: Float = 0f,
     intensity: Float = 1f
 ) {
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
     val surfaceColor = MaterialTheme.colorScheme.background
     val surfaceVariant = MaterialTheme.colorScheme.surfaceContainerLow
     val primaryColor = MaterialTheme.colorScheme.primary
 
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) spring(stiffness = Spring.StiffnessHigh) else spring(stiffness = Spring.StiffnessLow),
         label = "backdropAccent"
     )
 
@@ -105,7 +123,7 @@ fun DynamicAmbientBackground(
         }
 
         BackgroundStyle.TEMPLATE_TONAL -> {
-            val base = if (isLight) Color(0xFFF6F8FC) else Color(0xFF0C1018)
+            val base = if (isLight) Color(0xFFF5F7FB) else Color(0xFF0C1018)
             val top = lerp(base, animatedAccent, (if (isLight) 0.16f else 0.24f) * intensity.coerceAtMost(1.2f))
             val mid = lerp(base, animatedAccent, (if (isLight) 0.06f else 0.10f) * intensity.coerceAtMost(1.2f))
             Box(
@@ -122,12 +140,22 @@ fun DynamicAmbientBackground(
         BackgroundStyle.CUSTOM_WALLPAPER -> {
             val wallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, customWallpaperPath) {
                 value = if (customWallpaperPath.isNullOrBlank()) {
+                    WallpaperBitmapCache.clear()
                     null
                 } else {
                     withContext(Dispatchers.IO) {
                         runCatching {
                             val file = File(customWallpaperPath)
-                            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                            if (!file.exists()) {
+                                WallpaperBitmapCache.clear()
+                                null
+                            } else {
+                                val modTime = file.lastModified()
+                                WallpaperBitmapCache.get(file.absolutePath, modTime)
+                                    ?: BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.also {
+                                        WallpaperBitmapCache.put(file.absolutePath, modTime, it)
+                                    }
+                            }
                         }.getOrNull()
                     }
                 }
@@ -145,15 +173,14 @@ fun DynamicAmbientBackground(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Clean contrast scrim ensuring text & glass legibility
                     val scrimBase = if (isLight) Color.White else Color.Black
+                    val effectiveScrim = maxOf(wallpaperDimAlpha, minScrimAlpha).coerceIn(0f, 0.90f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(scrimBase.copy(alpha = wallpaperDimAlpha.coerceIn(0f, 0.85f)))
+                            .background(scrimBase.copy(alpha = effectiveScrim))
                     )
                 } else {
-                    // Graceful fallback before user picks an image
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
