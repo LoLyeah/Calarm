@@ -153,11 +153,16 @@ fun TemplateEditorScreen(
     }
     var daysOfWeek by remember(initialTemplate) { mutableStateOf(initialDays) }
     var intervalDays by remember(initialTemplate) { mutableIntStateOf(initialTemplate?.intervalDays ?: 1) }
-    var specificDates by remember(initialTemplate) {
-        mutableStateOf(initialTemplate?.specificDates ?: emptySet())
+    val initialSpecificDates: Set<LocalDate> = remember(initialTemplate) {
+        initialTemplate?.specificDates ?: emptySet<LocalDate>()
     }
+    val initialItems: List<TemplateItem> = remember(initialTemplate) {
+        initialTemplate?.items ?: emptyList<TemplateItem>()
+    }
+
+    var specificDates by remember(initialTemplate) { mutableStateOf(initialSpecificDates) }
     var isOverlay by remember(initialTemplate) { mutableStateOf(initialTemplate?.isOverlay ?: false) }
-    var items by remember(initialTemplate) { mutableStateOf(initialTemplate?.items ?: emptyList()) }
+    var items by remember(initialTemplate) { mutableStateOf(initialItems) }
 
     var editingItem by remember { mutableStateOf<TemplateItem?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -170,9 +175,9 @@ fun TemplateEditorScreen(
         scheduleType != (initialTemplate?.scheduleType ?: ScheduleType.WEEKLY) ||
         daysOfWeek != initialDays ||
         intervalDays != (initialTemplate?.intervalDays ?: 1) ||
-        specificDates != (initialTemplate?.specificDates ?: emptySet()) ||
+        specificDates != initialSpecificDates ||
         isOverlay != (initialTemplate?.isOverlay ?: false) ||
-        items != (initialTemplate?.items ?: emptyList())
+        items != initialItems
 
     fun buildTemplateToSave(): AlarmTemplate = AlarmTemplate(
         id = templateId,
