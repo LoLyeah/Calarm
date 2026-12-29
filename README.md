@@ -1,10 +1,18 @@
-# Calarm
+<p align="center">
+  <img src="docs/logo.png" alt="Calarm Logo" width="120" />
+</p>
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-6B8AFF.svg)](LICENSE)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF.svg)](https://kotlinlang.org)
-[![Android CI](https://github.com/LoLyeah/Calarm/actions/workflows/android.yml/badge.svg)](https://github.com/LoLyeah/Calarm/actions/workflows/android.yml)
+<h1 align="center">Calarm</h1>
 
-**Calarm** is a free, open-source (**GPL-3.0**) Kotlin Android alarm & reminder app built around **reusable Day Templates**, **JSON & XML import/export**, **vibrate-only alerts**, **quick delay / cascade shifting**, and a **BitChord-inspired Liquid Glass + Material 3 Expressive** interface.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-6B8AFF.svg" alt="License: GPL v3" /></a>
+  <a href="https://kotlinlang.org"><img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF.svg" alt="Kotlin" /></a>
+  <a href="https://github.com/LoLyeah/Calarm/actions/workflows/android.yml"><img src="https://github.com/LoLyeah/Calarm/actions/workflows/android.yml/badge.svg" alt="Android CI" /></a>
+</p>
+
+<p align="center">
+  <strong>Calarm</strong> is a free, open-source (<strong>GPL-3.0</strong>) Kotlin Android alarm &amp; reminder app built around <strong>reusable Day Templates</strong>, <strong>JSON &amp; XML import/export</strong>, <strong>vibrate-only alerts</strong>, <strong>quick delay / cascade shifting</strong>, and a <strong>BitChord-inspired Liquid Glass + Material 3 Expressive</strong> interface.
+</p>
 
 ## Screenshots
 
