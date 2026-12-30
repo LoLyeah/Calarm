@@ -4,13 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,7 +28,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -39,7 +37,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,14 +46,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.transfer.ImportConflictStrategy
 import dev.calarm.app.domain.transfer.ImportPreview
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
+import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.theme.LocalCalarmColors
+import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.accessibleInkColor
+import dev.calarm.app.ui.theme.adaptForTextOnSurface
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,45 +95,35 @@ fun ExportTemplatesSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Choose JSON or XML to save, share with friends, or back up your day templates.",
+                    text = title,
+                    style = MaterialTheme.typography.headlineMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Choose JSON or XML to save, share with friends, or back up your day templates.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TemplateTransferFormat.entries.forEach { fmt ->
-                    val selected = format == fmt
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (selected) accent.copy(alpha = 0.20f)
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-                            )
-                            .border(
-                                1.dp,
-                                if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-                                RoundedCornerShape(18.dp)
-                            )
-                            .clickable { format = fmt }
-                            .padding(vertical = 14.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = fmt.displayName,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+            ExpressiveConnectedButtonGroup(
+                options = TemplateTransferFormat.entries,
+                selectedOption = format,
+                onSelect = { format = it },
+                accentColor = accent,
+                onAccentColor = onAccent,
+                minHeight = 48.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            ) { fmt, isSelected ->
+                Text(
+                    text = fmt.displayName,
+                    style = if (isSelected) {
+                        MaterialTheme.typography.labelLargeEmphasized
+                    } else {
+                        MaterialTheme.typography.labelLarge
                     }
-                }
+                )
             }
 
             Row(
@@ -150,7 +139,7 @@ fun ExportTemplatesSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Include global priority defaults",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -183,7 +172,7 @@ fun ExportTemplatesSheet(
             ) {
                 Icon(Icons.Rounded.SaveAlt, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Save to Device", fontWeight = FontWeight.Bold)
+                Text("Save to Device", style = MaterialTheme.typography.titleMediumEmphasized)
             }
 
             Row(
@@ -202,7 +191,7 @@ fun ExportTemplatesSheet(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Share")
+                    Text("Share", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
                 OutlinedButton(
@@ -217,7 +206,7 @@ fun ExportTemplatesSheet(
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Copy")
+                    Text("Copy", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             }
         }
@@ -253,9 +242,13 @@ fun ImportTemplatesSheet(
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Import Templates", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Open any .calarm.json or .calarm.xml file, or paste raw JSON / XML below.",
+                text = "Import Templates",
+                style = MaterialTheme.typography.headlineMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Open any .calarm.json or .calarm.xml file, or paste raw JSON / XML below.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -273,7 +266,7 @@ fun ImportTemplatesSheet(
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Browse JSON / XML File", fontWeight = FontWeight.Bold)
+                Text("Browse JSON / XML File", style = MaterialTheme.typography.titleMediumEmphasized)
             }
 
             OutlinedTextField(
@@ -296,7 +289,7 @@ fun ImportTemplatesSheet(
                     .height(48.dp),
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Text("Preview Pasted Template")
+                Text("Preview Pasted Template", style = MaterialTheme.typography.labelLargeEmphasized)
             }
         }
     }
@@ -309,7 +302,9 @@ fun ImportPreviewDialog(
     onConfirm: (ImportConflictStrategy, applyPriorityDefaults: Boolean) -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
+    val isLight = LocalIsLightTheme.current
     val accent = MaterialTheme.colorScheme.primary
+    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
     val onAccent = accent.accessibleInkColor()
     var strategy by remember { mutableStateOf(ImportConflictStrategy.IMPORT_AS_COPY) }
     var applyPriorityDefaults by remember(preview) { mutableStateOf(preview.priorityDefaults != null) }
@@ -319,8 +314,12 @@ fun ImportPreviewDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(28.dp),
         title = {
-            Text("Import ${preview.templates.size} Template${if (preview.templates.size == 1) "" else "s"}")
+            Text(
+                text = "Import ${preview.templates.size} Template${if (preview.templates.size == 1) "" else "s"}",
+                style = MaterialTheme.typography.headlineSmallEmphasized
+            )
         },
         text = {
             Column(
@@ -334,8 +333,8 @@ fun ImportPreviewDialog(
                             append(" · Priority defaults included")
                         }
                     },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.labelMediumEmphasized,
+                    color = adaptedAccent
                 )
 
                 if (preview.priorityDefaults != null) {
@@ -352,7 +351,7 @@ fun ImportPreviewDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Apply imported priority defaults",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
@@ -384,7 +383,7 @@ fun ImportPreviewDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(tpl.name, style = MaterialTheme.typography.titleMedium)
+                            Text(tpl.name, style = MaterialTheme.typography.titleMediumEmphasized)
                             Text(
                                 "${tpl.items.size} items · ${tpl.scheduleType.name.lowercase()}",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -409,7 +408,7 @@ fun ImportPreviewDialog(
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
-                            Icons.Rounded.WarningAmber,
+                            imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
                             tint = semanticColors.statusWarning,
                             modifier = Modifier.size(18.dp)
@@ -423,26 +422,45 @@ fun ImportPreviewDialog(
                     }
                 }
 
-                Text("If a template name already exists:", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = strategy == ImportConflictStrategy.IMPORT_AS_COPY,
-                        onClick = { strategy = ImportConflictStrategy.IMPORT_AS_COPY },
-                        label = { Text("Keep Both") },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    )
-                    FilterChip(
-                        selected = strategy == ImportConflictStrategy.REPLACE_EXISTING,
-                        onClick = { strategy = ImportConflictStrategy.REPLACE_EXISTING },
-                        label = { Text("Replace") },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                Text(
+                    text = "If a template name already exists:",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                ExpressiveConnectedButtonGroup(
+                    options = listOf(
+                        ImportConflictStrategy.IMPORT_AS_COPY,
+                        ImportConflictStrategy.REPLACE_EXISTING
+                    ),
+                    selectedOption = strategy,
+                    onSelect = { strategy = it },
+                    accentColor = accent,
+                    onAccentColor = onAccent,
+                    minHeight = 44.dp,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                ) { option, isSelected ->
+                    val label = when (option) {
+                        ImportConflictStrategy.IMPORT_AS_COPY -> "Keep Both"
+                        ImportConflictStrategy.REPLACE_EXISTING -> "Replace"
+                    }
+                    Text(
+                        text = label,
+                        style = if (isSelected) {
+                            MaterialTheme.typography.labelMediumEmphasized
+                        } else {
+                            MaterialTheme.typography.labelMedium
+                        }
                     )
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(strategy, applyPriorityDefaults) }) {
-                Text("Import", fontWeight = FontWeight.Bold)
+            Button(
+                onClick = { onConfirm(strategy, applyPriorityDefaults) },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
+            ) {
+                Text("Import", style = MaterialTheme.typography.labelLargeEmphasized)
             }
         },
         dismissButton = {

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -65,8 +66,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.model.AlertMode
@@ -78,12 +79,18 @@ import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.CompactTimeSelector
+import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.PreReminderSelector
+import dev.calarm.app.ui.components.PriorityBadge
 import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.VariableVibrationDesigner
 import dev.calarm.app.ui.theme.LocalCalarmColors
+import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
+import dev.calarm.app.ui.theme.adaptForTextOnSurface
+import dev.calarm.app.ui.theme.calarmDefaultSpatialSpec
+import dev.calarm.app.ui.theme.calarmFastEffectsSpec
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -125,6 +132,7 @@ fun QuickScheduleSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semanticColors = LocalCalarmColors.current
+    val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
@@ -187,6 +195,7 @@ fun QuickScheduleSheet(
     }
 
     val tierColors = semanticColors.forTier(selectedTier)
+    val adaptedTierAccent = tierColors.accent.adaptForTextOnSurface(isLight)
     val effectiveDate = remember(destination, pickedDate, hour, minute, today) {
         when (destination) {
             QuickDestination.TODAY -> {
@@ -230,6 +239,17 @@ fun QuickScheduleSheet(
         state.systemHealth.issuesFor(selectedTier)
     }
 
+    val destinationOptions = remember(userTemplates.isNotEmpty()) {
+        buildList {
+            add(QuickDestination.TODAY)
+            add(QuickDestination.TOMORROW)
+            add(QuickDestination.PICK_DATE)
+            if (userTemplates.isNotEmpty()) {
+                add(QuickDestination.TEMPLATE)
+            }
+        }
+    }
+
     fun applyQuickOffset(addMinutes: Long) {
         val dt = LocalDateTime.now().plusMinutes(addMinutes)
         hour = dt.hour
@@ -262,11 +282,18 @@ fun QuickScheduleSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item(key = "sheet_header") {
-                    Text(
-                        text = "Quick Schedule",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Quick Schedule",
+                            style = MaterialTheme.typography.headlineMediumEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        PriorityBadge(tier = selectedTier, compact = true)
+                    }
                 }
 
                 item(key = "title_input") {
@@ -288,15 +315,19 @@ fun QuickScheduleSheet(
 
                         AnimatedVisibility(
                             visible = title.isBlank(),
-                            enter = if (reducedMotion) EnterTransition.None else expandVertically() + fadeIn(),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically() + fadeOut()
+                            enter = if (reducedMotion) EnterTransition.None else expandVertically(
+                                animationSpec = calarmDefaultSpatialSpec()
+                            ) + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
+                                animationSpec = calarmDefaultSpatialSpec()
+                            ) + fadeOut(calarmFastEffectsSpec())
                         ) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(quickSuggestions) { suggestion ->
                                     FilterChip(
                                         selected = false,
                                         onClick = { title = suggestion },
-                                        label = { Text(suggestion) },
+                                        label = { Text(suggestion, style = MaterialTheme.typography.labelMedium) },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     )
                                 }
@@ -322,39 +353,28 @@ fun QuickScheduleSheet(
                         )
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { applyQuickOffset(15L) },
-                                    label = { Text("+15m") },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
+                            listOf(
+                                15L to "+15m",
+                                30L to "+30m",
+                                60L to "+1h",
+                                120L to "+2h"
+                            ).forEach { (mins, label) ->
+                                item(key = "offset_$mins") {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { applyQuickOffset(mins) },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                                color = adaptedTierAccent
+                                            )
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    )
+                                }
                             }
-                            item {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { applyQuickOffset(30L) },
-                                    label = { Text("+30m") },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { applyQuickOffset(60L) },
-                                    label = { Text("+1h") },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { applyQuickOffset(120L) },
-                                    label = { Text("+2h") },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
-                            }
-                            item {
+                            item(key = "offset_tomorrow_8am") {
                                 FilterChip(
                                     selected = false,
                                     onClick = {
@@ -366,7 +386,13 @@ fun QuickScheduleSheet(
                                             pickedDate = today.plusDays(1)
                                         }
                                     },
-                                    label = { Text("Tomorrow 8 AM") },
+                                    label = {
+                                        Text(
+                                            text = "Tomorrow 8 AM",
+                                            style = MaterialTheme.typography.labelMediumEmphasized,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 )
                             }
@@ -378,7 +404,7 @@ fun QuickScheduleSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "Priority Tier",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         PriorityTierSelector(
@@ -392,6 +418,11 @@ fun QuickScheduleSheet(
                                     selectedPreMinutes = nextProfile.preReminders.leadMinutes
                                     liveCountdownEnabled = nextProfile.preReminders.enableLiveCountdown
                                 }
+                                customAlertMode = null
+                                customVibration = null
+                                customVibrationProfile = null
+                                customSnoozeMin = null
+                                customVeryHighDismissal = null
                             }
                         )
                     }
@@ -435,78 +466,93 @@ fun QuickScheduleSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "When & Where",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            FilterChip(
-                                selected = destination == QuickDestination.TODAY,
-                                onClick = {
-                                    destination = QuickDestination.TODAY
-                                    pickedDate = today
+                        ExpressiveConnectedButtonGroup(
+                            options = destinationOptions,
+                            selectedOption = destination,
+                            onSelect = { nextDest ->
+                                when (nextDest) {
+                                    QuickDestination.TODAY -> {
+                                        destination = QuickDestination.TODAY
+                                        pickedDate = today
+                                    }
+                                    QuickDestination.TOMORROW -> {
+                                        destination = QuickDestination.TOMORROW
+                                        pickedDate = today.plusDays(1)
+                                    }
+                                    QuickDestination.PICK_DATE -> {
+                                        showDatePicker = true
+                                    }
+                                    QuickDestination.TEMPLATE -> {
+                                        destination = QuickDestination.TEMPLATE
+                                    }
+                                }
+                            },
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent,
+                            minHeight = 46.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) { opt, isSelected ->
+                            val label = when (opt) {
+                                QuickDestination.TODAY -> "Today"
+                                QuickDestination.TOMORROW -> "Tomorrow"
+                                QuickDestination.PICK_DATE -> if (destination == QuickDestination.PICK_DATE) {
+                                    pickedDate.format(DateTimeFormatter.ofPattern("MMM d"))
+                                } else {
+                                    "Date"
+                                }
+                                QuickDestination.TEMPLATE -> "Template"
+                            }
+                            if (opt == QuickDestination.PICK_DATE && destinationOptions.size <= 3) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CalendarToday,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Text(
+                                text = label,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelMedium
                                 },
-                                label = { Text("Today") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = tierColors.container,
-                                    selectedLabelColor = tierColors.onContainer
-                                ),
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            FilterChip(
-                                selected = destination == QuickDestination.TOMORROW,
-                                onClick = {
-                                    destination = QuickDestination.TOMORROW
-                                    pickedDate = today.plusDays(1)
-                                },
-                                label = { Text("Tomorrow") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = tierColors.container,
-                                    selectedLabelColor = tierColors.onContainer
-                                ),
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                            FilterChip(
-                                selected = destination == QuickDestination.PICK_DATE,
+                        }
+
+                        if (destination == QuickDestination.PICK_DATE) {
+                            TextButton(
                                 onClick = { showDatePicker = true },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = {
-                                    Text(
-                                        if (destination == QuickDestination.PICK_DATE) {
-                                            pickedDate.format(DateTimeFormatter.ofPattern("MMM d"))
-                                        } else {
-                                            "Pick Date"
-                                        }
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = tierColors.container,
-                                    selectedLabelColor = tierColors.onContainer
-                                ),
                                 modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                            if (userTemplates.isNotEmpty()) {
-                                FilterChip(
-                                    selected = destination == QuickDestination.TEMPLATE,
-                                    onClick = { destination = QuickDestination.TEMPLATE },
-                                    label = { Text("Add to Template") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = tierColors.container,
-                                        selectedLabelColor = tierColors.onContainer
-                                    ),
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CalendarToday,
+                                    contentDescription = null,
+                                    tint = adaptedTierAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Change date (${pickedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))})",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    color = adaptedTierAccent
                                 )
                             }
                         }
 
                         AnimatedVisibility(
                             visible = destination == QuickDestination.TEMPLATE && userTemplates.isNotEmpty(),
-                            enter = if (reducedMotion) EnterTransition.None else expandVertically() + fadeIn(),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically() + fadeOut()
+                            enter = if (reducedMotion) EnterTransition.None else expandVertically(
+                                animationSpec = calarmDefaultSpatialSpec()
+                            ) + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
+                                animationSpec = calarmDefaultSpatialSpec()
+                            ) + fadeOut(calarmFastEffectsSpec())
                         ) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(userTemplates, key = { it.id }) { tpl ->
@@ -514,6 +560,10 @@ fun QuickScheduleSheet(
                                         selected = selectedTemplateId == tpl.id,
                                         onClick = { selectedTemplateId = tpl.id },
                                         label = { Text(tpl.name) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = tierColors.container,
+                                            selectedLabelColor = tierColors.onContainer
+                                        ),
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     )
                                 }
@@ -526,9 +576,9 @@ fun QuickScheduleSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f))
-                            .border(1.dp, semanticColors.hairlineBorder, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                            .border(1.dp, semanticColors.hairlineBorder, RoundedCornerShape(22.dp))
                     ) {
                         Row(
                             modifier = Modifier
@@ -545,12 +595,12 @@ fun QuickScheduleSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = null,
-                                    tint = tierColors.accent,
+                                    tint = adaptedTierAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "More alert options",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -563,8 +613,12 @@ fun QuickScheduleSheet(
 
                         AnimatedVisibility(
                             visible = showMoreOptions,
-                            enter = if (reducedMotion) EnterTransition.None else expandVertically() + fadeIn(),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically() + fadeOut()
+                            enter = if (reducedMotion) EnterTransition.None else expandVertically(
+                                animationSpec = calarmDefaultSpatialSpec()
+                            ) + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
+                                animationSpec = calarmDefaultSpatialSpec()
+                            ) + fadeOut(calarmFastEffectsSpec())
                         ) {
                             Column(
                                 modifier = Modifier
@@ -582,21 +636,40 @@ fun QuickScheduleSheet(
 
                                 if (selectedTier == PriorityTier.HIGH) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("Alert mode", style = MaterialTheme.typography.labelLarge)
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            val currentMode = customAlertMode ?: activeProfile.alertMode
-                                            listOf(
-                                                AlertMode.SOUND_AND_VIBRATE to "Sound + Vibrate",
-                                                AlertMode.VIBRATE_ONLY to "Vibrate Only",
-                                                AlertMode.SOUND_ONLY to "Sound Only"
-                                            ).forEach { (mode, label) ->
-                                                FilterChip(
-                                                    selected = currentMode == mode,
-                                                    onClick = { customAlertMode = mode },
-                                                    label = { Text(label) },
-                                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                                )
+                                        Text(
+                                            text = "Alert mode",
+                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val currentMode = customAlertMode ?: activeProfile.alertMode
+                                        ExpressiveConnectedButtonGroup(
+                                            options = listOf(
+                                                AlertMode.SOUND_AND_VIBRATE,
+                                                AlertMode.VIBRATE_ONLY,
+                                                AlertMode.SOUND_ONLY
+                                            ),
+                                            selectedOption = currentMode,
+                                            onSelect = { customAlertMode = it },
+                                            accentColor = tierColors.accent,
+                                            onAccentColor = tierColors.onAccent,
+                                            minHeight = 44.dp,
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                        ) { mode, isSelected ->
+                                            val label = when (mode) {
+                                                AlertMode.SOUND_AND_VIBRATE -> "Sound+Vibe"
+                                                AlertMode.VIBRATE_ONLY -> "Vibrate"
+                                                AlertMode.SOUND_ONLY -> "Sound"
                                             }
+                                            Text(
+                                                text = label,
+                                                style = if (isSelected) {
+                                                    MaterialTheme.typography.labelMediumEmphasized
+                                                } else {
+                                                    MaterialTheme.typography.labelMedium
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }
@@ -619,24 +692,43 @@ fun QuickScheduleSheet(
                                 }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Snooze duration", style = MaterialTheme.typography.labelLarge)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        val currentSnooze = customSnoozeMin ?: activeProfile.snoozeDurationMin
-                                        listOf(5, 10, 15, 20, 30).forEach { mins ->
-                                            FilterChip(
-                                                selected = currentSnooze == mins,
-                                                onClick = { customSnoozeMin = mins },
-                                                label = { Text("${mins}m") },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            )
-                                        }
+                                    Text(
+                                        text = "Snooze duration",
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val currentSnooze = customSnoozeMin ?: activeProfile.snoozeDurationMin
+                                    ExpressiveConnectedButtonGroup(
+                                        options = listOf(5, 10, 15, 20, 30),
+                                        selectedOption = currentSnooze,
+                                        onSelect = { customSnoozeMin = it },
+                                        accentColor = tierColors.accent,
+                                        onAccentColor = tierColors.onAccent,
+                                        minHeight = 44.dp,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                    ) { mins, isSelected ->
+                                        Text(
+                                            text = "${mins}m",
+                                            style = if (isSelected) {
+                                                MaterialTheme.typography.labelMediumEmphasized
+                                            } else {
+                                                MaterialTheme.typography.labelMedium
+                                            }
+                                        )
                                     }
                                 }
 
                                 if (selectedTier == PriorityTier.VERY_HIGH) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("Dismissal gate override", style = MaterialTheme.typography.labelLarge)
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Dismissal gate override",
+                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
                                             val currentGate = customVeryHighDismissal
                                                 ?: activeProfile.veryHighConfig.dismissalMode
                                             VeryHighDismissalMode.entries.forEach { mode ->
@@ -644,6 +736,10 @@ fun QuickScheduleSheet(
                                                     selected = currentGate == mode,
                                                     onClick = { customVeryHighDismissal = mode },
                                                     label = { Text(mode.displayName) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = tierColors.container,
+                                                        selectedLabelColor = tierColors.onContainer
+                                                    ),
                                                     modifier = Modifier.minimumInteractiveComponentSize()
                                                 )
                                             }
@@ -729,8 +825,7 @@ fun QuickScheduleSheet(
                 ) {
                     Text(
                         text = "Schedule ${selectedTier.displayName} Alert · $formattedTime",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMediumEmphasized
                     )
                 }
             }
@@ -749,7 +844,7 @@ fun QuickScheduleSheet(
                     }
                     showDatePicker = false
                 }) {
-                    Text("Select")
+                    Text("Select", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             },
             dismissButton = {
