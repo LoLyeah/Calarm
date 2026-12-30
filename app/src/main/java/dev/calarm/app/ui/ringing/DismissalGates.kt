@@ -952,8 +952,9 @@ fun PatternTraceGate(
     var gridSizePx by remember { mutableFloatStateOf(1f) }
     val shakeAnim = remember { Animatable(0f) }
 
-    val nodeScales = FloatArray(9) { idx ->
-        animateFloatAsState(
+    val nodeScales = FloatArray(9)
+    for (idx in 0..8) {
+        nodeScales[idx] = animateFloatAsState(
             targetValue = if (idx in tracedNodes && !reducedMotion) 1.14f else 1f,
             animationSpec = fastSpatialFloat,
             label = "patternNodePop$idx"

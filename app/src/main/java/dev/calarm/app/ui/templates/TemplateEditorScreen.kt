@@ -137,7 +137,8 @@ fun TemplateEditorScreen(
     onAccentPreviewChange: (Long?) -> Unit,
     onSave: (AlarmTemplate) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStopPreviewVibration: () -> Unit = {}
 ) {
     val semanticColors = LocalCalarmColors.current
     val isLight = LocalIsLightTheme.current
@@ -521,6 +522,7 @@ fun TemplateEditorScreen(
             onFixCheck = onFixCheck,
             onPreviewVibration = onPreviewVibration,
             onRecorderTap = onRecorderTap,
+            onStopPreviewVibration = onStopPreviewVibration,
             onDismiss = { editingItem = null },
             onSave = { updated ->
                 val synced = updated.withSyncedLegacyFields(prioritySettings)
@@ -1104,6 +1106,7 @@ private fun TemplateItemEditorSheet(
     onFixCheck: (DiagnosticCheck) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (Float) -> Unit,
+    onStopPreviewVibration: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (TemplateItem) -> Unit
 ) {
@@ -1332,7 +1335,8 @@ private fun TemplateItemEditorSheet(
                             onPatternSelected = { vibrationPattern = it },
                             onProfileChanged = { vibrationProfile = it },
                             onPreviewPattern = onPreviewVibration,
-                            onRecorderTap = onRecorderTap
+                            onRecorderTap = onRecorderTap,
+                            onStopPreview = onStopPreviewVibration
                         )
                     }
                 }

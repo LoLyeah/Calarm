@@ -115,6 +115,7 @@ fun QuickScheduleSheet(
     onFixPermission: (DiagnosticCheck) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (Float) -> Unit,
+    onStopPreviewVibration: () -> Unit = {},
     onCreate: (
         title: String,
         hour: Int,
@@ -687,7 +688,8 @@ fun QuickScheduleSheet(
                                         onProfileChanged = { customVibrationProfile = it },
                                         onPreviewPattern = onPreviewVibration,
                                         onRecorderTap = onRecorderTap,
-                                        title = "Vibration pattern"
+                                        title = "Vibration pattern",
+                                        onStopPreview = onStopPreviewVibration
                                     )
                                 }
 

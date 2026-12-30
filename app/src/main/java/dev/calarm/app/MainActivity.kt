@@ -532,6 +532,7 @@ private fun CalarmRootApp(
                             onFixCheck = handleFixCheck,
                             onPreviewVibration = handlePreviewVibration,
                             onRecorderTap = handleRecorderTap,
+                            onStopPreviewVibration = viewModel::stopVibrationPreview,
                             onAccentPreviewChange = { previewAccentArgb = it },
                             onSave = { tpl ->
                                 previewAccentArgb = null
@@ -648,7 +649,12 @@ private fun CalarmRootApp(
                                         onDownloadUpdate = viewModel::downloadUpdate,
                                         onInstallUpdate = handleInstallApk,
                                         onOpenUpdateDetails = viewModel::openUpdateDialog,
-                                        onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) }
+                                        onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) },
+                                        onRetryUpdateDownload = viewModel::retryUpdateDownload,
+                                        onStopVibrationPreview = viewModel::stopVibrationPreview,
+                                        onUpdateTierDefaultSilent = { profile ->
+                                            viewModel.updateTierDefault(profile, silent = true)
+                                        }
                                     )
                                 }
                             }
@@ -836,6 +842,7 @@ private fun CalarmRootApp(
                 onFixPermission = handleFixCheck,
                 onPreviewVibration = handlePreviewVibration,
                 onRecorderTap = handleRecorderTap,
+                onStopPreviewVibration = viewModel::stopVibrationPreview,
                 onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze ->
                     viewModel.createQuickSchedule(
                         title = title,
