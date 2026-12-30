@@ -22,7 +22,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -32,11 +32,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -55,12 +59,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
@@ -89,18 +94,24 @@ import dev.calarm.app.ui.calendar.CalendarScreen
 import dev.calarm.app.ui.components.AppUpdateDialog
 import dev.calarm.app.ui.components.CalarmNavigationRail
 import dev.calarm.app.ui.components.CalarmTab
-import dev.calarm.app.ui.components.FloatingGlassNavBar
+import dev.calarm.app.ui.components.CalarmWideNavigationRail
+import dev.calarm.app.ui.components.CompactLandscapeSideDock
+import dev.calarm.app.ui.components.FloatingGlassDock
+import dev.calarm.app.ui.components.LiquidGlassSnackbar
 import dev.calarm.app.ui.components.NextUpMiniBar
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import dev.calarm.app.ui.settings.SettingsScreen
 import dev.calarm.app.ui.templates.TemplateEditorScreen
 import dev.calarm.app.ui.templates.TemplatesScreen
-import dev.calarm.app.ui.theme.CalarmMotion
+import dev.calarm.app.ui.theme.CalarmFormFactor
 import dev.calarm.app.ui.theme.CalarmTheme
 import dev.calarm.app.ui.theme.DynamicAmbientBackground
 import dev.calarm.app.ui.theme.LocalBottomChromePadding
 import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
+import dev.calarm.app.ui.theme.calarmDefaultSpatialSpec
+import dev.calarm.app.ui.theme.calarmFastEffectsSpec
+import dev.calarm.app.ui.theme.rememberCalarmAdaptiveInfo
 import dev.calarm.app.ui.today.DelayOptionsSheet
 import dev.calarm.app.ui.today.QuickScheduleSheet
 import dev.calarm.app.ui.today.TodayScreen
@@ -210,8 +221,7 @@ private fun CalarmRootApp(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val isExpandedWidth = configuration.screenWidthDp >= 600
+    val adaptive = rememberCalarmAdaptiveInfo()
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val activeAlertState by viewModel.activeAlertState.collectAsStateWithLifecycle()
@@ -221,7 +231,16 @@ private fun CalarmRootApp(
     val hazeState = rememberHazeState()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var pendingInstallApkPath by remember { mutableStateOf<String?>(null) }
+    var pendingInstallApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var canRequestPackageInstalls by remember {
+        mutableStateOf(updateManager.canRequestPackageInstalls())
+    }
+    var wideRailExpanded by remember(adaptive.defaultRailExpanded) {
+        mutableStateOf(adaptive.defaultRailExpanded)
+    }
+    val effectiveAdaptive = remember(adaptive, wideRailExpanded) {
+        adaptive.copy(isWideRailExpanded = wideRailExpanded)
+    }
 
     var selectedTab by remember { mutableStateOf(CalarmTab.TODAY) }
     var editingTemplate by remember { mutableStateOf<Pair<Boolean, AlarmTemplate?>>(false to null) }
@@ -236,6 +255,16 @@ private fun CalarmRootApp(
     var pendingUndoTemplate by remember { mutableStateOf<AlarmTemplate?>(null) }
 
     var pendingSafExport by remember { mutableStateOf<Pair<TemplateTransferFormat, String>?>(null) }
+
+    val launchInstallerIfReady: (String) -> Unit = { apkPath ->
+        val file = File(apkPath)
+        if (!file.exists()) {
+            viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
+        } else {
+            runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
+                .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
+        }
+    }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -293,15 +322,24 @@ private fun CalarmRootApp(
     val unknownSourcesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        val granted = updateManager.canRequestPackageInstalls()
+        canRequestPackageInstalls = granted
         val pendingPath = pendingInstallApkPath
         pendingInstallApkPath = null
-        if (pendingPath != null && updateManager.canRequestPackageInstalls()) {
-            val file = File(pendingPath)
-            if (file.exists()) {
-                runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
-                    .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
-            }
+        if (pendingPath != null && granted) {
+            launchInstallerIfReady(pendingPath)
         }
+    }
+
+    LifecycleResumeEffect(pendingInstallApkPath) {
+        val granted = updateManager.canRequestPackageInstalls()
+        canRequestPackageInstalls = granted
+        val pendingPath = pendingInstallApkPath
+        if (pendingPath != null && granted) {
+            pendingInstallApkPath = null
+            launchInstallerIfReady(pendingPath)
+        }
+        onPauseOrDispose { }
     }
 
     val handleOpenUrl: (String) -> Unit = { url ->
@@ -311,16 +349,24 @@ private fun CalarmRootApp(
 
     val handleInstallApk: (String) -> Unit = { apkPath ->
         val file = File(apkPath)
+        val granted = updateManager.canRequestPackageInstalls()
+        canRequestPackageInstalls = granted
         if (!file.exists()) {
             viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
-        } else if (updateManager.canRequestPackageInstalls()) {
-            runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
-                .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
+        } else if (granted) {
+            launchInstallerIfReady(apkPath)
         } else {
             pendingInstallApkPath = apkPath
             viewModel.showMessage("Allow Calarm to install updates, then return")
-            runCatching { unknownSourcesLauncher.launch(updateManager.createUnknownSourcesIntent()) }
-                .onFailure { viewModel.showMessage("Open Settings -> Install unknown apps for Calarm") }
+            runCatching {
+                unknownSourcesLauncher.launch(updateManager.createUnknownSourcesIntent(addNewTaskFlag = false))
+            }.onFailure {
+                runCatching {
+                    context.startActivity(updateManager.createUnknownSourcesIntent(addNewTaskFlag = true))
+                }.onFailure {
+                    viewModel.showMessage("Open Settings -> Install unknown apps for Calarm")
+                }
+            }
         }
     }
 
@@ -400,7 +446,9 @@ private fun CalarmRootApp(
         vibrationController.playRecorderTap(intensityScale = intensity)
     }
 
+    val nextUpEmbeddedInRail = adaptive.isExpandedTablet && wideRailExpanded && !editingTemplate.first
     val showNextUpBar = !editingTemplate.first &&
+        !nextUpEmbeddedInRail &&
         state.nextUpcoming != null &&
         (selectedTab != CalarmTab.TODAY || !todayHeroVisible)
 
@@ -414,12 +462,13 @@ private fun CalarmRootApp(
         CalarmTab.CALENDAR -> Icons.Rounded.Today
         else -> Icons.Rounded.Add
     }
-    val quickActionDesc = when (selectedTab) {
-        CalarmTab.TODAY -> "Quick schedule"
-        CalarmTab.TEMPLATES -> "New template"
-        CalarmTab.CALENDAR -> "Jump to today"
-        CalarmTab.SETTINGS -> "Quick action"
+    val quickActionLabel = when (selectedTab) {
+        CalarmTab.TODAY -> "Quick Schedule"
+        CalarmTab.TEMPLATES -> "New Template"
+        CalarmTab.CALENDAR -> "Jump Today"
+        CalarmTab.SETTINGS -> "Quick Action"
     }
+    val quickActionDesc = quickActionLabel
 
     val effectiveAccent = Color(previewAccentArgb ?: state.activeAccentColorArgb)
 
@@ -430,7 +479,8 @@ private fun CalarmRootApp(
         gradientPreset = prefs.gradientPreset,
         themePolarity = prefs.themePolarity,
         wallpaperUseLightText = prefs.wallpaperUseLightText,
-        hazeState = hazeState
+        hazeState = hazeState,
+        adaptiveInfo = effectiveAdaptive
     ) {
         val isLight = LocalIsLightTheme.current
         val reducedMotion = LocalReducedMotion.current
@@ -442,12 +492,29 @@ private fun CalarmRootApp(
             controller.isAppearanceLightNavigationBars = isLight
         }
 
+        val sideRailSpaceDp by animateDpAsState(
+            targetValue = when {
+                editingTemplate.first -> 0.dp
+                adaptive.formFactor == CalarmFormFactor.COMPACT_PORTRAIT -> 0.dp
+                adaptive.formFactor == CalarmFormFactor.COMPACT_LANDSCAPE -> 78.dp
+                adaptive.formFactor == CalarmFormFactor.MEDIUM_TABLET -> 104.dp
+                else -> if (wideRailExpanded) 244.dp else 104.dp
+            },
+            animationSpec = calarmDefaultSpatialSpec(),
+            label = "sideRailSpace"
+        )
+
+        val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val dynamicBottomPadding = with(density) {
             val navDp = if (navBarHeightPx > 0) navBarHeightPx.toDp() else 96.dp
             val miniDp = if (miniBarHeightPx > 0) miniBarHeightPx.toDp() else 84.dp
             when {
                 editingTemplate.first -> 32.dp
-                isExpandedWidth -> if (showNextUpBar) (miniDp + 32.dp).coerceAtLeast(108.dp) else 28.dp
+                adaptive.usesNavigationRail -> if (showNextUpBar) {
+                    (miniDp + 28.dp + navBarBottomInset).coerceAtLeast(96.dp)
+                } else {
+                    28.dp + navBarBottomInset
+                }
                 showNextUpBar -> navDp + miniDp + 22.dp
                 else -> navDp + 16.dp
             }
@@ -478,18 +545,22 @@ private fun CalarmRootApp(
                             onFixCheck = handleFixCheck,
                             onPreviewVibration = handlePreviewVibration,
                             onRecorderTap = handleRecorderTap,
+                            onStopPreviewVibration = viewModel::stopVibrationPreview,
                             onAccentPreviewChange = { previewAccentArgb = it },
                             onSave = { tpl ->
                                 previewAccentArgb = null
+                                viewModel.stopVibrationPreview()
                                 viewModel.saveTemplate(tpl)
                                 editingTemplate = false to null
                             },
                             onBack = {
                                 previewAccentArgb = null
+                                viewModel.stopVibrationPreview()
                                 editingTemplate = false to null
                             }
                         )
                     } else {
+                        val tabFadeSpec = calarmFastEffectsSpec<Float>()
                         val contentViewport: @Composable (Modifier) -> Unit = { contentModifier ->
                             AnimatedContent(
                                 targetState = selectedTab,
@@ -497,11 +568,7 @@ private fun CalarmRootApp(
                                     if (reducedMotion) {
                                         EnterTransition.None togetherWith ExitTransition.None
                                     } else {
-                                        fadeIn(
-                                            tween(CalarmMotion.TAB_FADE_MS, easing = CalarmMotion.StandardEasing)
-                                        ) togetherWith fadeOut(
-                                            tween(140, easing = CalarmMotion.StandardEasing)
-                                        )
+                                        fadeIn(tabFadeSpec) togetherWith fadeOut(tabFadeSpec)
                                     }
                                 },
                                 modifier = contentModifier,
@@ -556,7 +623,7 @@ private fun CalarmRootApp(
                                         canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications(),
                                         onFixCheck = handleFixCheck,
                                         onRefreshHealth = viewModel::refreshSystemHealth,
-                                        onUpdateTierDefault = viewModel::updateTierDefault,
+                                        onUpdateTierDefault = { profile -> viewModel.updateTierDefault(profile) },
                                         onPreviewTierAlert = viewModel::triggerTierTestAlert,
                                         onPreviewVibration = handlePreviewVibration,
                                         onRecorderTap = handleRecorderTap,
@@ -595,15 +662,20 @@ private fun CalarmRootApp(
                                         onDownloadUpdate = viewModel::downloadUpdate,
                                         onInstallUpdate = handleInstallApk,
                                         onOpenUpdateDetails = viewModel::openUpdateDialog,
-                                        onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) }
+                                        onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) },
+                                        onRetryUpdateDownload = viewModel::retryUpdateDownload,
+                                        onStopVibrationPreview = viewModel::stopVibrationPreview,
+                                        onUpdateTierDefaultSilent = { profile ->
+                                            viewModel.updateTierDefault(profile, silent = true)
+                                        }
                                     )
                                 }
                             }
                         }
 
-                        if (isExpandedWidth) {
+                        if (adaptive.usesNavigationRail) {
                             Row(modifier = Modifier.fillMaxSize()) {
-                                Spacer(Modifier.width(96.dp))
+                                Spacer(Modifier.width(sideRailSpaceDp))
                                 contentViewport(Modifier.weight(1f))
                             }
                         } else {
@@ -612,39 +684,103 @@ private fun CalarmRootApp(
                     }
                 }
 
-                if (isExpandedWidth && !editingTemplate.first) {
-                    CalarmNavigationRail(
-                        selectedTab = selectedTab,
-                        onSelectTab = { selectedTab = it },
-                        onQuickAction = quickActionCallback,
-                        quickActionIcon = quickActionIcon,
-                        quickActionDescription = quickActionDesc,
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    )
+                if (!editingTemplate.first) {
+                    when (adaptive.formFactor) {
+                        CalarmFormFactor.COMPACT_LANDSCAPE -> {
+                            CompactLandscapeSideDock(
+                                selectedTab = selectedTab,
+                                onSelectTab = { selectedTab = it },
+                                onQuickAction = quickActionCallback,
+                                quickActionIcon = quickActionIcon,
+                                quickActionDescription = quickActionDesc,
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+                        }
+
+                        CalarmFormFactor.MEDIUM_TABLET -> {
+                            CalarmNavigationRail(
+                                selectedTab = selectedTab,
+                                onSelectTab = { selectedTab = it },
+                                onQuickAction = quickActionCallback,
+                                quickActionIcon = quickActionIcon,
+                                quickActionDescription = quickActionDesc,
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+                        }
+
+                        CalarmFormFactor.EXPANDED_TABLET -> {
+                            val railNextUpcoming = state.nextUpcoming
+                            CalarmWideNavigationRail(
+                                selectedTab = selectedTab,
+                                expanded = wideRailExpanded,
+                                onToggleExpanded = { wideRailExpanded = !wideRailExpanded },
+                                onSelectTab = { selectedTab = it },
+                                onQuickAction = quickActionCallback,
+                                quickActionIcon = quickActionIcon,
+                                quickActionLabel = quickActionLabel,
+                                quickActionDescription = quickActionDesc,
+                                footerContent = if (railNextUpcoming != null) {
+                                    {
+                                        val minutesUntil = Duration.between(state.now, railNextUpcoming.effectiveTime)
+                                            .toMinutes()
+                                            .coerceIn(0, 720)
+                                        val progress = 1f - (minutesUntil / 720f)
+                                        NextUpMiniBar(
+                                            nextInstance = railNextUpcoming,
+                                            countdownText = state.formatCountdown(railNextUpcoming),
+                                            countdownProgress = progress,
+                                            formattedTime = state.formatTime(railNextUpcoming.effectiveTime),
+                                            defaultDelayMinutes = prefs.defaultQuickDelayMinutes,
+                                            onQuickDelay = {
+                                                viewModel.delayInstance(
+                                                    railNextUpcoming,
+                                                    prefs.defaultQuickDelayMinutes,
+                                                    cascadeTemplate = false
+                                                )
+                                            },
+                                            onOpenDelaySheet = { delaySheetInstance = railNextUpcoming },
+                                            compact = true
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+                        }
+
+                        CalarmFormFactor.COMPACT_PORTRAIT -> Unit
+                    }
                 }
 
                 AnimatedVisibility(
-                    visible = !editingTemplate.first && (!isExpandedWidth || showNextUpBar),
-                    enter = if (reducedMotion) EnterTransition.None else slideInVertically { it } + fadeIn(),
-                    exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it } + fadeOut(),
+                    visible = !editingTemplate.first && (adaptive.isCompactPortrait || showNextUpBar),
+                    enter = if (reducedMotion) EnterTransition.None else slideInVertically { it } + fadeIn(calarmFastEffectsSpec()),
+                    exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it } + fadeOut(calarmFastEffectsSpec()),
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(
+                            if (adaptive.isCompactLandscape) Alignment.BottomEnd else Alignment.BottomCenter
+                        )
                         .then(
-                            if (isExpandedWidth) {
-                                Modifier
-                                    .padding(start = 96.dp, bottom = 12.dp)
-                                    .widthIn(max = 600.dp)
+                            when (adaptive.formFactor) {
+                                CalarmFormFactor.COMPACT_PORTRAIT -> Modifier.fillMaxWidth()
+                                CalarmFormFactor.COMPACT_LANDSCAPE -> Modifier
+                                    .padding(end = 16.dp, bottom = 10.dp)
+                                    .widthIn(max = 360.dp)
                                     .navigationBarsPadding()
-                            } else {
-                                Modifier.fillMaxWidth()
+                                CalarmFormFactor.MEDIUM_TABLET,
+                                CalarmFormFactor.EXPANDED_TABLET -> Modifier
+                                    .padding(start = sideRailSpaceDp, bottom = 12.dp)
+                                    .widthIn(max = 520.dp)
+                                    .navigationBarsPadding()
                             }
                         )
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AnimatedVisibility(
                             visible = showNextUpBar,
-                            enter = if (reducedMotion) EnterTransition.None else slideInVertically { it / 2 } + fadeIn(),
-                            exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it / 2 } + fadeOut()
+                            enter = if (reducedMotion) EnterTransition.None else slideInVertically { it / 2 } + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it / 2 } + fadeOut(calarmFastEffectsSpec())
                         ) {
                             val next = state.nextUpcoming
                             if (next != null) {
@@ -667,21 +803,22 @@ private fun CalarmRootApp(
                                             )
                                         },
                                         onOpenDelaySheet = { delaySheetInstance = next },
+                                        compact = adaptive.isCompactLandscape,
                                         modifier = Modifier.onSizeChanged { size ->
                                             if (size.height > 0 && size.height != miniBarHeightPx) {
                                                 miniBarHeightPx = size.height
                                             }
                                         }
                                     )
-                                    if (!isExpandedWidth) {
+                                    if (adaptive.isCompactPortrait) {
                                         Spacer(Modifier.height(6.dp))
                                     }
                                 }
                             }
                         }
 
-                        if (!isExpandedWidth) {
-                            FloatingGlassNavBar(
+                        if (adaptive.isCompactPortrait) {
+                            FloatingGlassDock(
                                 selectedTab = selectedTab,
                                 onSelectTab = { selectedTab = it },
                                 onQuickAction = quickActionCallback,
@@ -701,8 +838,12 @@ private fun CalarmRootApp(
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 48.dp, start = 16.dp, end = 16.dp)
-                )
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                        .widthIn(max = 520.dp)
+                ) { data ->
+                    LiquidGlassSnackbar(snackbarData = data)
+                }
             }
         }
 
@@ -710,10 +851,14 @@ private fun CalarmRootApp(
             QuickScheduleSheet(
                 state = state,
                 initialDate = initialDate,
-                onDismiss = { quickScheduleDate = null },
+                onDismiss = {
+                    viewModel.stopVibrationPreview()
+                    quickScheduleDate = null
+                },
                 onFixPermission = handleFixCheck,
                 onPreviewVibration = handlePreviewVibration,
                 onRecorderTap = handleRecorderTap,
+                onStopPreviewVibration = viewModel::stopVibrationPreview,
                 onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze ->
                     viewModel.createQuickSchedule(
                         title = title,
@@ -806,11 +951,19 @@ private fun CalarmRootApp(
             AppUpdateDialog(
                 updateState = updateState,
                 onDownload = viewModel::downloadUpdate,
-                onCancelDownload = viewModel::cancelUpdateDownload,
+                onCancelDownload = {
+                    pendingInstallApkPath = null
+                    viewModel.cancelUpdateDownload()
+                },
                 onInstallApk = handleInstallApk,
                 onOpenReleasePage = handleOpenUrl,
                 onSkipVersion = viewModel::skipUpdateVersion,
-                onDismiss = viewModel::dismissUpdateDialog
+                onDismiss = {
+                    pendingInstallApkPath = null
+                    viewModel.dismissUpdateDialog()
+                },
+                onRetryDownload = { viewModel.retryUpdateDownload() },
+                canRequestPackageInstalls = canRequestPackageInstalls
             )
         }
     }

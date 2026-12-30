@@ -133,4 +133,14 @@ class ReliabilityDiagnosticsPolicyTest {
         assertFalse(health.reportFor(PriorityTier.VERY_HIGH).isReady)
         assertTrue(health.reportFor(PriorityTier.LOW).isReady)
     }
+
+    @Test
+    fun `low priority channel uses v2 identifier distinct from legacy vibrating channel`() {
+        assertEquals("calarm_tier_low_v2", ReliabilityDiagnosticsPolicy.CHANNEL_TIER_LOW)
+        assertEquals("calarm_tier_low", ReliabilityDiagnosticsPolicy.LEGACY_CHANNEL_TIER_LOW)
+        assertEquals(
+            ReliabilityDiagnosticsPolicy.CHANNEL_TIER_LOW,
+            ReliabilityDiagnosticsPolicy.channelIdForTier(PriorityTier.LOW)
+        )
+    }
 }

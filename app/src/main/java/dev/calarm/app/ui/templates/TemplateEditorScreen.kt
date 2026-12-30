@@ -1,6 +1,8 @@
 package dev.calarm.app.ui.templates
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -38,11 +41,13 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,12 +75,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.diagnostics.SystemHealthSnapshot
@@ -93,7 +100,9 @@ import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import dev.calarm.app.ui.components.CompactTimeSelector
+import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
+import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.PreReminderSelector
@@ -102,21 +111,20 @@ import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.TemplateVisuals
 import dev.calarm.app.ui.components.VariableVibrationDesigner
 import dev.calarm.app.ui.components.formatPreReminderSummary
+import dev.calarm.app.ui.theme.LocalCalarmAdaptive
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
+import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalLayoutApi::class,
-    ExperimentalMaterial3ExpressiveApi::class
-)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TemplateEditorScreen(
     initialTemplate: AlarmTemplate?,
@@ -130,10 +138,15 @@ fun TemplateEditorScreen(
     onAccentPreviewChange: (Long?) -> Unit,
     onSave: (AlarmTemplate) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStopPreviewVibration: () -> Unit = {}
 ) {
     val semanticColors = LocalCalarmColors.current
     val isLight = LocalIsLightTheme.current
+    val adaptive = LocalCalarmAdaptive.current
+    val isTwoPane = adaptive.isExpandedTablet ||
+        adaptive.isCompactLandscape ||
+        (adaptive.isMediumTablet && adaptive.widthDp >= 700)
 
     val templateId = remember(initialTemplate) { initialTemplate?.id ?: UUID.randomUUID().toString() }
     val initialDays = remember(initialTemplate) {
@@ -211,6 +224,30 @@ fun TemplateEditorScreen(
         }
     }
 
+    fun openNewAlarm() {
+        editingItem = TemplateItem(
+            templateId = templateId,
+            title = "New Alarm",
+            entryType = EntryType.ALARM,
+            hour = 7,
+            minute = 0,
+            priorityTier = PriorityTier.HIGH,
+            useGlobalTierDefaults = true
+        )
+    }
+
+    fun openNewReminder() {
+        editingItem = TemplateItem(
+            templateId = templateId,
+            title = "New Reminder",
+            entryType = EntryType.REMINDER,
+            hour = 12,
+            minute = 0,
+            priorityTier = PriorityTier.LOW,
+            useGlobalTierDefaults = true
+        )
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             onAccentPreviewChange(null)
@@ -224,530 +261,173 @@ fun TemplateEditorScreen(
     val accent = Color(accentColorArgb)
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
     val onAccent = accent.accessibleInkColor()
+    val sortedItems = remember(items) {
+        items.sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute })
+    }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        LazyColumn(
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 740.dp)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxWidth()
+                .padding(horizontal = if (isTwoPane) 20.dp else 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item(key = "topbar") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = ::handleAttemptExit,
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = ::handleAttemptExit,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                        Text(
-                            text = if (initialTemplate == null) "New Template" else "Edit Template",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            onAccentPreviewChange(null)
-                            onSave(buildTemplateToSave())
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = onAccent
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Save", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            item(key = "identity") {
-                LiquidGlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    tintAlpha = 0.58f
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = { Text("Template name") },
-                            placeholder = { Text("e.g., Deep Workday, Exam Day") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = description,
-                            onValueChange = { description = it },
-                            label = { Text("Description (optional)") },
-                            maxLines = 2,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Text("Accent glow", style = MaterialTheme.typography.labelLarge)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            items(TemplateVisuals.accentSwatchEntries) { (swatch, swatchLabel) ->
-                                val isSelected = swatch == accentColorArgb
-                                val swatchColor = Color(swatch)
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .semantics {
-                                            contentDescription = swatchLabel
-                                            role = Role.RadioButton
-                                            selected = isSelected
-                                        }
-                                        .clickable {
-                                            accentColorArgb = swatch
-                                            onAccentPreviewChange(swatch)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(if (isSelected) 40.dp else 36.dp)
-                                            .clip(CircleShape)
-                                            .then(
-                                                if (isSelected) {
-                                                    Modifier
-                                                        .border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                                        .padding(3.dp)
-                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                                } else {
-                                                    Modifier.border(1.dp, semanticColors.hairlineBorder, CircleShape)
-                                                }
-                                            )
-                                            .clip(CircleShape)
-                                            .background(swatchColor),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                tint = swatchColor.accessibleInkColor(),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Text("Shape & icon", style = MaterialTheme.typography.labelLarge)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(TemplateVisuals.iconChoices) { (key, _) ->
-                                val isSelected = key == iconName
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .semantics {
-                                            contentDescription = key
-                                            role = Role.RadioButton
-                                            selected = isSelected
-                                        }
-                                        .clickable { iconName = key },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ExpressiveTemplateBadge(
-                                        iconName = key,
-                                        accentColor = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                        size = 44.dp,
-                                        iconSize = 20.dp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "schedule") {
-                LiquidGlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    tintAlpha = 0.58f
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "Schedule",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                ScheduleType.DAILY to "Daily",
-                                ScheduleType.WEEKLY to "Weekly",
-                                ScheduleType.SPECIFIC_DATES to "Dates",
-                                ScheduleType.MANUAL to "Manual"
-                            ).forEach { (type, label) ->
-                                ToggleButton(
-                                    checked = scheduleType == type,
-                                    onCheckedChange = { scheduleType = type },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp),
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-                                    colors = ToggleButtonDefaults.colors(
-                                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        checkedContainerColor = accent,
-                                        checkedContentColor = onAccent
-                                    )
-                                ) {
-                                    Text(label, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-
-                        when (scheduleType) {
-                            ScheduleType.DAILY -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = if (intervalDays == 1) "Runs every day" else "Runs every $intervalDays days",
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            onClick = { intervalDays = (intervalDays - 1).coerceAtLeast(1) },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        ) {
-                                            Text("-", color = adaptedAccent, fontWeight = FontWeight.Bold)
-                                        }
-                                        Text("${intervalDays}d", style = MaterialTheme.typography.titleMedium)
-                                        TextButton(
-                                            onClick = { intervalDays = (intervalDays + 1).coerceAtMost(30) },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        ) {
-                                            Text("+", color = adaptedAccent, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-
-                            ScheduleType.WEEKLY -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    DayOfWeek.entries.forEach { day ->
-                                        val isSelected = day in daysOfWeek
-                                        ToggleButton(
-                                            checked = isSelected,
-                                            onCheckedChange = {
-                                                daysOfWeek = if (isSelected) daysOfWeek - day else daysOfWeek + day
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp),
-                                            contentPadding = PaddingValues(0.dp),
-                                            colors = ToggleButtonDefaults.colors(
-                                                containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                                checkedContainerColor = accent,
-                                                checkedContentColor = onAccent
-                                            )
-                                        ) {
-                                            Text(
-                                                text = day.name.take(1),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            ScheduleType.SPECIFIC_DATES, ScheduleType.MANUAL -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilterChip(
-                                            selected = LocalDate.now() in specificDates,
-                                            onClick = {
-                                                val today = LocalDate.now()
-                                                specificDates = if (today in specificDates) specificDates - today else specificDates + today
-                                            },
-                                            label = { Text("+ Today") },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        )
-                                        FilterChip(
-                                            selected = LocalDate.now().plusDays(1) in specificDates,
-                                            onClick = {
-                                                val tmr = LocalDate.now().plusDays(1)
-                                                specificDates = if (tmr in specificDates) specificDates - tmr else specificDates + tmr
-                                            },
-                                            label = { Text("+ Tomorrow") },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        )
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { showDatePicker = true },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            },
-                                            label = { Text("Pick Date") },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        )
-                                    }
-
-                                    if (specificDates.isNotEmpty()) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            specificDates.sorted().forEach { date ->
-                                                Row(
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .background(accent.copy(alpha = if (isLight) 0.16f else 0.24f))
-                                                        .clickable { specificDates = specificDates - date }
-                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        date.toString(),
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Icon(
-                                                        Icons.Rounded.Close,
-                                                        contentDescription = "Remove $date",
-                                                        tint = MaterialTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                                .clickable { isOverlay = !isOverlay }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Overlay mode", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "Stack alongside other active templates (great for medication or hydration)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Switch(
-                                checked = isOverlay,
-                                onCheckedChange = { isOverlay = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = onAccent,
-                                    checkedTrackColor = accent
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "items_header") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Alarms & Reminders (${items.size})",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(semanticColors.high.container)
-                                .border(1.dp, semanticColors.high.border, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    editingItem = TemplateItem(
-                                        templateId = templateId,
-                                        title = "New Alarm",
-                                        entryType = EntryType.ALARM,
-                                        hour = 7,
-                                        minute = 0,
-                                        priorityTier = PriorityTier.HIGH,
-                                        useGlobalTierDefaults = true
-                                    )
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = semanticColors.high.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "Alarm",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = semanticColors.high.onContainer
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(semanticColors.low.container)
-                                .border(1.dp, semanticColors.low.border, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    editingItem = TemplateItem(
-                                        templateId = templateId,
-                                        title = "New Reminder",
-                                        entryType = EntryType.REMINDER,
-                                        hour = 12,
-                                        minute = 0,
-                                        priorityTier = PriorityTier.LOW,
-                                        useGlobalTierDefaults = true
-                                    )
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = semanticColors.low.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "Reminder",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = semanticColors.low.onContainer
-                            )
-                        }
-                    }
                 }
+                Text(
+                    text = if (initialTemplate == null) "New Template" else "Edit Template",
+                    style = MaterialTheme.typography.headlineMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
 
-            items(items.sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute }), key = { it.id }) { item ->
-                val resolvedPolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
-                val preSummary = formatPreReminderSummary(
-                    leadMinutes = resolvedPolicy.preReminders.leadMinutes,
-                    liveCountdown = resolvedPolicy.preReminders.enableLiveCountdown
+            Button(
+                onClick = {
+                    onAccentPreviewChange(null)
+                    onSave(buildTemplateToSave())
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = onAccent
                 )
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Save", style = MaterialTheme.typography.labelLargeEmphasized)
+            }
+        }
 
-                LiquidGlassSurface(
+        if (isTwoPane) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                LazyColumn(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { editingItem = item },
-                    shape = RoundedCornerShape(24.dp),
-                    tintAlpha = 0.56f,
-                    accentRimColor = if (item.priorityTier.rank >= PriorityTier.HIGH.rank) {
-                        semanticColors.forTier(item.priorityTier).accent
-                    } else {
-                        null
-                    }
+                        .weight(0.46f)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = formatHourMinute(item.hour, item.minute),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                PriorityBadge(tier = item.priorityTier, compact = true)
-                            }
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = buildString {
-                                    if (preSummary != "Off") append("Pre: $preSummary · ")
-                                    append("Snooze ${resolvedPolicy.snoozeDurationMin}m")
-                                    if (resolvedPolicy.veryHighDismissalMode != null) {
-                                        append(" · ${resolvedPolicy.veryHighDismissalMode.displayName}")
-                                    }
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    identityAndScheduleItems(
+                        name = name,
+                        onNameChange = { name = it },
+                        description = description,
+                        onDescriptionChange = { description = it },
+                        accentColorArgb = accentColorArgb,
+                        onAccentChange = { swatch ->
+                            accentColorArgb = swatch
+                            onAccentPreviewChange(swatch)
+                        },
+                        iconName = iconName,
+                        onIconChange = { iconName = it },
+                        scheduleType = scheduleType,
+                        onScheduleTypeChange = { scheduleType = it },
+                        intervalDays = intervalDays,
+                        onIntervalDaysChange = { intervalDays = it },
+                        daysOfWeek = daysOfWeek,
+                        onDaysOfWeekChange = { daysOfWeek = it },
+                        specificDates = specificDates,
+                        onSpecificDatesChange = { specificDates = it },
+                        onOpenDatePicker = { showDatePicker = true },
+                        isOverlay = isOverlay,
+                        onOverlayChange = { isOverlay = it },
+                        accent = accent,
+                        adaptedAccent = adaptedAccent,
+                        onAccent = onAccent
+                    )
+                }
 
-                        IconButton(
-                            onClick = { items = items.filterNot { it.id == item.id } },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete ${item.title}",
-                                tint = semanticColors.statusDanger
-                            )
-                        }
-                    }
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    templateItemsSection(
+                        sortedItems = sortedItems,
+                        prioritySettings = prioritySettings,
+                        formatHourMinute = formatHourMinute,
+                        onAddAlarm = { openNewAlarm() },
+                        onAddReminder = { openNewReminder() },
+                        onEditItem = { editingItem = it },
+                        onDeleteItem = { target -> items = items.filterNot { it.id == target.id } }
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 740.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    identityAndScheduleItems(
+                        name = name,
+                        onNameChange = { name = it },
+                        description = description,
+                        onDescriptionChange = { description = it },
+                        accentColorArgb = accentColorArgb,
+                        onAccentChange = { swatch ->
+                            accentColorArgb = swatch
+                            onAccentPreviewChange(swatch)
+                        },
+                        iconName = iconName,
+                        onIconChange = { iconName = it },
+                        scheduleType = scheduleType,
+                        onScheduleTypeChange = { scheduleType = it },
+                        intervalDays = intervalDays,
+                        onIntervalDaysChange = { intervalDays = it },
+                        daysOfWeek = daysOfWeek,
+                        onDaysOfWeekChange = { daysOfWeek = it },
+                        specificDates = specificDates,
+                        onSpecificDatesChange = { specificDates = it },
+                        onOpenDatePicker = { showDatePicker = true },
+                        isOverlay = isOverlay,
+                        onOverlayChange = { isOverlay = it },
+                        accent = accent,
+                        adaptedAccent = adaptedAccent,
+                        onAccent = onAccent
+                    )
+
+                    templateItemsSection(
+                        sortedItems = sortedItems,
+                        prioritySettings = prioritySettings,
+                        formatHourMinute = formatHourMinute,
+                        onAddAlarm = { openNewAlarm() },
+                        onAddReminder = { openNewReminder() },
+                        onEditItem = { editingItem = it },
+                        onDeleteItem = { target -> items = items.filterNot { it.id == target.id } }
+                    )
                 }
             }
         }
@@ -757,21 +437,38 @@ fun TemplateEditorScreen(
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Unsaved changes") },
-            text = { Text("Save your changes to this template before leaving?") },
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(28.dp),
+            title = {
+                Text(
+                    text = "Unsaved changes",
+                    style = MaterialTheme.typography.headlineSmallEmphasized
+                )
+            },
+            text = {
+                Text(
+                    text = "Save your changes to this template before leaving?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
                         showDiscardDialog = false
                         onAccentPreviewChange(null)
                         onSave(buildTemplateToSave())
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = onAccent
+                    )
                 ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
+                    Text("Save", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = { showDiscardDialog = false }) {
                         Text("Keep editing")
                     }
@@ -782,7 +479,11 @@ fun TemplateEditorScreen(
                             onBack()
                         }
                     ) {
-                        Text("Discard", color = semanticColors.statusDanger, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Discard",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            color = semanticColors.statusDanger
+                        )
                     }
                 }
             }
@@ -801,7 +502,7 @@ fun TemplateEditorScreen(
                     }
                     showDatePicker = false
                 }) {
-                    Text("Add Date")
+                    Text("Add Date", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             },
             dismissButton = {
@@ -822,6 +523,7 @@ fun TemplateEditorScreen(
             onFixCheck = onFixCheck,
             onPreviewVibration = onPreviewVibration,
             onRecorderTap = onRecorderTap,
+            onStopPreviewVibration = onStopPreviewVibration,
             onDismiss = { editingItem = null },
             onSave = { updated ->
                 val synced = updated.withSyncedLegacyFields(prioritySettings)
@@ -837,11 +539,564 @@ fun TemplateEditorScreen(
     }
 }
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalLayoutApi::class,
-    ExperimentalMaterial3ExpressiveApi::class
-)
+@OptIn(ExperimentalLayoutApi::class)
+private fun LazyListScope.identityAndScheduleItems(
+    name: String,
+    onNameChange: (String) -> Unit,
+    description: String,
+    onDescriptionChange: (String) -> Unit,
+    accentColorArgb: Long,
+    onAccentChange: (Long) -> Unit,
+    iconName: String,
+    onIconChange: (String) -> Unit,
+    scheduleType: ScheduleType,
+    onScheduleTypeChange: (ScheduleType) -> Unit,
+    intervalDays: Int,
+    onIntervalDaysChange: (Int) -> Unit,
+    daysOfWeek: Set<DayOfWeek>,
+    onDaysOfWeekChange: (Set<DayOfWeek>) -> Unit,
+    specificDates: Set<LocalDate>,
+    onSpecificDatesChange: (Set<LocalDate>) -> Unit,
+    onOpenDatePicker: () -> Unit,
+    isOverlay: Boolean,
+    onOverlayChange: (Boolean) -> Unit,
+    accent: Color,
+    adaptedAccent: Color,
+    onAccent: Color
+) {
+    item(key = "identity") {
+        val semanticColors = LocalCalarmColors.current
+        val reducedMotion = LocalReducedMotion.current
+        val swatchScaleSpec = calarmFastSpatialSpec<Float>()
+
+        LiquidGlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            role = GlassSurfaceRole.CARD
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = onNameChange,
+                    label = { Text("Template name") },
+                    placeholder = { Text("e.g., Deep Workday, Exam Day") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = onDescriptionChange,
+                    label = { Text("Description (optional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Accent glow",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(TemplateVisuals.accentSwatchEntries) { (swatch, swatchLabel) ->
+                        val isSelected = swatch == accentColorArgb
+                        val swatchColor = Color(swatch)
+                        val swatchScale by animateFloatAsState(
+                            targetValue = if (isSelected && !reducedMotion) 1.08f else 1f,
+                            animationSpec = swatchScaleSpec,
+                            label = "swatchScale"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .graphicsLayer {
+                                    scaleX = swatchScale
+                                    scaleY = swatchScale
+                                }
+                                .clip(CircleShape)
+                                .semantics {
+                                    contentDescription = swatchLabel
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }
+                                .clickable { onAccentChange(swatch) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelected) 40.dp else 36.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier
+                                                .border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                .padding(3.dp)
+                                                .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                        } else {
+                                            Modifier.border(1.dp, semanticColors.hairlineBorder, CircleShape)
+                                        }
+                                    )
+                                    .clip(CircleShape)
+                                    .background(swatchColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = swatchColor.accessibleInkColor(),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Shape & icon",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(TemplateVisuals.iconChoices) { (key, _) ->
+                        val isSelected = key == iconName
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .semantics {
+                                    contentDescription = key
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }
+                                .clickable { onIconChange(key) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ExpressiveTemplateBadge(
+                                iconName = key,
+                                accentColor = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                size = 44.dp,
+                                iconSize = 20.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    item(key = "schedule") {
+        val semanticColors = LocalCalarmColors.current
+        val isLight = LocalIsLightTheme.current
+
+        LiquidGlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            role = GlassSurfaceRole.CARD
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Schedule",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                ExpressiveConnectedButtonGroup(
+                    options = listOf(
+                        ScheduleType.DAILY,
+                        ScheduleType.WEEKLY,
+                        ScheduleType.SPECIFIC_DATES,
+                        ScheduleType.MANUAL
+                    ),
+                    selectedOption = scheduleType,
+                    onSelect = onScheduleTypeChange,
+                    accentColor = accent,
+                    onAccentColor = onAccent,
+                    minHeight = 46.dp,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                ) { type, isSelected ->
+                    val label = when (type) {
+                        ScheduleType.DAILY -> "Daily"
+                        ScheduleType.WEEKLY -> "Weekly"
+                        ScheduleType.SPECIFIC_DATES -> "Dates"
+                        ScheduleType.MANUAL -> "Manual"
+                    }
+                    Text(
+                        text = label,
+                        style = if (isSelected) {
+                            MaterialTheme.typography.labelMediumEmphasized
+                        } else {
+                            MaterialTheme.typography.labelMedium
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                when (scheduleType) {
+                    ScheduleType.DAILY -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (intervalDays == 1) "Runs every day" else "Runs every $intervalDays days",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { onIntervalDaysChange((intervalDays - 1).coerceAtLeast(1)) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text("-", style = MaterialTheme.typography.titleMediumEmphasized, color = adaptedAccent)
+                                }
+                                Text("${intervalDays}d", style = MaterialTheme.typography.titleMediumEmphasized)
+                                TextButton(
+                                    onClick = { onIntervalDaysChange((intervalDays + 1).coerceAtMost(30)) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text("+", style = MaterialTheme.typography.titleMediumEmphasized, color = adaptedAccent)
+                                }
+                            }
+                        }
+                    }
+
+                    ScheduleType.WEEKLY -> {
+                        val days = DayOfWeek.entries
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                        ) {
+                            days.forEachIndexed { index, day ->
+                                val isSelected = day in daysOfWeek
+                                val shapes = when (index) {
+                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    days.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                }
+                                ToggleButton(
+                                    checked = isSelected,
+                                    onCheckedChange = {
+                                        onDaysOfWeekChange(
+                                            if (isSelected) daysOfWeek - day else daysOfWeek + day
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                    shapes = shapes,
+                                    border = if (isSelected) null else BorderStroke(0.75.dp, semanticColors.hairlineBorder),
+                                    contentPadding = PaddingValues(0.dp),
+                                    colors = ToggleButtonDefaults.colors(
+                                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        checkedContainerColor = accent,
+                                        checkedContentColor = onAccent
+                                    )
+                                ) {
+                                    Text(
+                                        text = day.name.take(1),
+                                        style = if (isSelected) {
+                                            MaterialTheme.typography.labelLargeEmphasized
+                                        } else {
+                                            MaterialTheme.typography.labelLarge
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    ScheduleType.SPECIFIC_DATES, ScheduleType.MANUAL -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = LocalDate.now() in specificDates,
+                                    onClick = {
+                                        val today = LocalDate.now()
+                                        onSpecificDatesChange(
+                                            if (today in specificDates) specificDates - today else specificDates + today
+                                        )
+                                    },
+                                    label = { Text("+ Today") },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                                FilterChip(
+                                    selected = LocalDate.now().plusDays(1) in specificDates,
+                                    onClick = {
+                                        val tmr = LocalDate.now().plusDays(1)
+                                        onSpecificDatesChange(
+                                            if (tmr in specificDates) specificDates - tmr else specificDates + tmr
+                                        )
+                                    },
+                                    label = { Text("+ Tomorrow") },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onOpenDatePicker,
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Pick Date") },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                            }
+
+                            if (specificDates.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    specificDates.sorted().forEach { date ->
+                                        Row(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(accent.copy(alpha = if (isLight) 0.16f else 0.24f))
+                                                .clickable { onSpecificDatesChange(specificDates - date) }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = date.toString(),
+                                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove $date",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                        .clickable { onOverlayChange(!isOverlay) }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Overlay mode", style = MaterialTheme.typography.titleMediumEmphasized)
+                        Text(
+                            "Stack alongside other active templates (great for medication or hydration)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = isOverlay,
+                        onCheckedChange = onOverlayChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = onAccent,
+                            checkedTrackColor = accent
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+private fun LazyListScope.templateItemsSection(
+    sortedItems: List<TemplateItem>,
+    prioritySettings: PrioritySettings,
+    formatHourMinute: (Int, Int) -> String,
+    onAddAlarm: () -> Unit,
+    onAddReminder: () -> Unit,
+    onEditItem: (TemplateItem) -> Unit,
+    onDeleteItem: (TemplateItem) -> Unit
+) {
+    item(key = "items_header") {
+        val semanticColors = LocalCalarmColors.current
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Alarms & Reminders (${sortedItems.size})",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(semanticColors.high.container)
+                        .border(1.dp, semanticColors.high.border, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onAddAlarm)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = semanticColors.high.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Alarm",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = semanticColors.high.onContainer
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(semanticColors.low.container)
+                        .border(1.dp, semanticColors.low.border, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onAddReminder)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = semanticColors.low.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Reminder",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = semanticColors.low.onContainer
+                    )
+                }
+            }
+        }
+    }
+
+    if (sortedItems.isEmpty()) {
+        item(key = "items_empty") {
+            LiquidGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                role = GlassSurfaceRole.SUBTLE
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "No scheduled entries yet",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Tap + Alarm or + Reminder above to populate this template timeline.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    items(sortedItems, key = { it.id }) { item ->
+        val semanticColors = LocalCalarmColors.current
+        val resolvedPolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
+        val preSummary = formatPreReminderSummary(
+            leadMinutes = resolvedPolicy.preReminders.leadMinutes,
+            liveCountdown = resolvedPolicy.preReminders.enableLiveCountdown
+        )
+
+        LiquidGlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onEditItem(item) },
+            shape = RoundedCornerShape(24.dp),
+            role = GlassSurfaceRole.CARD,
+            accentRimColor = if (item.priorityTier.rank >= PriorityTier.HIGH.rank) {
+                semanticColors.forTier(item.priorityTier).accent
+            } else {
+                null
+            }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = formatHourMinute(item.hour, item.minute),
+                            style = MaterialTheme.typography.headlineMediumEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        PriorityBadge(tier = item.priorityTier, compact = true)
+                    }
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = buildString {
+                            if (preSummary != "Off") append("Pre: $preSummary · ")
+                            append("Snooze ${resolvedPolicy.snoozeDurationMin}m")
+                            if (resolvedPolicy.veryHighDismissalMode != null) {
+                                append(" · ${resolvedPolicy.veryHighDismissalMode.displayName}")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = { onDeleteItem(item) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete ${item.title}",
+                        tint = semanticColors.statusDanger
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TemplateItemEditorSheet(
     item: TemplateItem,
@@ -852,6 +1107,7 @@ private fun TemplateItemEditorSheet(
     onFixCheck: (DiagnosticCheck) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (Float) -> Unit,
+    onStopPreviewVibration: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (TemplateItem) -> Unit
 ) {
@@ -902,287 +1158,333 @@ private fun TemplateItemEditorSheet(
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "sheet_title") {
-                Text(
-                    text = "Configure ${priorityTier.displayName} Item",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            item(key = "time_selector") {
-                CompactTimeSelector(
-                    hour = hour,
-                    minute = minute,
-                    use24HourClock = use24HourClock,
-                    timeRevision = 0,
-                    formattedTime = formatHourMinute(hour, minute),
-                    relativeCaption = "Tap to adjust with Keypad or Clock Dial",
-                    accentColor = tierColors.accent,
-                    onTimeChanged = { newH, newM ->
-                        hour = newH
-                        minute = newM
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "sheet_title") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Configure Item",
+                            style = MaterialTheme.typography.headlineMediumEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        PriorityBadge(tier = priorityTier, compact = true)
                     }
-                )
-            }
-
-            item(key = "label_fields") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Label") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        label = { Text("Note / Checklist (optional)") },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-            }
 
-            item(key = "priority_selector") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Priority Tier",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    PriorityTierSelector(
-                        selected = priorityTier,
-                        veryHighDismissalMode = veryHighDismissalOverride
-                            ?: prioritySettings.veryHigh.veryHighConfig.dismissalMode,
-                        onSelect = { nextTier ->
-                            priorityTier = nextTier
-                            val nextProfile = prioritySettings.profileFor(nextTier)
-                            if (!hasCustomPreReminders) {
-                                preMinutes = nextProfile.preReminders.leadMinutes
-                                liveCountdownEnabled = nextProfile.preReminders.enableLiveCountdown
-                            }
-                            alertMode = nextProfile.alertMode
-                            vibrationPattern = nextProfile.vibrationPattern
-                            vibrationProfile = nextProfile.vibrationProfile
-                            crescendo = nextProfile.crescendoEnabled
-                            snoozeMin = nextProfile.snoozeDurationMin
-                            dismissChallenge = nextProfile.highDismissChallenge
+                item(key = "time_selector") {
+                    CompactTimeSelector(
+                        hour = hour,
+                        minute = minute,
+                        use24HourClock = use24HourClock,
+                        timeRevision = 0,
+                        formattedTime = formatHourMinute(hour, minute),
+                        relativeCaption = "Tap to adjust with Keypad or Clock Dial",
+                        accentColor = tierColors.accent,
+                        onTimeChanged = { newH, newM ->
+                            hour = newH
+                            minute = newM
                         }
                     )
                 }
-            }
 
-            item(key = "permission_guardrail") {
-                InlinePermissionGuardrail(
-                    tier = priorityTier,
-                    issues = tierIssues,
-                    onFixCheck = onFixCheck
-                )
-            }
+                item(key = "label_fields") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("Label") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = note,
+                            onValueChange = { note = it },
+                            label = { Text("Note / Checklist (optional)") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
 
-            item(key = "pre_reminders") {
-                PreReminderSelector(
-                    selectedMinutes = preMinutes,
-                    defaultMinutes = activeProfile.preReminders.leadMinutes,
-                    isOverridden = hasCustomPreReminders,
-                    liveCountdownEnabled = liveCountdownEnabled,
-                    showLiveCountdownToggle = priorityTier == PriorityTier.HIGH || priorityTier == PriorityTier.VERY_HIGH,
-                    onMinutesChange = { updated ->
-                        preMinutes = updated
-                        hasCustomPreReminders = updated.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
-                            liveCountdownEnabled != activeProfile.preReminders.enableLiveCountdown
-                    },
-                    onLiveCountdownChange = { enabled ->
-                        liveCountdownEnabled = enabled
-                        hasCustomPreReminders = preMinutes.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
-                            enabled != activeProfile.preReminders.enableLiveCountdown
-                    },
-                    onResetToDefault = {
-                        hasCustomPreReminders = false
-                        preMinutes = activeProfile.preReminders.leadMinutes
-                        liveCountdownEnabled = activeProfile.preReminders.enableLiveCountdown
-                    },
-                    tier = priorityTier
-                )
-            }
-
-            if (priorityTier == PriorityTier.HIGH) {
-                item(key = "alert_mode") {
+                item(key = "priority_selector") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Alert Mode",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Priority Tier",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        PriorityTierSelector(
+                            selected = priorityTier,
+                            veryHighDismissalMode = veryHighDismissalOverride
+                                ?: prioritySettings.veryHigh.veryHighConfig.dismissalMode,
+                            onSelect = { nextTier ->
+                                priorityTier = nextTier
+                                val nextProfile = prioritySettings.profileFor(nextTier)
+                                if (!hasCustomPreReminders) {
+                                    preMinutes = nextProfile.preReminders.leadMinutes
+                                    liveCountdownEnabled = nextProfile.preReminders.enableLiveCountdown
+                                }
+                                alertMode = nextProfile.alertMode
+                                vibrationPattern = nextProfile.vibrationPattern
+                                vibrationProfile = nextProfile.vibrationProfile
+                                crescendo = nextProfile.crescendoEnabled
+                                snoozeMin = nextProfile.snoozeDurationMin
+                                dismissChallenge = nextProfile.highDismissChallenge
+                                veryHighDismissalOverride = null
+                            }
+                        )
+                    }
+                }
+
+                item(key = "permission_guardrail") {
+                    InlinePermissionGuardrail(
+                        tier = priorityTier,
+                        issues = tierIssues,
+                        onFixCheck = onFixCheck
+                    )
+                }
+
+                item(key = "pre_reminders") {
+                    PreReminderSelector(
+                        selectedMinutes = preMinutes,
+                        defaultMinutes = activeProfile.preReminders.leadMinutes,
+                        isOverridden = hasCustomPreReminders,
+                        liveCountdownEnabled = liveCountdownEnabled,
+                        showLiveCountdownToggle = priorityTier == PriorityTier.HIGH || priorityTier == PriorityTier.VERY_HIGH,
+                        onMinutesChange = { updated ->
+                            preMinutes = updated
+                            hasCustomPreReminders = updated.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
+                                liveCountdownEnabled != activeProfile.preReminders.enableLiveCountdown
+                        },
+                        onLiveCountdownChange = { enabled ->
+                            liveCountdownEnabled = enabled
+                            hasCustomPreReminders = preMinutes.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
+                                enabled != activeProfile.preReminders.enableLiveCountdown
+                        },
+                        onResetToDefault = {
+                            hasCustomPreReminders = false
+                            preMinutes = activeProfile.preReminders.leadMinutes
+                            liveCountdownEnabled = activeProfile.preReminders.enableLiveCountdown
+                        },
+                        tier = priorityTier
+                    )
+                }
+
+                if (priorityTier == PriorityTier.HIGH) {
+                    item(key = "alert_mode") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Alert Mode",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            ExpressiveConnectedButtonGroup(
+                                options = listOf(
+                                    AlertMode.SOUND_AND_VIBRATE,
+                                    AlertMode.VIBRATE_ONLY,
+                                    AlertMode.SOUND_ONLY
+                                ),
+                                selectedOption = alertMode,
+                                onSelect = { alertMode = it },
+                                accentColor = tierColors.accent,
+                                onAccentColor = tierColors.onAccent,
+                                minHeight = 46.dp,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                            ) { mode, isSelected ->
+                                val label = when (mode) {
+                                    AlertMode.SOUND_AND_VIBRATE -> "Sound+Vibe"
+                                    AlertMode.VIBRATE_ONLY -> "Vibrate"
+                                    AlertMode.SOUND_ONLY -> "Sound"
+                                }
+                                Text(
+                                    text = label,
+                                    style = if (isSelected) {
+                                        MaterialTheme.typography.labelMediumEmphasized
+                                    } else {
+                                        MaterialTheme.typography.labelMedium
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY) {
+                    item(key = "vibration_pattern") {
+                        key(priorityTier) {
+                            VariableVibrationDesigner(
+                                selectedPattern = vibrationPattern,
+                                profile = vibrationProfile,
+                                accentColor = tierColors.accent,
+                                onAccentColor = tierColors.onAccent,
+                                onPatternSelected = { vibrationPattern = it },
+                                onProfileChanged = { vibrationProfile = it },
+                                onPreviewPattern = onPreviewVibration,
+                                onRecorderTap = onRecorderTap,
+                                onStopPreview = onStopPreviewVibration
+                            )
+                        }
+                    }
+                }
+
+                if (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY) {
+                    item(key = "crescendo") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                .clickable { crescendo = !crescendo }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            listOf(
-                                AlertMode.SOUND_AND_VIBRATE to "Sound + Vibrate",
-                                AlertMode.VIBRATE_ONLY to "Vibrate Only",
-                                AlertMode.SOUND_ONLY to "Sound Only"
-                            ).forEach { (mode, label) ->
-                                ToggleButton(
-                                    checked = alertMode == mode,
-                                    onCheckedChange = { alertMode = mode },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    colors = ToggleButtonDefaults.colors(
-                                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                        checkedContainerColor = tierColors.accent,
-                                        checkedContentColor = tierColors.onAccent
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Gradual volume fade-in", style = MaterialTheme.typography.titleMediumEmphasized)
+                                Text(
+                                    "Smoothly raises alarm volume over 20 seconds",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = crescendo,
+                                onCheckedChange = { crescendo = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = tierColors.onAccent,
+                                    checkedTrackColor = tierColors.accent
+                                )
+                            )
+                        }
+                    }
+                }
+
+                item(key = "snooze") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Snooze duration",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        ExpressiveConnectedButtonGroup(
+                            options = listOf(5, 10, 15, 20, 30),
+                            selectedOption = snoozeMin,
+                            onSelect = { snoozeMin = it },
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent,
+                            minHeight = 44.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) { mins, isSelected ->
+                            Text(
+                                text = "${mins}m",
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (priorityTier == PriorityTier.HIGH) {
+                    item(key = "high_dismiss") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Dismiss style",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                DismissChallenge.entries.forEach { challenge ->
+                                    FilterChip(
+                                        selected = dismissChallenge == challenge,
+                                        onClick = { dismissChallenge = challenge },
+                                        label = { Text(challenge.displayName) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = tierColors.container,
+                                            selectedLabelColor = tierColors.onContainer
+                                        ),
+                                        modifier = Modifier.minimumInteractiveComponentSize()
                                     )
-                                ) {
-                                    Text(label, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY) {
-                item(key = "vibration_pattern") {
-                    VariableVibrationDesigner(
-                        selectedPattern = vibrationPattern,
-                        profile = vibrationProfile,
-                        accentColor = tierColors.accent,
-                        onAccentColor = tierColors.onAccent,
-                        onPatternSelected = { vibrationPattern = it },
-                        onProfileChanged = { vibrationProfile = it },
-                        onPreviewPattern = onPreviewVibration,
-                        onRecorderTap = onRecorderTap
-                    )
-                }
-            }
-
-            if (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY) {
-                item(key = "crescendo") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                            .clickable { crescendo = !crescendo }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Gradual volume fade-in", style = MaterialTheme.typography.titleMedium)
+                if (priorityTier == PriorityTier.VERY_HIGH) {
+                    item(key = "very_high_gate") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                "Smoothly raises alarm volume over 20 seconds",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Very High dismissal gate",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = crescendo,
-                            onCheckedChange = { crescendo = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = tierColors.onAccent,
-                                checkedTrackColor = tierColors.accent
-                            )
-                        )
-                    }
-                }
-            }
-
-            item(key = "snooze") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Snooze duration",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(5, 10, 15, 20, 30).forEach { mins ->
-                            FilterChip(
-                                selected = snoozeMin == mins,
-                                onClick = { snoozeMin = mins },
-                                label = { Text("${mins}m") },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (priorityTier == PriorityTier.HIGH) {
-                item(key = "high_dismiss") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Dismiss style",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            DismissChallenge.entries.forEach { challenge ->
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 FilterChip(
-                                    selected = dismissChallenge == challenge,
-                                    onClick = { dismissChallenge = challenge },
-                                    label = { Text(challenge.displayName) },
+                                    selected = veryHighDismissalOverride == null,
+                                    onClick = { veryHighDismissalOverride = null },
+                                    label = {
+                                        Text("Default (${activeProfile.veryHighConfig.dismissalMode.displayName})")
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = tierColors.container,
+                                        selectedLabelColor = tierColors.onContainer
+                                    ),
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 )
+                                VeryHighDismissalMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = veryHighDismissalOverride == mode,
+                                        onClick = { veryHighDismissalOverride = mode },
+                                        label = { Text(mode.displayName) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = tierColors.container,
+                                            selectedLabelColor = tierColors.onContainer
+                                        ),
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                item { Spacer(Modifier.height(6.dp)) }
             }
 
-            if (priorityTier == PriorityTier.VERY_HIGH) {
-                item(key = "very_high_gate") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Very High dismissal gate",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            FilterChip(
-                                selected = veryHighDismissalOverride == null,
-                                onClick = { veryHighDismissalOverride = null },
-                                label = {
-                                    Text("Default (${activeProfile.veryHighConfig.dismissalMode.displayName})")
-                                },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                            VeryHighDismissalMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = veryHighDismissalOverride == mode,
-                                    onClick = { veryHighDismissalOverride = mode },
-                                    label = { Text(mode.displayName) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            HorizontalDivider(color = semanticColors.hairlineBorder)
 
-            item(key = "save_item_cta") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
                 Button(
                     onClick = {
                         val preOverride = if (hasCustomPreReminders) {
@@ -1289,8 +1591,7 @@ private fun TemplateItemEditorSheet(
                 ) {
                     Text(
                         text = "Save ${priorityTier.displayName} Item",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMediumEmphasized
                     )
                 }
             }

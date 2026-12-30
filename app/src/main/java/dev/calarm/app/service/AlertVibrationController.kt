@@ -141,15 +141,17 @@ class AlertVibrationController @Inject constructor(
         runCatching { getSystemVibrator()?.cancel() }
     }
 
-    /**
-     * Plays a single non-looping haptic signature (used for live pattern previews,
-     * LOW priority subtle reminders, and pre-reminder nudges).
-     */
+    fun cancelOneShotPreview() {
+        if (isVibrating) return
+        runCatching { getSystemVibrator()?.cancel() }
+    }
+
     fun playOneShot(
         pattern: VibrationPattern,
         profile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT,
         isAlarmUsage: Boolean = false
     ) {
+        if (isVibrating) return
         val vibrator = getSystemVibrator() ?: return
         if (!vibrator.hasVibrator()) return
         val hasAmplitude = vibrator.hasAmplitudeControl()
@@ -169,10 +171,8 @@ class AlertVibrationController @Inject constructor(
         vibrateEffect(vibrator, effect, isAlarmUsage)
     }
 
-    /**
-     * Short crisp haptic tap played while recording a custom rhythm pattern.
-     */
     fun playRecorderTap(intensityScale: Float = 0.85f) {
+        if (isVibrating) return
         val vibrator = getSystemVibrator() ?: return
         if (!vibrator.hasVibrator()) return
         val amp = (210 * intensityScale.coerceIn(0.25f, 1.0f)).toInt().coerceIn(40, 255)

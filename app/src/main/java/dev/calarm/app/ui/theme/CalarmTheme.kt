@@ -47,10 +47,10 @@ val LocalBottomChromePadding = compositionLocalOf { 118.dp }
 val Typography.alertClockHero: TextStyle
     get() = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Black,
         fontSize = 76.sp,
         lineHeight = 80.sp,
-        letterSpacing = (-2.6).sp,
+        letterSpacing = (-2.8).sp,
         fontFeatureSettings = "tnum"
     )
 
@@ -65,10 +65,10 @@ val CalarmExpressiveShapes = Shapes(
 val CalarmTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 56.sp,
         lineHeight = 60.sp,
-        letterSpacing = (-2.0).sp,
+        letterSpacing = (-1.8).sp,
         fontFeatureSettings = "tnum"
     ),
     displayMedium = TextStyle(
@@ -76,27 +76,43 @@ val CalarmTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 40.sp,
         lineHeight = 44.sp,
-        letterSpacing = (-1.2).sp,
+        letterSpacing = (-1.0).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.8).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 36.sp,
-        letterSpacing = (-0.8).sp
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
         fontFeatureSettings = "tnum"
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.2).sp,
@@ -104,9 +120,16 @@ val CalarmTypography = Typography(
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         fontFeatureSettings = "tnum"
     ),
     bodyLarge = TextStyle(
@@ -122,6 +145,13 @@ val CalarmTypography = Typography(
         lineHeight = 19.sp,
         fontFeatureSettings = "tnum"
     ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontFeatureSettings = "tnum"
+    ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
@@ -132,10 +162,10 @@ val CalarmTypography = Typography(
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.25.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
@@ -144,6 +174,119 @@ val CalarmTypography = Typography(
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.3.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    displayLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Black,
+        fontSize = 58.sp,
+        lineHeight = 62.sp,
+        letterSpacing = (-2.2).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    displayMediumEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 44.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-1.4).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    displaySmallEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 36.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-1.0).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    headlineLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-1.0).sp
+    ),
+    headlineMediumEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    headlineSmallEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleMediumEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleSmallEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    bodyLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
+        lineHeight = 22.sp
+    ),
+    bodyMediumEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    bodySmallEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    labelLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.1.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    labelMediumEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.4.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    labelSmallEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.45.sp,
         fontFeatureSettings = "tnum"
     )
 )
@@ -176,6 +319,7 @@ fun CalarmTheme(
     themePolarity: ThemePolarity = ThemePolarity.SYSTEM,
     wallpaperUseLightText: Boolean = true,
     hazeState: HazeState,
+    adaptiveInfo: CalarmAdaptiveInfo = rememberCalarmAdaptiveInfo(),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -191,7 +335,11 @@ fun CalarmTheme(
     val reducedMotion = rememberReducedMotionState()
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = if (reducedMotion) spring(stiffness = Spring.StiffnessHigh) else spring(stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
+        },
         label = "accentColor"
     )
 
@@ -242,9 +390,9 @@ fun CalarmTheme(
             val tertiaryAccent = Color(0xFF4CD4A9)
             val isAmoled = backgroundStyle == BackgroundStyle.PURE_BLACK
             val baseBg = if (isAmoled) Color(0xFF000000) else Color(0xFF0D1119)
-            val surfLow = if (isAmoled) Color(0xFF090A0D) else Color(0xFF131823)
-            val surfMid = if (isAmoled) Color(0xFF111217) else Color(0xFF1A202E)
-            val surfHigh = if (isAmoled) Color(0xFF1A1C23) else Color(0xFF232B3D)
+            val surfLow = if (isAmoled) Color(0xFF0A0B0F) else Color(0xFF131823)
+            val surfMid = if (isAmoled) Color(0xFF12141B) else Color(0xFF1A202E)
+            val surfHigh = if (isAmoled) Color(0xFF1B1E28) else Color(0xFF232B3D)
 
             darkColorScheme(
                 primary = animatedAccent,
@@ -291,7 +439,8 @@ fun CalarmTheme(
         LocalBlurQuality provides blurQuality,
         LocalIsLightTheme provides isLight,
         LocalCalarmColors provides semanticColors,
-        LocalReducedMotion provides reducedMotion
+        LocalReducedMotion provides reducedMotion,
+        LocalCalarmAdaptive provides adaptiveInfo
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

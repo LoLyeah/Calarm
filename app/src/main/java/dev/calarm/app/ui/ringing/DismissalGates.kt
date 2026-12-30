@@ -1,7 +1,15 @@
 package dev.calarm.app.ui.ringing
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,10 +21,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,7 +56,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,12 +70,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -77,13 +91,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,10 +103,14 @@ import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.theme.CalarmHaptics
 import dev.calarm.app.ui.theme.CalarmMotion
 import dev.calarm.app.ui.theme.LocalCalarmColors
+import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
-import kotlinx.coroutines.CancellationException
+import dev.calarm.app.ui.theme.adaptForTextOnSurface
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.random.Random
@@ -110,26 +126,41 @@ fun HoldToConfirmGate(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
     val semanticColors = LocalCalarmColors.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
 
     val currentOnGatePassed by rememberUpdatedState(onGatePassed)
     val currentOnGestureEngaged by rememberUpdatedState(onGestureEngagedChanged)
+    val fastSpatialFloat = calarmFastSpatialSpec<Float>()
+    val adaptedAccent = accentColor.adaptForTextOnSurface(isLight)
 
     val durationSec = holdDurationSeconds.coerceIn(2, 10)
     val durationMs = durationSec * 1000
     val progressAnim = remember { Animatable(0f) }
-    val filledPastCenter by remember { derivedStateOf { progressAnim.value >= 0.48f } }
 
     var isHolding by remember { mutableStateOf(false) }
     var remainingTenths by remember(durationSec) { mutableIntStateOf(durationSec * 10) }
     var showEarlyHint by remember { mutableStateOf(false) }
     var completed by remember { mutableStateOf(false) }
     var showAccessibleConfirm by remember { mutableStateOf(false) }
+    var activeFillJob by remember { mutableStateOf<Job?>(null) }
+    var activeTickerJob by remember { mutableStateOf<Job?>(null) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isHolding && !reducedMotion) 0.985f else 1f,
+        animationSpec = fastSpatialFloat,
+        label = "holdGatePressScale"
+    )
 
     DisposableEffect(Unit) {
-        onDispose { currentOnGestureEngaged(false) }
+        onDispose {
+            activeFillJob?.cancel()
+            activeTickerJob?.cancel()
+            currentOnGestureEngaged(false)
+        }
     }
 
     val statusText = when {
@@ -151,6 +182,10 @@ fun HoldToConfirmGate(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(72.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
                 .semantics {
                     contentDescription = "Hold for $durationSec seconds to confirm $actionLabel"
                     customActions = listOf(
@@ -207,32 +242,26 @@ fun HoldToConfirmGate(
                                 delay(50L)
                             }
                         }
+                        activeFillJob = fillJob
+                        activeTickerJob = tickerJob
 
-                        var cancelledByScope = false
-                        try {
-                            waitForUpOrCancellation()
-                        } catch (e: CancellationException) {
-                            cancelledByScope = true
-                            throw e
-                        } finally {
-                            if (!completed) {
-                                fillJob.cancel()
-                                tickerJob.cancel()
-                                isHolding = false
-                                remainingTenths = durationSec * 10
-                                currentOnGestureEngaged(false)
-                                if (!cancelledByScope) {
-                                    showEarlyHint = true
-                                    CalarmHaptics.reject(context)
-                                    scope.launch {
-                                        if (reducedMotion) {
-                                            progressAnim.snapTo(0f)
-                                        } else {
-                                            progressAnim.animateTo(0f, CalarmMotion.DetentSpringBack)
-                                        }
-                                    }
+                        waitForUpOrCancellation()
+
+                        if (!completed) {
+                            fillJob.cancel()
+                            tickerJob.cancel()
+                            activeFillJob = null
+                            activeTickerJob = null
+                            isHolding = false
+                            remainingTenths = durationSec * 10
+                            currentOnGestureEngaged(false)
+                            showEarlyHint = true
+                            CalarmHaptics.reject(context)
+                            scope.launch {
+                                if (reducedMotion) {
+                                    progressAnim.snapTo(0f)
                                 } else {
-                                    scope.launch { progressAnim.snapTo(0f) }
+                                    progressAnim.animateTo(0f, fastSpatialFloat)
                                 }
                             }
                         }
@@ -247,33 +276,69 @@ fun HoldToConfirmGate(
                     .fillMaxSize()
                     .drawBehind {
                         val frac = progressAnim.value.coerceIn(0f, 1f)
-                        if (frac > 0f) {
+                        if (frac > 0.001f) {
+                            val fillWidth = size.width * frac
+                            val fillLeft = if (isRtl) size.width - fillWidth else 0f
+                            val corner = CornerRadius(size.height / 2f, size.height / 2f)
                             drawRoundRect(
-                                color = accentColor.copy(alpha = 0.88f),
-                                topLeft = Offset.Zero,
-                                size = Size(size.width * frac, size.height),
-                                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                color = accentColor.copy(alpha = 0.94f),
+                                topLeft = Offset(fillLeft, 0f),
+                                size = Size(fillWidth, size.height),
+                                cornerRadius = corner
+                            )
+                            val glowStroke = (4.dp.toPx() * (1f - frac * 0.45f)).coerceAtLeast(2.dp.toPx())
+                            drawRoundRect(
+                                color = accentColor.copy(alpha = (0.24f + 0.62f * frac).coerceAtMost(0.92f)),
+                                topLeft = Offset(glowStroke / 2f, glowStroke / 2f),
+                                size = Size(size.width - glowStroke, size.height - glowStroke),
+                                cornerRadius = corner,
+                                style = Stroke(width = glowStroke)
                             )
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val frac = progressAnim.value.coerceIn(0f, 1f)
+                            if (frac < 0.999f) {
+                                val left = if (isRtl) 0f else size.width * frac
+                                val right = if (isRtl) size.width * (1f - frac) else size.width
+                                clipRect(left = left, top = 0f, right = right, bottom = size.height) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.TouchApp,
-                        contentDescription = null,
-                        tint = if (filledPastCenter) onAccentColor else accentColor,
-                        modifier = Modifier.size(24.dp)
+                    HoldGateLabelRow(
+                        statusText = statusText,
+                        iconTint = adaptedAccent,
+                        textColor = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (filledPastCenter) onAccentColor else MaterialTheme.colorScheme.onSurface
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val frac = progressAnim.value.coerceIn(0f, 1f)
+                            if (frac > 0.001f) {
+                                val left = if (isRtl) size.width * (1f - frac) else 0f
+                                val right = if (isRtl) size.width else size.width * frac
+                                clipRect(left = left, top = 0f, right = right, bottom = size.height) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    HoldGateLabelRow(
+                        statusText = statusText,
+                        iconTint = onAccentColor,
+                        textColor = onAccentColor
                     )
                 }
             }
@@ -283,7 +348,10 @@ fun HoldToConfirmGate(
     if (showAccessibleConfirm) {
         AlertDialog(
             onDismissRequest = { showAccessibleConfirm = false },
+            shape = RoundedCornerShape(28.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = { Text("Confirm $actionLabel?") },
             text = { Text("Accessible confirmation stops the alert and clears anti-ignore re-triggers.") },
             confirmButton = {
@@ -310,6 +378,31 @@ fun HoldToConfirmGate(
 }
 
 @Composable
+private fun HoldGateLabelRow(
+    statusText: String,
+    iconTint: Color,
+    textColor: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(horizontal = 20.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.TouchApp,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = textColor
+        )
+    }
+}
+
+@Composable
 fun DragToUnlockGate(
     label: String,
     releaseLabel: String,
@@ -328,6 +421,8 @@ fun DragToUnlockGate(
 
     val currentOnGatePassed by rememberUpdatedState(onGatePassed)
     val currentOnGestureEngaged by rememberUpdatedState(onGestureEngagedChanged)
+    val fastSpatialFloat = calarmFastSpatialSpec<Float>()
+    val fastSpatialDp = calarmFastSpatialSpec<Dp>()
 
     val thumbSizeDp = 60.dp
     val padDp = 6.dp
@@ -341,6 +436,32 @@ fun DragToUnlockGate(
     val animOffsetPx = remember { Animatable(0f) }
     var lastMilestone by remember { mutableIntStateOf(0) }
     var thresholdArmed by remember { mutableStateOf(false) }
+
+    val thumbScale by animateFloatAsState(
+        targetValue = if (thresholdArmed && !reducedMotion) 1.08f else 1f,
+        animationSpec = fastSpatialFloat,
+        label = "dragThumbScale"
+    )
+    val thumbCorner by animateDpAsState(
+        targetValue = if (thresholdArmed) 18.dp else 30.dp,
+        animationSpec = fastSpatialDp,
+        label = "dragThumbCorner"
+    )
+
+    val chevronPhase = if (reducedMotion) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "dragTrackChevrons")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "chevronSweep"
+        ).value
+    }
 
     DisposableEffect(Unit) {
         onDispose { currentOnGestureEngaged(false) }
@@ -365,15 +486,16 @@ fun DragToUnlockGate(
         tintAlpha = 0.72f,
         accentRimColor = accentColor
     ) {
+        val dragFraction = (animOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
                     val progressWidth = (animOffsetPx.value + thumbSizePx + padPx).coerceIn(0f, size.width)
-                    val fraction = (animOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
-                    if (fraction > 0.02f) {
+                    if (dragFraction > 0.02f) {
                         drawRoundRect(
-                            color = accentColor.copy(alpha = 0.14f + fraction * 0.22f),
+                            color = accentColor.copy(alpha = 0.14f + dragFraction * 0.24f),
                             topLeft = if (isRtl) Offset(size.width - progressWidth, 0f) else Offset.Zero,
                             size = Size(progressWidth, size.height),
                             cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
@@ -383,22 +505,54 @@ fun DragToUnlockGate(
                 .padding(padDp),
             contentAlignment = Alignment.CenterStart
         ) {
+            val chevronGroupAlpha = (1f - dragFraction * 1.4f).coerceIn(0f, 1f)
+            if (chevronGroupAlpha > 0.02f) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy((-8).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (idx in 0..2) {
+                        val pulseAlpha = if (reducedMotion) {
+                            0.26f
+                        } else {
+                            val peakPos = idx * 0.28f + 0.18f
+                            val dist = abs(chevronPhase - peakPos)
+                            (0.55f - dist * 1.35f).coerceIn(0.14f, 0.55f)
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = pulseAlpha * chevronGroupAlpha),
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer { scaleX = dragSign }
+                        )
+                    }
+                }
+            }
+
             Text(
                 text = if (thresholdArmed) releaseLabel else label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 44.dp),
+                    .padding(horizontal = 48.dp),
                 textAlign = TextAlign.Center
             )
 
             Box(
                 modifier = Modifier
-                    .graphicsLayer { translationX = animOffsetPx.value * dragSign }
+                    .graphicsLayer {
+                        translationX = animOffsetPx.value * dragSign
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
                     .size(thumbSizeDp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(thumbCorner))
                     .background(accentColor)
                     .draggable(
                         orientation = Orientation.Horizontal,
@@ -440,7 +594,7 @@ fun DragToUnlockGate(
                                     if (reducedMotion) {
                                         animOffsetPx.snapTo(0f)
                                     } else {
-                                        animOffsetPx.animateTo(0f, CalarmMotion.DetentSpringBack)
+                                        animOffsetPx.animateTo(0f, fastSpatialFloat)
                                     }
                                 }
                             }
@@ -478,6 +632,8 @@ fun QuickMathKeypadGate(
 
     val currentOnGatePassed by rememberUpdatedState(onGatePassed)
     val currentOnGestureEngaged by rememberUpdatedState(onGestureEngagedChanged)
+    val fastSpatialFloat = calarmFastSpatialSpec<Float>()
+    val fastSpatialDp = calarmFastSpatialSpec<Dp>()
 
     val totalProblems = problemCount.coerceIn(1, 3)
     var currentIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -491,6 +647,21 @@ fun QuickMathKeypadGate(
 
     val answer = operandA + operandB
     val answerStr = answer.toString()
+
+    val activeBorderAlpha = if (reducedMotion) {
+        1f
+    } else {
+        val pulseTransition = rememberInfiniteTransition(label = "mathSlotPulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.42f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mathSlotBorderAlpha"
+        ).value
+    }
 
     DisposableEffect(Unit) {
         onDispose { currentOnGestureEngaged(false) }
@@ -516,39 +687,33 @@ fun QuickMathKeypadGate(
             if (next.toIntOrNull() == answer) {
                 inputLocked = true
                 scope.launch {
-                    try {
-                        delay(120L)
-                        if (currentIndex + 1 < totalProblems) {
-                            CalarmHaptics.patternNodeTick(context, currentIndex)
-                            currentIndex++
-                            operandA = Random.nextInt(12, 44)
-                            operandB = Random.nextInt(8, 34)
-                            inputDigits = ""
-                        } else {
-                            currentOnGestureEngaged(false)
-                            CalarmHaptics.confirm(context)
-                            currentOnGatePassed()
-                        }
-                    } finally {
-                        inputLocked = false
+                    delay(120L)
+                    if (currentIndex + 1 < totalProblems) {
+                        CalarmHaptics.patternNodeTick(context, currentIndex)
+                        currentIndex++
+                        operandA = Random.nextInt(12, 44)
+                        operandB = Random.nextInt(8, 34)
+                        inputDigits = ""
+                    } else {
+                        currentOnGestureEngaged(false)
+                        CalarmHaptics.confirm(context)
+                        currentOnGatePassed()
                     }
+                    inputLocked = false
                 }
             } else {
                 inputLocked = true
                 wrongAttempt = true
                 CalarmHaptics.reject(context)
                 scope.launch {
-                    try {
-                        if (!reducedMotion) {
-                            shakeAnim.snapTo(0f)
-                            shakeAnim.animateTo(0f, CalarmMotion.ErrorShakeSpec)
-                        } else {
-                            delay(260L)
-                        }
-                        inputDigits = ""
-                    } finally {
-                        inputLocked = false
+                    if (!reducedMotion) {
+                        shakeAnim.snapTo(0f)
+                        shakeAnim.animateTo(0f, CalarmMotion.ErrorShakeSpec)
+                    } else {
+                        delay(260L)
                     }
+                    inputDigits = ""
+                    inputLocked = false
                 }
             }
         }
@@ -570,11 +735,37 @@ fun QuickMathKeypadGate(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (totalProblems > 1) {
-                Text(
-                    text = "Problem ${currentIndex + 1} of $totalProblems",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (dotIdx in 0 until totalProblems) {
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (dotIdx == currentIndex) 20.dp else 8.dp,
+                                animationSpec = fastSpatialDp,
+                                label = "mathProgressDot$dotIdx"
+                            )
+                            val dotColor = when {
+                                dotIdx < currentIndex -> semanticColors.statusSuccess
+                                dotIdx == currentIndex -> accentColor
+                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(dotWidth)
+                                    .height(8.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${currentIndex + 1} of $totalProblems",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Row(
@@ -583,14 +774,14 @@ fun QuickMathKeypadGate(
             ) {
                 Text(
                     text = "$operandA + $operandB =",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineMediumEmphasized.copy(fontSize = 28.sp),
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (idx in answerStr.indices) {
                         val ch = inputDigits.getOrNull(idx)?.toString() ?: ""
+                        val isActiveSlot = idx == inputDigits.length && !wrongAttempt
                         Box(
                             modifier = Modifier
                                 .size(width = 44.dp, height = 50.dp)
@@ -600,10 +791,10 @@ fun QuickMathKeypadGate(
                                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 )
                                 .border(
-                                    width = 1.5.dp,
+                                    width = if (isActiveSlot || wrongAttempt) 2.dp else 1.25.dp,
                                     color = when {
                                         wrongAttempt -> semanticColors.statusDanger
-                                        idx == inputDigits.length -> accentColor
+                                        isActiveSlot -> accentColor.copy(alpha = activeBorderAlpha)
                                         else -> semanticColors.hairlineBorder
                                     },
                                     shape = RoundedCornerShape(14.dp)
@@ -612,8 +803,7 @@ fun QuickMathKeypadGate(
                         ) {
                             Text(
                                 text = ch,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.headlineMediumEmphasized,
                                 color = if (wrongAttempt) {
                                     semanticColors.onStatusDangerContainer
                                 } else {
@@ -628,7 +818,7 @@ fun QuickMathKeypadGate(
             if (wrongAttempt) {
                 Text(
                     text = "Incorrect — try again",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMediumEmphasized,
                     color = semanticColors.statusDanger
                 )
             }
@@ -646,67 +836,102 @@ fun QuickMathKeypadGate(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowKeys.forEach { key ->
-                            val isSpecial = key == "CLR" || key == "DEL"
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        if (isSpecial) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                    )
-                                    .border(1.dp, semanticColors.hairlineBorder, RoundedCornerShape(16.dp))
-                                    .semantics {
-                                        role = Role.Button
-                                        if (key == "CLR") {
-                                            contentDescription = "Clear"
+                            MathKeypadKey(
+                                key = key,
+                                reducedMotion = reducedMotion,
+                                pressScaleSpec = fastSpatialFloat,
+                                onClick = {
+                                    if (inputLocked) return@MathKeypadKey
+                                    when (key) {
+                                        "CLR" -> {
+                                            CalarmHaptics.keyTick(context, view)
+                                            inputDigits = ""
+                                            wrongAttempt = false
                                         }
+                                        "DEL" -> {
+                                            CalarmHaptics.keyTick(context, view)
+                                            if (inputDigits.isNotEmpty()) {
+                                                inputDigits = inputDigits.dropLast(1)
+                                            }
+                                            wrongAttempt = false
+                                        }
+                                        else -> handleDigit(key)
                                     }
-                                    .clickable {
-                                        if (inputLocked) return@clickable
-                                        when (key) {
-                                            "CLR" -> {
-                                                CalarmHaptics.keyTick(context, view)
-                                                inputDigits = ""
-                                                wrongAttempt = false
-                                            }
-                                            "DEL" -> {
-                                                CalarmHaptics.keyTick(context, view)
-                                                if (inputDigits.isNotEmpty()) {
-                                                    inputDigits = inputDigits.dropLast(1)
-                                                }
-                                                wrongAttempt = false
-                                            }
-                                            else -> handleDigit(key)
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (key == "DEL") {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                        contentDescription = "Backspace",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = key,
-                                        style = if (isSpecial) {
-                                            MaterialTheme.typography.labelLarge
-                                        } else {
-                                            MaterialTheme.typography.titleLarge
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MathKeypadKey(
+    key: String,
+    reducedMotion: Boolean,
+    pressScaleSpec: FiniteAnimationSpec<Float>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val semanticColors = LocalCalarmColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
+        animationSpec = pressScaleSpec,
+        label = "keypadKeyScale_$key"
+    )
+    val isSpecial = key == "CLR" || key == "DEL"
+
+    Box(
+        modifier = modifier
+            .height(52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                when {
+                    isPressed -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+                    isSpecial -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                }
+            )
+            .border(1.dp, semanticColors.hairlineBorder, RoundedCornerShape(16.dp))
+            .semantics {
+                role = Role.Button
+                if (key == "CLR") {
+                    contentDescription = "Clear"
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (key == "DEL") {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                contentDescription = "Backspace",
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp)
+            )
+        } else {
+            Text(
+                text = key,
+                style = if (isSpecial) {
+                    MaterialTheme.typography.labelLargeEmphasized
+                } else {
+                    MaterialTheme.typography.titleLargeEmphasized
+                },
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -727,6 +952,7 @@ fun PatternTraceGate(
 
     val currentOnGatePassed by rememberUpdatedState(onGatePassed)
     val currentOnGestureEngaged by rememberUpdatedState(onGestureEngagedChanged)
+    val fastSpatialFloat = calarmFastSpatialSpec<Float>()
 
     val count = nodeCount.coerceIn(4, 6)
     val targetSequenceCsv = rememberSaveable(count) {
@@ -737,12 +963,25 @@ fun PatternTraceGate(
     }
 
     var tracedNodes by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var activePointerOffset by remember { mutableStateOf<Offset?>(null) }
     var wrongOrder by remember { mutableStateOf(false) }
     var gridSizePx by remember { mutableFloatStateOf(1f) }
     val shakeAnim = remember { Animatable(0f) }
 
+    val nodeScales = FloatArray(9)
+    for (idx in 0..8) {
+        nodeScales[idx] = animateFloatAsState(
+            targetValue = if (idx in tracedNodes && !reducedMotion) 1.14f else 1f,
+            animationSpec = fastSpatialFloat,
+            label = "patternNodePop$idx"
+        ).value
+    }
+
     DisposableEffect(Unit) {
-        onDispose { currentOnGestureEngaged(false) }
+        onDispose {
+            activePointerOffset = null
+            currentOnGestureEngaged(false)
+        }
     }
 
     fun handleNodeSelection(nodeIdx: Int) {
@@ -753,6 +992,7 @@ fun PatternTraceGate(
             val updated = tracedNodes + nodeIdx
             tracedNodes = updated
             if (updated.size == targetSequence.size) {
+                activePointerOffset = null
                 currentOnGestureEngaged(false)
                 CalarmHaptics.confirm(context)
                 currentOnGatePassed()
@@ -804,8 +1044,7 @@ fun PatternTraceGate(
                 } else {
                     "Trace or tap 1 → ${targetSequence.size} (${tracedNodes.size}/${targetSequence.size})"
                 },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = if (wrongOrder) semanticColors.statusDanger else MaterialTheme.colorScheme.onSurface
             )
 
@@ -819,31 +1058,32 @@ fun PatternTraceGate(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             currentOnGestureEngaged(true)
-                            try {
-                                val initialHit = hitTestPatternNode(down.position, gridSizePx)
-                                lastVisitedNode = initialHit
-                                if (initialHit != null) {
-                                    handleNodeSelection(initialHit)
-                                }
+                            activePointerOffset = down.position
 
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull() ?: break
-                                    if (!change.pressed) {
-                                        break
-                                    }
-                                    change.consume()
-                                    val hit = hitTestPatternNode(change.position, gridSizePx)
-                                    if (hit != lastVisitedNode) {
-                                        lastVisitedNode = hit
-                                        if (hit != null) {
-                                            handleNodeSelection(hit)
-                                        }
+                            val initialHit = hitTestPatternNode(down.position, gridSizePx)
+                            lastVisitedNode = initialHit
+                            if (initialHit != null) {
+                                handleNodeSelection(initialHit)
+                            }
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                if (!change.pressed) {
+                                    break
+                                }
+                                change.consume()
+                                activePointerOffset = change.position
+                                val hit = hitTestPatternNode(change.position, gridSizePx)
+                                if (hit != lastVisitedNode) {
+                                    lastVisitedNode = hit
+                                    if (hit != null) {
+                                        handleNodeSelection(hit)
                                     }
                                 }
-                            } finally {
-                                currentOnGestureEngaged(false)
                             }
+                            activePointerOffset = null
+                            currentOnGestureEngaged(false)
                         }
                     }
             ) {
@@ -879,11 +1119,34 @@ fun PatternTraceGate(
                         )
                     }
 
+                    val livePointer = activePointerOffset
+                    val lastTraced = tracedNodes.lastOrNull()
+                    if (livePointer != null && lastTraced != null) {
+                        val clampedPointer = Offset(
+                            x = livePointer.x.coerceIn(0f, size.width),
+                            y = livePointer.y.coerceIn(0f, size.height)
+                        )
+                        drawLine(
+                            color = activeStrokeColor.copy(alpha = 0.72f),
+                            start = centerOf(lastTraced),
+                            end = clampedPointer,
+                            strokeWidth = 6.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        drawCircle(
+                            color = activeStrokeColor.copy(alpha = 0.34f),
+                            radius = 12.dp.toPx(),
+                            center = clampedPointer
+                        )
+                    }
+
                     for (idx in 0..8) {
                         val center = centerOf(idx)
                         val isTarget = idx in targetSequence
                         val isTraced = idx in tracedNodes
-                        val radius = if (isTarget) 22.dp.toPx() else 9.dp.toPx()
+                        val scale = nodeScales[idx]
+                        val baseRadius = if (isTarget) 22.dp.toPx() else 9.dp.toPx()
+                        val radius = baseRadius * scale
                         drawCircle(
                             color = when {
                                 isTraced -> activeStrokeColor
@@ -911,6 +1174,7 @@ fun PatternTraceGate(
                                 val idx = row * 3 + col
                                 val orderPos = targetSequence.indexOf(idx)
                                 val isTraced = idx in tracedNodes
+                                val scale = nodeScales[idx]
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -920,9 +1184,12 @@ fun PatternTraceGate(
                                     if (orderPos >= 0) {
                                         Text(
                                             text = (orderPos + 1).toString(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isTraced) onAccentColor else MaterialTheme.colorScheme.onSurface
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            color = if (isTraced) onAccentColor else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = scale
+                                                scaleY = scale
+                                            }
                                         )
                                     }
                                 }
@@ -935,6 +1202,7 @@ fun PatternTraceGate(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TypingConfirmGate(
     targetPhrase: String,
@@ -946,6 +1214,8 @@ fun TypingConfirmGate(
 ) {
     val context = LocalContext.current
     val semanticColors = LocalCalarmColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val fastSpatialFloat = calarmFastSpatialSpec<Float>()
     val normalizedTarget = rememberSaveable(targetPhrase) {
         targetPhrase.trim().uppercase().ifBlank { "ON IT" }
     }
@@ -955,27 +1225,6 @@ fun TypingConfirmGate(
 
     DisposableEffect(Unit) {
         onDispose { onGestureEngagedChanged(false) }
-    }
-
-    val highlightedPhrase = remember(normalizedTarget, typedText, semanticColors) {
-        buildAnnotatedString {
-            normalizedTarget.forEachIndexed { idx, expectedChar ->
-                val actualChar = typedText.getOrNull(idx)
-                val color = when {
-                    actualChar == null -> Color.Unspecified
-                    actualChar.equals(expectedChar, ignoreCase = true) -> semanticColors.statusSuccess
-                    else -> semanticColors.statusDanger
-                }
-                withStyle(
-                    SpanStyle(
-                        color = color,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                ) {
-                    append(expectedChar)
-                }
-            }
-        }
     }
 
     LiquidGlassSurface(
@@ -990,24 +1239,77 @@ fun TypingConfirmGate(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = "Type to confirm",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLargeEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Text(
-                text = highlightedPhrase,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 24.sp,
-                    letterSpacing = 3.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                normalizedTarget.forEachIndexed { idx, expectedChar ->
+                    if (expectedChar == ' ') {
+                        Spacer(Modifier.width(10.dp))
+                    } else {
+                        val actualChar = typedText.getOrNull(idx)
+                        val isMatched = actualChar != null && actualChar.equals(expectedChar, ignoreCase = true)
+                        val isMismatched = actualChar != null && !isMatched
+                        val isCurrent = idx == typedText.length
+
+                        val tileScale by animateFloatAsState(
+                            targetValue = if (isMatched && !reducedMotion) 1.07f else 1f,
+                            animationSpec = fastSpatialFloat,
+                            label = "typeSlotScale$idx"
+                        )
+                        val tileBg = when {
+                            isMatched -> semanticColors.statusSuccessContainer
+                            isMismatched -> semanticColors.statusDangerContainer
+                            isCurrent -> accentColor.copy(alpha = 0.14f)
+                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                        }
+                        val tileBorder = when {
+                            isMatched -> semanticColors.statusSuccess
+                            isMismatched -> semanticColors.statusDanger
+                            isCurrent -> accentColor
+                            else -> semanticColors.hairlineBorder
+                        }
+                        val tileInk = when {
+                            isMatched -> semanticColors.onStatusSuccessContainer
+                            isMismatched -> semanticColors.onStatusDangerContainer
+                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.46f)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 44.dp)
+                                .graphicsLayer {
+                                    scaleX = tileScale
+                                    scaleY = tileScale
+                                }
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tileBg)
+                                .border(
+                                    width = if (isMatched || isMismatched || isCurrent) 1.5.dp else 1.dp,
+                                    color = tileBorder,
+                                    shape = RoundedCornerShape(12.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (actualChar ?: expectedChar).toString(),
+                                style = MaterialTheme.typography.titleLargeEmphasized,
+                                color = tileInk
+                            )
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = typedText,
@@ -1052,7 +1354,7 @@ fun TypingConfirmGate(
             if (pasteBlockedHint) {
                 Text(
                     text = "Type each character manually — paste is disabled.",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmallEmphasized,
                     color = semanticColors.statusDanger
                 )
             }

@@ -1,5 +1,6 @@
 package dev.calarm.app.ui.calendar
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -30,18 +32,21 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,14 +55,18 @@ import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
+import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.PriorityBadge
 import dev.calarm.app.ui.components.formatPreReminderSummary
 import dev.calarm.app.ui.theme.LocalBottomChromePadding
+import dev.calarm.app.ui.theme.LocalCalarmAdaptive
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
+import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -72,8 +81,8 @@ fun CalendarScreen(
     onQuickScheduleOnDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val configuration = LocalConfiguration.current
-    val isTwoPane = configuration.screenWidthDp >= 600
+    val adaptive = LocalCalarmAdaptive.current
+    val isTwoPane = adaptive.isTwoPaneRecommended
     val bottomClearance = LocalBottomChromePadding.current
     val month = state.selectedCalendarMonth
     val selectedDate = state.selectedCalendarDate
@@ -93,15 +102,17 @@ fun CalendarScreen(
     }
 
     if (isTwoPane) {
+        val leftWeight = if (adaptive.isExpandedTablet) 0.50f else 0.52f
+        val rightWeight = 1f - leftWeight
         Row(
             modifier = modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = if (adaptive.isCompactLandscape) 16.dp else 20.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(leftWeight),
                 contentPadding = PaddingValues(top = 16.dp, bottom = bottomClearance),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -117,13 +128,14 @@ fun CalendarScreen(
                         selectedDate = selectedDate,
                         today = today,
                         state = state,
+                        compactLandscape = adaptive.isCompactLandscape,
                         onSelectDate = onSelectDate
                     )
                 }
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(rightWeight),
                 contentPadding = PaddingValues(top = 16.dp, bottom = bottomClearance),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -136,34 +148,41 @@ fun CalendarScreen(
             }
         }
     } else {
-        LazyColumn(
-            modifier = modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            item(key = "header") {
-                CalendarMonthHeader(
-                    month = month,
-                    onSelectMonth = onSelectMonth
-                )
-            }
-            item(key = "month_card") {
-                CalendarMonthGridCard(
-                    monthCells = monthCells,
-                    selectedDate = selectedDate,
-                    today = today,
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 740.dp)
+                    .statusBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "header") {
+                    CalendarMonthHeader(
+                        month = month,
+                        onSelectMonth = onSelectMonth
+                    )
+                }
+                item(key = "month_card") {
+                    CalendarMonthGridCard(
+                        monthCells = monthCells,
+                        selectedDate = selectedDate,
+                        today = today,
+                        state = state,
+                        compactLandscape = false,
+                        onSelectDate = onSelectDate
+                    )
+                }
+                selectedDaySections(
                     state = state,
-                    onSelectDate = onSelectDate
+                    selectedDate = selectedDate,
+                    onToggleDatePin = onToggleDatePin,
+                    onQuickScheduleOnDate = onQuickScheduleOnDate
                 )
             }
-            selectedDaySections(
-                state = state,
-                selectedDate = selectedDate,
-                onToggleDatePin = onToggleDatePin,
-                onQuickScheduleOnDate = onQuickScheduleOnDate
-            )
         }
     }
 }
@@ -180,13 +199,18 @@ private fun CalendarMonthHeader(
     ) {
         Text(
             text = month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onBackground
+            style = MaterialTheme.typography.headlineLargeEmphasized,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
+
+        Spacer(Modifier.width(8.dp))
 
         LiquidGlassSurface(
             shape = RoundedCornerShape(50),
-            tintAlpha = 0.50f,
+            role = GlassSurfaceRole.CHROME,
             clearGlass = true
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,7 +219,7 @@ private fun CalendarMonthHeader(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        Icons.Rounded.ChevronLeft,
+                        imageVector = Icons.Rounded.ChevronLeft,
                         contentDescription = "Previous month",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -205,7 +229,7 @@ private fun CalendarMonthHeader(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        Icons.Rounded.ChevronRight,
+                        imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = "Next month",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -215,28 +239,39 @@ private fun CalendarMonthHeader(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CalendarMonthGridCard(
     monthCells: List<List<LocalDate?>>,
     selectedDate: LocalDate,
     today: LocalDate,
     state: CalarmUiState,
+    compactLandscape: Boolean,
     onSelectDate: (LocalDate) -> Unit
 ) {
+    val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
+    val semanticColors = LocalCalarmColors.current
+    val primary = MaterialTheme.colorScheme.primary
+    val adaptedPrimary = primary.adaptForTextOnSurface(isLight)
+    val onPrimary = primary.accessibleInkColor()
+    val selectedShape = MaterialShapes.Cookie7Sided.toShape()
+    val scaleSpec = calarmFastSpatialSpec<Float>()
+
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        tintAlpha = 0.56f
+        role = GlassSurfaceRole.CARD
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 8.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 DayOfWeek.entries.forEach { day ->
                     Text(
                         text = day.name.take(2),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmallEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
@@ -256,54 +291,86 @@ private fun CalendarMonthGridCard(
                             val activeOnDay = remember(cellDate, state.templates) {
                                 ScheduleResolver.templatesActiveOn(cellDate, state.templates)
                             }
+                            val dayDotColors = remember(activeOnDay, semanticColors) {
+                                val topTiers = activeOnDay
+                                    .flatMap { it.items }
+                                    .filter { it.isEnabled }
+                                    .map { it.priorityTier }
+                                    .distinct()
+                                    .sortedByDescending { it.rank }
+                                    .take(3)
+                                if (topTiers.isNotEmpty()) {
+                                    topTiers.map { tier -> semanticColors.forTier(tier).accent }
+                                } else {
+                                    activeOnDay.take(3).map { tpl -> Color(tpl.accentColorArgb) }
+                                }
+                            }
+
                             val isSelected = cellDate == selectedDate
                             val isToday = cellDate == today
+                            val badgeScale by animateFloatAsState(
+                                targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
+                                animationSpec = scaleSpec,
+                                label = "calendarDateScale"
+                            )
 
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .aspectRatio(0.95f)
+                                    .heightIn(min = if (compactLandscape) 42.dp else 48.dp)
+                                    .aspectRatio(if (compactLandscape) 1.22f else 0.95f)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        when {
-                                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                            isToday -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                            else -> Color.Transparent
-                                        }
-                                    )
-                                    .border(
-                                        width = if (isSelected || isToday) 1.dp else 0.dp,
-                                        color = when {
-                                            isSelected -> MaterialTheme.colorScheme.primary
-                                            isToday -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
-                                            else -> Color.Transparent
-                                        },
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
                                     .clickable { onSelectDate(cellDate) }
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = cellDate.dayOfMonth.toString(),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (compactLandscape) 28.dp else 32.dp)
+                                        .graphicsLayer {
+                                            scaleX = badgeScale
+                                            scaleY = badgeScale
+                                        }
+                                        .then(
+                                            when {
+                                                isSelected -> Modifier
+                                                    .clip(selectedShape)
+                                                    .background(primary)
+                                                isToday -> Modifier
+                                                    .clip(CircleShape)
+                                                    .background(primary.copy(alpha = if (isLight) 0.14f else 0.22f))
+                                                    .border(1.25.dp, adaptedPrimary, CircleShape)
+                                                else -> Modifier
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = cellDate.dayOfMonth.toString(),
+                                        style = if (isSelected || isToday) {
+                                            MaterialTheme.typography.labelLargeEmphasized
+                                        } else {
+                                            MaterialTheme.typography.labelLarge
+                                        },
+                                        color = when {
+                                            isSelected -> onPrimary
+                                            isToday -> adaptedPrimary
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
 
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    activeOnDay.take(3).forEach { tpl ->
+                                    dayDotColors.forEach { dotColor ->
                                         Box(
                                             modifier = Modifier
                                                 .size(5.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(tpl.accentColorArgb))
+                                                .background(dotColor)
                                         )
                                     }
                                 }
@@ -332,7 +399,7 @@ private fun LazyListScope.selectedDaySections(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
@@ -357,8 +424,7 @@ private fun LazyListScope.selectedDaySections(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "Schedule on $shortDate",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.labelLargeEmphasized
                 )
             }
         }
@@ -371,7 +437,7 @@ private fun LazyListScope.selectedDaySections(
             LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(26.dp),
-                tintAlpha = 0.54f
+                role = GlassSurfaceRole.CARD
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -410,8 +476,8 @@ private fun LazyListScope.selectedDaySections(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    tpl.name,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = tpl.name,
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -422,7 +488,7 @@ private fun LazyListScope.selectedDaySections(
                                         isActive -> "Active via regular schedule"
                                         else -> "Tap to pin on this date"
                                     },
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
                                     color = if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -443,12 +509,13 @@ private fun LazyListScope.selectedDaySections(
         item(key = "preview_title") {
             Text(
                 text = "Scheduled (${state.selectedDateInstances.size})",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         items(state.selectedDateInstances, key = { it.instanceKey }) { inst ->
             val semanticColors = LocalCalarmColors.current
+            val isLight = LocalIsLightTheme.current
             val tier = inst.effectivePolicy.tier
             val tierColors = semanticColors.forTier(tier)
             val preSummary = formatPreReminderSummary(
@@ -459,7 +526,7 @@ private fun LazyListScope.selectedDaySections(
             LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                tintAlpha = 0.52f,
+                role = GlassSurfaceRole.CARD,
                 accentRimColor = if (tier.rank >= PriorityTier.HIGH.rank) tierColors.accent else null
             ) {
                 Row(
@@ -471,8 +538,8 @@ private fun LazyListScope.selectedDaySections(
                 ) {
                     Text(
                         text = state.formatTime(inst.effectiveTime),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = tierColors.accent
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        color = tierColors.accent.adaptForTextOnSurface(isLight)
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -484,7 +551,7 @@ private fun LazyListScope.selectedDaySections(
                         ) {
                             Text(
                                 text = inst.item.title,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -507,7 +574,7 @@ private fun LazyListScope.selectedDaySections(
                         Icon(
                             imageVector = Icons.Rounded.Vibration,
                             contentDescription = "Vibrate only",
-                            tint = semanticColors.statusSuccess,
+                            tint = semanticColors.statusSuccess.adaptForTextOnSurface(isLight),
                             modifier = Modifier.size(18.dp)
                         )
                     }

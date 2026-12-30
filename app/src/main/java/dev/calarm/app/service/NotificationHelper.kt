@@ -49,6 +49,9 @@ class NotificationHelper @Inject constructor(
     }
 
     fun ensureChannels() {
+        runCatching {
+            manager.deleteNotificationChannel(ReliabilityDiagnosticsPolicy.LEGACY_CHANNEL_TIER_LOW)
+        }
         val dndAccessGranted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
 
         val lowChannel = NotificationChannel(
@@ -57,7 +60,8 @@ class NotificationHelper @Inject constructor(
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = context.getString(R.string.channel_tier_low_desc)
-            enableVibration(true)
+            setSound(null, null)
+            enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
@@ -104,7 +108,7 @@ class NotificationHelper @Inject constructor(
         ).apply {
             description = context.getString(R.string.channel_pre_reminders_desc)
             setSound(null, null)
-            enableVibration(true)
+            enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
@@ -275,6 +279,7 @@ class NotificationHelper @Inject constructor(
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
             .addAction(0, "Delay +10m", delay10)
@@ -315,6 +320,7 @@ class NotificationHelper @Inject constructor(
             .setContentText("${payload.templateName.ifBlank { "Calarm" }} • at ${payload.formattedTime}")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
             .addAction(0, "Delay +10m", delay10)

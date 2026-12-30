@@ -2,8 +2,12 @@ package dev.calarm.app.ui.theme
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -20,6 +26,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import dev.calarm.app.domain.model.BackgroundStyle
+import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.GradientPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,15 +66,38 @@ fun DynamicAmbientBackground(
 ) {
     val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
+    val blurQuality = LocalBlurQuality.current
     val surfaceColor = MaterialTheme.colorScheme.background
     val surfaceVariant = MaterialTheme.colorScheme.surfaceContainerLow
     val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
 
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = if (reducedMotion) spring(stiffness = Spring.StiffnessHigh) else spring(stiffness = Spring.StiffnessLow),
+        animationSpec = calarmDefaultEffectsSpec(),
         label = "backdropAccent"
     )
+
+    val driftProgress = if (
+        reducedMotion ||
+        blurQuality == BlurQuality.SOLID_MATERIAL ||
+        backgroundStyle == BackgroundStyle.PURE_BLACK ||
+        backgroundStyle == BackgroundStyle.CUSTOM_WALLPAPER
+    ) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "ambientBloom")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ambientBloomDrift"
+        ).value
+    }
 
     when (backgroundStyle) {
         BackgroundStyle.PURE_BLACK -> {
@@ -86,15 +116,22 @@ fun DynamicAmbientBackground(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color(0xFFFFFFFF),
-                                Color(0xFFF4F6FA)
+                                Color(0xFFF3F6FB)
                             )
                         )
+                    )
+                    .ambientRefractionPools(
+                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        primaryGlow = lerp(Color(0xFFDCE6FF), animatedAccent, 0.25f),
+                        secondaryGlow = Color(0xFFE4F4EE),
+                        alphaScale = 0.24f,
+                        drift = driftProgress
                     )
             )
         }
 
         BackgroundStyle.MATERIAL_DYNAMIC -> {
-            val topTint = lerp(surfaceColor, primaryColor, if (isLight) 0.08f else 0.11f)
+            val topTint = lerp(surfaceColor, primaryColor, if (isLight) 0.08f else 0.12f)
             Box(
                 modifier = modifier
                     .fillMaxSize()
@@ -102,6 +139,13 @@ fun DynamicAmbientBackground(
                         Brush.verticalGradient(
                             colors = listOf(topTint, surfaceColor, surfaceVariant)
                         )
+                    )
+                    .ambientRefractionPools(
+                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        primaryGlow = primaryColor,
+                        secondaryGlow = tertiaryColor,
+                        alphaScale = (if (isLight) 0.15f else 0.20f) * intensity.coerceAtMost(1.25f),
+                        drift = driftProgress
                     )
             )
         }
@@ -119,6 +163,13 @@ fun DynamicAmbientBackground(
                             )
                         )
                     )
+                    .ambientRefractionPools(
+                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        primaryGlow = animatedAccent,
+                        secondaryGlow = secondaryColor,
+                        alphaScale = (if (isLight) 0.14f else 0.19f) * intensity.coerceAtMost(1.2f),
+                        drift = driftProgress
+                    )
             )
         }
 
@@ -133,6 +184,13 @@ fun DynamicAmbientBackground(
                         Brush.verticalGradient(
                             colors = listOf(top, mid, base)
                         )
+                    )
+                    .ambientRefractionPools(
+                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        primaryGlow = animatedAccent,
+                        secondaryGlow = secondaryColor,
+                        alphaScale = (if (isLight) 0.18f else 0.24f) * intensity.coerceAtMost(1.25f),
+                        drift = driftProgress
                     )
             )
         }
@@ -196,5 +254,53 @@ fun DynamicAmbientBackground(
                 }
             }
         }
+    }
+}
+
+private fun Modifier.ambientRefractionPools(
+    enabled: Boolean,
+    primaryGlow: Color,
+    secondaryGlow: Color,
+    alphaScale: Float,
+    drift: Float
+): Modifier {
+    if (!enabled || alphaScale <= 0f) return this
+    val clampedAlpha = alphaScale.coerceIn(0.05f, 0.30f)
+    return drawBehind {
+        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+        val minDim = size.minDimension
+        val primaryCenter = Offset(
+            x = size.width * (0.18f + 0.10f * drift),
+            y = size.height * (0.12f + 0.06f * (1f - drift))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    primaryGlow.copy(alpha = clampedAlpha),
+                    Color.Transparent
+                ),
+                center = primaryCenter,
+                radius = minDim * 0.85f
+            ),
+            radius = minDim * 0.85f,
+            center = primaryCenter
+        )
+
+        val secondaryCenter = Offset(
+            x = size.width * (0.86f - 0.09f * drift),
+            y = size.height * (0.78f - 0.07f * drift)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondaryGlow.copy(alpha = clampedAlpha * 0.82f),
+                    Color.Transparent
+                ),
+                center = secondaryCenter,
+                radius = minDim * 0.78f
+            ),
+            radius = minDim * 0.78f,
+            center = secondaryCenter
+        )
     }
 }

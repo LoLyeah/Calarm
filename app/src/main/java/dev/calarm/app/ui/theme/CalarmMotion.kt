@@ -15,9 +15,13 @@ import android.view.View
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -74,6 +78,26 @@ object CalarmMotion {
     const val REDUCED_COMPLETION_HOLD_MS = 350
 }
 
+@Composable
+fun <T> calarmFastSpatialSpec(): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) snap() else MaterialTheme.motionScheme.fastSpatialSpec()
+
+@Composable
+fun <T> calarmDefaultSpatialSpec(): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) snap() else MaterialTheme.motionScheme.defaultSpatialSpec()
+
+@Composable
+fun <T> calarmSlowSpatialSpec(): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) snap() else MaterialTheme.motionScheme.slowSpatialSpec()
+
+@Composable
+fun <T> calarmFastEffectsSpec(): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) tween(60) else MaterialTheme.motionScheme.fastEffectsSpec()
+
+@Composable
+fun <T> calarmDefaultEffectsSpec(): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) tween(80) else MaterialTheme.motionScheme.defaultEffectsSpec()
+
 val LocalReducedMotion = compositionLocalOf { false }
 
 fun Context.isReducedMotionEnabled(): Boolean =
@@ -126,10 +150,10 @@ object CalarmHaptics {
                     .addPrimitive(primitive, if (highUrgency) 0.85f else 0.50f)
                     .compose()
             } else {
-                VibrationEffect.createOneShot(if (highUrgency) 20L else 12L, if (highUrgency) 210 else 120)
+                createSafeOneShot(vibrator, if (highUrgency) 20L else 12L, if (highUrgency) 210 else 120)
             }
         } else {
-            VibrationEffect.createOneShot(if (highUrgency) 20L else 12L, if (highUrgency) 210 else 120)
+            createSafeOneShot(vibrator, if (highUrgency) 20L else 12L, if (highUrgency) 210 else 120)
         }
         vibrateEffect(vibrator, effect)
     }
@@ -140,6 +164,7 @@ object CalarmHaptics {
         val fraction = (stepIndex.coerceIn(0, safeTotal - 1).toFloat() / (safeTotal - 1).coerceAtLeast(1).toFloat())
         val scale = (0.25f + fraction * 0.70f).coerceIn(0.25f, 0.95f)
         val amplitude = (65 + (fraction * 175f).roundToInt()).coerceIn(65, 240)
+        val fallbackDuration = (12L + (fraction * 14f).roundToInt()).coerceIn(12L, 26L)
 
         val effect = if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -149,7 +174,7 @@ object CalarmHaptics {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
                 .compose()
         } else {
-            VibrationEffect.createOneShot(18L, amplitude)
+            createSafeOneShot(vibrator, fallbackDuration, amplitude)
         }
         vibrateEffect(vibrator, effect)
     }
@@ -159,6 +184,7 @@ object CalarmHaptics {
         val clamped = fraction.coerceIn(0f, 1f)
         val scale = (0.30f + clamped * 0.45f).coerceIn(0.30f, 0.75f)
         val amplitude = (80 + (clamped * 100f).roundToInt()).coerceIn(80, 180)
+        val fallbackDuration = (10L + (clamped * 10f).roundToInt()).coerceIn(10L, 20L)
 
         val effect = if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -168,7 +194,7 @@ object CalarmHaptics {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
                 .compose()
         } else {
-            VibrationEffect.createOneShot(14L, amplitude)
+            createSafeOneShot(vibrator, fallbackDuration, amplitude)
         }
         vibrateEffect(vibrator, effect)
     }
@@ -183,15 +209,17 @@ object CalarmHaptics {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
                 .compose()
         } else {
-            VibrationEffect.createOneShot(28L, 255)
+            createSafeOneShot(vibrator, 28L, 255)
         }
         vibrateEffect(vibrator, effect)
     }
 
     fun patternNodeTick(context: Context, stepIndex: Int) {
         val vibrator = resolveVibrator(context) ?: return
-        val scale = (0.50f + stepIndex.coerceIn(0, 5) * 0.09f).coerceIn(0.50f, 0.95f)
-        val amplitude = (140 + stepIndex.coerceIn(0, 5) * 20).coerceIn(140, 240)
+        val clampedStep = stepIndex.coerceIn(0, 5)
+        val scale = (0.50f + clampedStep * 0.09f).coerceIn(0.50f, 0.95f)
+        val amplitude = (140 + clampedStep * 20).coerceIn(140, 240)
+        val fallbackDuration = (14L + clampedStep * 2L).coerceIn(14L, 24L)
 
         val effect = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -208,7 +236,7 @@ object CalarmHaptics {
                     .compose()
             }
 
-            else -> VibrationEffect.createOneShot(16L, amplitude)
+            else -> createSafeOneShot(vibrator, fallbackDuration, amplitude)
         }
         vibrateEffect(vibrator, effect)
     }
@@ -221,7 +249,7 @@ object CalarmHaptics {
             if (handled) return
         }
         val vibrator = resolveVibrator(context) ?: return
-        vibrateEffect(vibrator, VibrationEffect.createOneShot(10L, 95))
+        vibrateEffect(vibrator, createSafeOneShot(vibrator, 10L, 95))
     }
 
     fun reject(context: Context) {
@@ -235,10 +263,10 @@ object CalarmHaptics {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.85f, 70)
                 .compose()
         } else {
-            VibrationEffect.createWaveform(
-                longArrayOf(0L, 35L, 55L, 35L),
-                intArrayOf(0, 210, 0, 210),
-                -1
+            createSafeWaveform(
+                vibrator = vibrator,
+                timings = longArrayOf(0L, 35L, 55L, 35L),
+                amplitudes = intArrayOf(0, 210, 0, 210)
             )
         }
         vibrateEffect(vibrator, effect)
@@ -271,13 +299,40 @@ object CalarmHaptics {
                     .compose()
             }
 
-            else -> VibrationEffect.createWaveform(
-                longArrayOf(0L, 25L, 45L, 55L),
-                intArrayOf(0, 180, 0, 255),
-                -1
+            else -> createSafeWaveform(
+                vibrator = vibrator,
+                timings = longArrayOf(0L, 25L, 45L, 55L),
+                amplitudes = intArrayOf(0, 180, 0, 255)
             )
         }
         vibrateEffect(vibrator, effect)
+    }
+
+    private fun createSafeOneShot(
+        vibrator: Vibrator,
+        durationMs: Long,
+        amplitude: Int
+    ): VibrationEffect {
+        val hasAmplitude = runCatching { vibrator.hasAmplitudeControl() }.getOrDefault(false)
+        val safeAmplitude = if (hasAmplitude) {
+            amplitude.coerceIn(1, 255)
+        } else {
+            VibrationEffect.DEFAULT_AMPLITUDE
+        }
+        return VibrationEffect.createOneShot(durationMs.coerceAtLeast(1L), safeAmplitude)
+    }
+
+    private fun createSafeWaveform(
+        vibrator: Vibrator,
+        timings: LongArray,
+        amplitudes: IntArray
+    ): VibrationEffect {
+        val hasAmplitude = runCatching { vibrator.hasAmplitudeControl() }.getOrDefault(false)
+        return if (hasAmplitude) {
+            VibrationEffect.createWaveform(timings, amplitudes, -1)
+        } else {
+            VibrationEffect.createWaveform(timings, -1)
+        }
     }
 
     private fun resolveVibrator(context: Context): Vibrator? {

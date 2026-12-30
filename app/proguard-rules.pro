@@ -21,6 +21,13 @@
 -keepclasseswithmembers class dev.calarm.app.domain.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class dev.calarm.app.domain.update.**$$serializer { *; }
+-keepclassmembers class dev.calarm.app.domain.update.** {
+    *** Companion;
+}
+-keepclasseswithmembers class dev.calarm.app.domain.update.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 -keep,includedescriptorclasses class dev.calarm.app.service.**$$serializer { *; }
 -keepclassmembers class dev.calarm.app.service.** {
     *** Companion;
