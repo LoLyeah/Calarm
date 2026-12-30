@@ -13,19 +13,24 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,31 +40,36 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlarmOff
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -73,12 +83,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,17 +116,24 @@ import dev.calarm.app.domain.policy.SafetyNetStateMachine
 import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
+import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
+import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.PriorityBadge
 import dev.calarm.app.ui.theme.CalarmHaptics
 import dev.calarm.app.ui.theme.CalarmMotion
 import dev.calarm.app.ui.theme.CalarmTheme
 import dev.calarm.app.ui.theme.DynamicAmbientBackground
+import dev.calarm.app.ui.theme.LocalCalarmAdaptive
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalHazeState
 import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.alertClockHero
+import dev.calarm.app.ui.theme.calarmDefaultEffectsSpec
+import dev.calarm.app.ui.theme.calarmFastEffectsSpec
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
+import dev.calarm.app.ui.theme.calarmSlowSpatialSpec
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
@@ -151,6 +174,7 @@ class AlarmRingingActivity : ComponentActivity() {
             val activeState by AlarmRingingService.activeAlertState.collectAsStateWithLifecycle()
             var sawLiveService by remember { mutableStateOf(livePayload != null) }
             var isCompleting by remember { mutableStateOf(false) }
+            var isNightstandBarDark by remember { mutableStateOf(false) }
 
             LaunchedEffect(livePayload) {
                 if (livePayload != null) {
@@ -187,10 +211,11 @@ class AlarmRingingActivity : ComponentActivity() {
             ) {
                 val view = LocalView.current
                 val isLight = LocalIsLightTheme.current
+                val useLightBars = isLight && !isNightstandBarDark
                 SideEffect {
                     val controller = WindowCompat.getInsetsController(window, view)
-                    controller.isAppearanceLightStatusBars = isLight
-                    controller.isAppearanceLightNavigationBars = isLight
+                    controller.isAppearanceLightStatusBars = useLightBars
+                    controller.isAppearanceLightNavigationBars = useLightBars
                 }
 
                 AlarmRingingScreen(
@@ -198,6 +223,7 @@ class AlarmRingingActivity : ComponentActivity() {
                     activeState = activeState,
                     policy = resolvedPolicy,
                     prefs = prefs,
+                    onNightstandDimChanged = { isNightstandBarDark = it },
                     onCommitDismiss = { confirmationAction ->
                         isCompleting = true
                         AlarmRingingService.setGestureVibrationDucking(false)
@@ -289,20 +315,20 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AlarmRingingScreen(
     payload: AlarmTriggerPayload,
     activeState: ActiveAlertState?,
     policy: EffectiveAlertPolicy,
     prefs: UserPreferences,
+    onNightstandDimChanged: (Boolean) -> Unit,
     onCommitDismiss: (confirmationAction: String) -> Unit,
     onSnooze: (Int) -> Unit,
     onFinishAfterBeat: () -> Unit
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+    val adaptive = LocalCalarmAdaptive.current
+    val isLandscape = adaptive.isCompactLandscape || adaptive.widthDp > adaptive.heightDp
     val hazeState = LocalHazeState.current
     val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
@@ -314,6 +340,7 @@ private fun AlarmRingingScreen(
 
     var selectedVeryHighIntent by rememberSaveable { mutableStateOf(SafetyNetStateMachine.ACTION_IM_ON_IT) }
     var completionMessage by remember { mutableStateOf<String?>(null) }
+    var nightstandDimRequested by rememberSaveable { mutableStateOf(false) }
 
     val elapsedSeconds = activeState?.elapsedSeconds ?: 0
     val escalationStage = activeState?.escalationStage ?: if (payload.isSafetyNetRetrigger) 1 else 0
@@ -322,6 +349,27 @@ private fun AlarmRingingScreen(
     val safetyNetAttempt = activeState?.safetyNetAttempt ?: payload.safetyNetAttempt
     val isRetrigger = activeState?.isRetrigger ?: payload.isSafetyNetRetrigger
     val snoozeCountUsed = activeState?.snoozeCountUsed ?: payload.snoozeCountUsed
+
+    val canUseNightstandDim = tier == PriorityTier.MEDIUM ||
+        tier == PriorityTier.HIGH ||
+        (tier == PriorityTier.VERY_HIGH && escalationStage == 0)
+
+    LaunchedEffect(escalationStage) {
+        if (tier == PriorityTier.VERY_HIGH && escalationStage >= 1 && nightstandDimRequested) {
+            nightstandDimRequested = false
+        }
+    }
+
+    val isNightstandDim = nightstandDimRequested && canUseNightstandDim
+    LaunchedEffect(isNightstandDim) {
+        onNightstandDimChanged(isNightstandDim)
+    }
+
+    val nightstandOverlayAlpha by animateFloatAsState(
+        targetValue = if (isNightstandDim) 1f else 0f,
+        animationSpec = calarmDefaultEffectsSpec(),
+        label = "nightstandOledAlpha"
+    )
 
     val canSnooze = if (isVeryHigh) {
         policy.safetyNetEnabled
@@ -354,8 +402,19 @@ private fun AlarmRingingScreen(
         }
     }
 
-    val clockInk = if (isVeryHigh) semanticColors.takeoverOnCanvas else MaterialTheme.colorScheme.onBackground
-    val subtleInk = if (isVeryHigh) semanticColors.takeoverSubtleInk else MaterialTheme.colorScheme.onSurfaceVariant
+    val clockInk = when {
+        isNightstandDim -> Color(0xFFE2D9CE)
+        isVeryHigh -> semanticColors.takeoverOnCanvas
+        else -> MaterialTheme.colorScheme.onBackground
+    }
+    val subtleInk = when {
+        isNightstandDim -> Color(0xFF948B81)
+        isVeryHigh -> semanticColors.takeoverSubtleInk
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val completionFadeSpec = calarmFastEffectsSpec<Float>()
+    val completionScaleSpec = calarmSlowSpatialSpec<Float>()
 
     Box(modifier = Modifier.fillMaxSize()) {
         DynamicAmbientBackground(
@@ -382,13 +441,22 @@ private fun AlarmRingingScreen(
             )
         }
 
+        if (nightstandOverlayAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = nightstandOverlayAlpha))
+            )
+        }
+
         AnimatedContent(
             targetState = completionMessage,
             transitionSpec = {
                 if (reducedMotion) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                    (fadeIn(completionFadeSpec) + scaleIn(completionScaleSpec, initialScale = 0.92f)) togetherWith
+                        fadeOut(completionFadeSpec)
                 }
             },
             label = "alertCompletionBeat"
@@ -413,22 +481,29 @@ private fun AlarmRingingScreen(
                                 secondsUntilNextStage = secondsUntilNextStage,
                                 safetyNetAttempt = safetyNetAttempt,
                                 isRetrigger = isRetrigger,
-                                isServiceActive = activeState != null
+                                isServiceActive = activeState != null,
+                                nightstandDim = isNightstandDim,
+                                modifier = Modifier.padding(end = if (canUseNightstandDim && !isLandscape) 56.dp else 0.dp)
                             )
                         } else {
                             AlertContextBadge(
                                 tier = tier,
-                                templateName = payload.templateName
+                                templateName = payload.templateName,
+                                nightstandDim = isNightstandDim,
+                                modifier = Modifier.padding(horizontal = if (canUseNightstandDim && !isLandscape) 56.dp else 0.dp)
                             )
                         }
 
                         AlertClockWithBeacon(
                             tier = tier,
                             escalationStage = escalationStage,
+                            escalationProgress = escalationProgress,
+                            isRetrigger = isRetrigger,
                             use24HourClock = prefs.use24HourClock,
                             clockInk = clockInk,
                             subtleInk = subtleInk,
-                            compact = isLandscape
+                            compact = isLandscape,
+                            nightstandDim = isNightstandDim
                         )
 
                         Column(
@@ -438,12 +513,11 @@ private fun AlarmRingingScreen(
                             Text(
                                 text = payload.title,
                                 style = if (isVeryHigh) {
-                                    MaterialTheme.typography.headlineMedium.copy(
-                                        fontSize = if (isLandscape) 24.sp else 28.sp,
-                                        fontWeight = FontWeight.ExtraBold
+                                    MaterialTheme.typography.headlineMediumEmphasized.copy(
+                                        fontSize = if (isLandscape) 24.sp else 28.sp
                                     )
                                 } else {
-                                    MaterialTheme.typography.headlineMedium
+                                    MaterialTheme.typography.headlineMediumEmphasized
                                 },
                                 color = clockInk,
                                 textAlign = TextAlign.Center,
@@ -480,7 +554,7 @@ private fun AlarmRingingScreen(
 
                 val controlsColumn: @Composable (Modifier) -> Unit = { ctrlModifier ->
                     Column(
-                        modifier = ctrlModifier,
+                        modifier = ctrlModifier.widthIn(max = 460.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -489,6 +563,7 @@ private fun AlarmRingingScreen(
                                 tier = tier,
                                 policy = policy,
                                 snoozeCountUsed = snoozeCountUsed,
+                                nightstandDim = isNightstandDim,
                                 onSnooze = { mins ->
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onSnooze(mins)
@@ -527,8 +602,7 @@ private fun AlarmRingingScreen(
                                         } else {
                                             "I'm on it"
                                         },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.titleMediumEmphasized
                                     )
                                 }
                             }
@@ -554,8 +628,7 @@ private fun AlarmRingingScreen(
                                             Spacer(Modifier.width(10.dp))
                                             Text(
                                                 text = "I'm on it · Dismiss",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
+                                                style = MaterialTheme.typography.titleMediumEmphasized
                                             )
                                         }
                                     }
@@ -597,35 +670,34 @@ private fun AlarmRingingScreen(
                                     ?: vhConfig?.dismissalMode
                                     ?: VeryHighDismissalMode.PRESS_AND_HOLD
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    listOf(
-                                        SafetyNetStateMachine.ACTION_IM_ON_IT to "I'm on it",
-                                        SafetyNetStateMachine.ACTION_COMPLETED to "Completed"
-                                    ).forEach { (actionKey, label) ->
-                                        val isSelected = selectedVeryHighIntent == actionKey
-                                        ToggleButton(
-                                            checked = isSelected,
-                                            onCheckedChange = { selectedVeryHighIntent = actionKey },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp),
-                                            colors = ToggleButtonDefaults.colors(
-                                                containerColor = tierColors.container.copy(alpha = 0.72f),
-                                                contentColor = tierColors.onContainer,
-                                                checkedContainerColor = tierColors.accent,
-                                                checkedContentColor = tierColors.onAccent
-                                            )
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                                ExpressiveConnectedButtonGroup(
+                                    options = listOf(
+                                        SafetyNetStateMachine.ACTION_IM_ON_IT,
+                                        SafetyNetStateMachine.ACTION_COMPLETED
+                                    ),
+                                    selectedOption = selectedVeryHighIntent,
+                                    onSelect = { selectedVeryHighIntent = it },
+                                    accentColor = tierColors.accent,
+                                    onAccentColor = tierColors.onAccent,
+                                    unselectedContainerColor = tierColors.container.copy(
+                                        alpha = if (isNightstandDim) 0.34f else 0.72f
+                                    ),
+                                    unselectedContentColor = tierColors.onContainer,
+                                    minHeight = 48.dp
+                                ) { actionKey, isSelected ->
+                                    val label = if (actionKey == SafetyNetStateMachine.ACTION_COMPLETED) {
+                                        "Completed"
+                                    } else {
+                                        "I'm on it"
                                     }
+                                    Text(
+                                        text = label,
+                                        style = if (isSelected) {
+                                            MaterialTheme.typography.labelLargeEmphasized
+                                        } else {
+                                            MaterialTheme.typography.labelLarge
+                                        }
+                                    )
                                 }
 
                                 val intentLabel = if (selectedVeryHighIntent == SafetyNetStateMachine.ACTION_COMPLETED) {
@@ -712,42 +784,70 @@ private fun AlarmRingingScreen(
                     }
                 }
 
-                if (isLandscape) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .safeDrawingPadding()
-                            .imePadding()
-                            .padding(horizontal = 24.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        heroColumn(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (isLandscape) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .imePadding()
+                                .padding(horizontal = 24.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            heroColumn(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                controlsColumn(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .imePadding()
                                 .verticalScroll(rememberScrollState())
-                        )
-                        controlsColumn(
-                            Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState())
-                        )
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            heroColumn(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 520.dp)
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            controlsColumn(Modifier.fillMaxWidth())
+                        }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .safeDrawingPadding()
-                            .imePadding()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        heroColumn(Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(20.dp))
-                        controlsColumn(Modifier.fillMaxWidth())
+
+                    if (canUseNightstandDim) {
+                        NightstandDimToggleButton(
+                            active = isNightstandDim,
+                            accentColor = tierColors.accent,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                nightstandDimRequested = !nightstandDimRequested
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .safeDrawingPadding()
+                                .padding(top = 12.dp, end = 16.dp)
+                        )
                     }
                 }
             }
@@ -756,14 +856,77 @@ private fun AlarmRingingScreen(
 }
 
 @Composable
+private fun NightstandDimToggleButton(
+    active: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = if (active) "Exit nightstand dim mode" else "Bedside nightstand dim mode"
+    if (active) {
+        Box(
+            modifier = modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF141417))
+                .border(1.dp, accentColor.copy(alpha = 0.45f), CircleShape)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WbSunny,
+                contentDescription = null,
+                tint = Color(0xFFD6C9B8),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    } else {
+        LiquidGlassSurface(
+            modifier = modifier
+                .size(48.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(24.dp),
+            role = GlassSurfaceRole.CHROME,
+            clearGlass = true
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bedtime,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlertContextBadge(
     tier: PriorityTier,
-    templateName: String
+    templateName: String,
+    nightstandDim: Boolean,
+    modifier: Modifier = Modifier
 ) {
+    val badgeAlpha = if (nightstandDim) 0.42f else 1f
     LiquidGlassSurface(
+        modifier = modifier.graphicsLayer { alpha = badgeAlpha },
         shape = RoundedCornerShape(50),
-        tintAlpha = 0.56f,
-        clearGlass = true
+        tintColor = if (nightstandDim) Color(0xFF121216) else null,
+        tintAlpha = if (nightstandDim) 0.88f else 0.56f,
+        contentColor = if (nightstandDim) Color(0xFFBCB4AA) else null,
+        clearGlass = !nightstandDim
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -777,7 +940,7 @@ private fun AlertContextBadge(
                     if (tier == PriorityTier.MEDIUM) append(" · Persistent Vibration")
                 },
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (nightstandDim) Color(0xFFC6BEB4) else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -793,9 +956,12 @@ private fun VeryHighTelemetryStrip(
     secondsUntilNextStage: Int?,
     safetyNetAttempt: Int,
     isRetrigger: Boolean,
-    isServiceActive: Boolean
+    isServiceActive: Boolean,
+    nightstandDim: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val semanticColors = LocalCalarmColors.current
+    val reducedMotion = LocalReducedMotion.current
     val vhColors = semanticColors.veryHigh
     val elapsedFormatted = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
 
@@ -815,7 +981,9 @@ private fun VeryHighTelemetryStrip(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = if (nightstandDim) 0.56f else 1f },
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
@@ -837,8 +1005,7 @@ private fun VeryHighTelemetryStrip(
                 ) {
                     Text(
                         text = stageLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.labelSmallEmphasized,
                         color = if (isServiceActive && escalationStage >= 1) vhColors.onAccent else vhColors.onContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -847,47 +1014,124 @@ private fun VeryHighTelemetryStrip(
             }
         }
 
-        LinearProgressIndicator(
-            progress = { escalationProgress.coerceIn(0.05f, 1f) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(50)),
-            color = vhColors.accent,
-            trackColor = vhColors.border.copy(alpha = 0.35f)
-        )
+        if (reducedMotion || nightstandDim) {
+            LinearProgressIndicator(
+                progress = { escalationProgress.coerceIn(0.05f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = vhColors.accent,
+                trackColor = vhColors.border.copy(alpha = 0.35f)
+            )
+        } else {
+            LinearWavyProgressIndicator(
+                progress = { escalationProgress.coerceIn(0.05f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp),
+                color = vhColors.accent,
+                trackColor = vhColors.border.copy(alpha = 0.35f)
+            )
+        }
 
         Text(
             text = nextBumpText,
             style = MaterialTheme.typography.labelSmall,
-            color = semanticColors.takeoverSubtleInk,
+            color = if (nightstandDim) Color(0xFF948B81) else semanticColors.takeoverSubtleInk,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.End
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AlertClockWithBeacon(
     tier: PriorityTier,
     escalationStage: Int,
+    escalationProgress: Float,
+    isRetrigger: Boolean,
     use24HourClock: Boolean,
     clockInk: Color,
     subtleInk: Color,
-    compact: Boolean
+    compact: Boolean,
+    nightstandDim: Boolean
 ) {
     val tierColors = LocalCalarmColors.current.forTier(tier)
     val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+
     val outerSize = if (compact) 224.dp else 280.dp
+    val ringSize = if (compact) 186.dp else 232.dp
     val coreSize = if (compact) 152.dp else 188.dp
+
+    val dialShape = when (tier) {
+        PriorityTier.LOW, PriorityTier.MEDIUM -> MaterialShapes.Cookie12Sided.toShape()
+        PriorityTier.HIGH -> MaterialShapes.SoftBurst.toShape()
+        PriorityTier.VERY_HIGH -> MaterialShapes.SoftBoom.toShape()
+    }
+
+    val rawEscalationRing = when {
+        escalationStage >= 2 || isRetrigger -> 1f
+        escalationStage == 1 -> (0.50f + escalationProgress.coerceIn(0f, 1f) * 0.50f).coerceIn(0.50f, 1f)
+        else -> (0.08f + escalationProgress.coerceIn(0f, 1f) * 0.42f).coerceIn(0.08f, 0.50f)
+    }
+    val animatedEscalationRing by animateFloatAsState(
+        targetValue = rawEscalationRing,
+        animationSpec = calarmDefaultEffectsSpec(),
+        label = "escalationRingProgress"
+    )
+
+    val dialRotation: Float
+    val dialBreathingScale: Float
+    if (reducedMotion || nightstandDim) {
+        dialRotation = 0f
+        dialBreathingScale = 1f
+    } else {
+        val dialTransition = rememberInfiniteTransition(label = "expressiveClockDial")
+        dialRotation = if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) {
+            dialTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = if (tier == PriorityTier.VERY_HIGH) 18_000 else 28_000,
+                        easing = LinearEasing
+                    ),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "dialSpin"
+            ).value
+        } else {
+            0f
+        }
+        dialBreathingScale = dialTransition.animateFloat(
+            initialValue = 0.98f,
+            targetValue = 1.03f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2_200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dialBreath"
+        ).value
+    }
+
+    val dialAccent = if (nightstandDim) tierColors.accent.copy(alpha = 0.45f) else tierColors.accent
+    val ringStroke = remember(density) {
+        Stroke(width = with(density) { 5.dp.toPx() }, cap = StrokeCap.Round)
+    }
+    val trackStroke = remember(density) {
+        Stroke(width = with(density) { 3.5.dp.toPx() }, cap = StrokeCap.Round)
+    }
 
     Box(
         modifier = Modifier.size(outerSize),
         contentAlignment = Alignment.Center
     ) {
-        if (reducedMotion) {
+        if (reducedMotion || nightstandDim) {
             StaticUrgencyFrame(
-                color = tierColors.accent,
+                color = dialAccent,
                 coreSize = coreSize,
                 modifier = Modifier.fillMaxSize()
             )
@@ -910,31 +1154,56 @@ private fun AlertClockWithBeacon(
             }
         }
 
+        if (tier == PriorityTier.VERY_HIGH) {
+            if (reducedMotion || nightstandDim) {
+                CircularProgressIndicator(
+                    progress = { animatedEscalationRing },
+                    modifier = Modifier.size(ringSize),
+                    color = dialAccent,
+                    trackColor = dialAccent.copy(alpha = 0.22f),
+                    strokeWidth = 5.dp
+                )
+            } else {
+                CircularWavyProgressIndicator(
+                    progress = { animatedEscalationRing },
+                    modifier = Modifier.size(ringSize),
+                    color = dialAccent,
+                    trackColor = dialAccent.copy(alpha = 0.22f),
+                    stroke = ringStroke,
+                    trackStroke = trackStroke
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .size(coreSize)
-                .clip(CircleShape)
+                .graphicsLayer {
+                    scaleX = dialBreathingScale
+                    scaleY = dialBreathingScale
+                    rotationZ = dialRotation
+                }
+                .clip(dialShape)
                 .background(
-                    if (tier == PriorityTier.VERY_HIGH) {
-                        LocalCalarmColors.current.takeoverCanvas.copy(alpha = 0.92f)
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                    when {
+                        nightstandDim -> Color.Black
+                        tier == PriorityTier.VERY_HIGH -> LocalCalarmColors.current.takeoverCanvas.copy(alpha = 0.94f)
+                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                     }
                 )
                 .border(
                     width = if (tier == PriorityTier.VERY_HIGH) 2.dp else 1.5.dp,
-                    color = tierColors.accent.copy(alpha = 0.72f),
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            AlertClockDisplay(
-                use24HourClock = use24HourClock,
-                clockInk = clockInk,
-                subtleInk = subtleInk,
-                compact = compact
-            )
-        }
+                    color = dialAccent.copy(alpha = if (nightstandDim) 0.48f else 0.78f),
+                    shape = dialShape
+                )
+        )
+
+        AlertClockDisplay(
+            use24HourClock = use24HourClock,
+            clockInk = clockInk,
+            subtleInk = subtleInk,
+            compact = compact
+        )
     }
 }
 
@@ -975,8 +1244,7 @@ private fun AlertClockDisplay(
         if (amPmText != null) {
             Text(
                 text = amPmText,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLargeEmphasized,
                 color = subtleInk
             )
         }
@@ -1132,12 +1400,12 @@ private fun VeryHighRadarBeacon(
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SnoozePanel(
     tier: PriorityTier,
     policy: EffectiveAlertPolicy,
     snoozeCountUsed: Int,
+    nightstandDim: Boolean,
     onSnooze: (Int) -> Unit
 ) {
     val tierColors = LocalCalarmColors.current.forTier(tier)
@@ -1155,8 +1423,14 @@ private fun SnoozePanel(
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(26.dp),
-        tintAlpha = 0.68f,
-        accentRimColor = if (isVeryHigh) tierColors.border else null
+        tintColor = if (nightstandDim) Color(0xFF101014) else null,
+        tintAlpha = if (nightstandDim) 0.90f else 0.68f,
+        accentRimColor = when {
+            nightstandDim -> tierColors.border.copy(alpha = 0.40f)
+            isVeryHigh -> tierColors.border
+            else -> null
+        },
+        contentColor = if (nightstandDim) Color(0xFFD2C9BE) else null
     ) {
         Column(
             modifier = Modifier
@@ -1171,7 +1445,7 @@ private fun SnoozePanel(
                 Icon(
                     imageVector = if (isVeryHigh) Icons.Rounded.Shield else Icons.Rounded.Snooze,
                     contentDescription = null,
-                    tint = tierColors.accent,
+                    tint = if (nightstandDim) tierColors.accent.copy(alpha = 0.72f) else tierColors.accent,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
@@ -1184,33 +1458,34 @@ private fun SnoozePanel(
                         "Snooze"
                     },
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (nightstandDim) Color(0xFFC8BFB4) else MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                chips.forEach { mins ->
-                    ToggleButton(
-                        checked = false,
-                        onCheckedChange = { onSnooze(mins) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(56.dp),
-                        colors = ToggleButtonDefaults.colors(
-                            containerColor = tierColors.container.copy(alpha = 0.78f),
-                            contentColor = tierColors.onContainer
-                        )
-                    ) {
-                        Text(
-                            text = "+${mins}m",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+            ExpressiveConnectedButtonGroup(
+                options = chips,
+                selectedOption = -1,
+                onSelect = onSnooze,
+                accentColor = tierColors.accent,
+                onAccentColor = tierColors.onAccent,
+                unselectedContainerColor = tierColors.container.copy(
+                    alpha = if (nightstandDim) 0.38f else 0.78f
+                ),
+                unselectedContentColor = tierColors.onContainer,
+                minHeight = 56.dp,
+                borderForOption = { mins, _ ->
+                    val isDefaultOption = mins == policy.snoozeDurationMin
+                    BorderStroke(
+                        width = if (isDefaultOption) 1.5.dp else 0.75.dp,
+                        color = tierColors.border.copy(alpha = if (isDefaultOption) 0.85f else 0.45f)
+                    )
                 }
+            ) { mins, _ ->
+                Text(
+                    text = "+${mins}m",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -1222,6 +1497,24 @@ private fun CompletionBeatOverlay(
     title: String
 ) {
     val semanticColors = LocalCalarmColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val cardScaleSpec = calarmSlowSpatialSpec<Float>()
+    val iconScaleSpec = calarmFastSpatialSpec<Float>()
+
+    val cardScale = remember { Animatable(if (reducedMotion) 1f else 0.86f) }
+    val iconScale = remember { Animatable(if (reducedMotion) 1f else 0.52f) }
+
+    LaunchedEffect(Unit) {
+        if (!reducedMotion) {
+            cardScale.animateTo(1f, cardScaleSpec)
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (!reducedMotion) {
+            delay(50L)
+            iconScale.animateTo(1f, iconScaleSpec)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1231,11 +1524,18 @@ private fun CompletionBeatOverlay(
         contentAlignment = Alignment.Center
     ) {
         LiquidGlassSurface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
+                .graphicsLayer {
+                    scaleX = cardScale.value
+                    scaleY = cardScale.value
+                },
             shape = RoundedCornerShape(32.dp),
             tintColor = semanticColors.statusSuccessContainer,
             tintAlpha = 0.92f,
-            accentRimColor = semanticColors.statusSuccess
+            accentRimColor = semanticColors.statusSuccess,
+            contentColor = semanticColors.onStatusSuccessContainer
         ) {
             Column(
                 modifier = Modifier
@@ -1248,12 +1548,16 @@ private fun CompletionBeatOverlay(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
                     tint = semanticColors.statusSuccess,
-                    modifier = Modifier.size(64.dp)
+                    modifier = Modifier
+                        .size(64.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale.value
+                            scaleY = iconScale.value
+                        }
                 )
                 Text(
                     text = message,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.headlineMediumEmphasized,
                     color = semanticColors.onStatusSuccessContainer,
                     textAlign = TextAlign.Center
                 )
