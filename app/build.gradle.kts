@@ -84,6 +84,8 @@ dependencies {
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material3.adaptive)
+    implementation(libs.androidx.graphics.shapes)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.haze.core)

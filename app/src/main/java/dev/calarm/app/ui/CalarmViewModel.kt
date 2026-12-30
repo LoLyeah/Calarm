@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.calarm.app.BuildConfig
 import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.data.prefs.UserPreferencesRepository
 import dev.calarm.app.data.repository.CalarmRepository
@@ -257,14 +258,20 @@ class CalarmViewModel @Inject constructor(
         systemHealth.value = diagnosticsEngine.evaluate()
     }
 
+    fun stopVibrationPreview() {
+        vibrationController.cancelOneShotPreview()
+    }
+
     fun updatePrioritySettings(settings: PrioritySettings) = viewModelScope.launch {
         repository.updatePrioritySettings(settings)
         showMessage("Updated priority defaults")
     }
 
-    fun updateTierDefault(profile: TierDefaultProfile) = viewModelScope.launch {
+    fun updateTierDefault(profile: TierDefaultProfile, silent: Boolean = false) = viewModelScope.launch {
         repository.updateTierDefault(profile)
-        showMessage("Saved ${profile.tier.displayName} defaults")
+        if (!silent) {
+            showMessage("Saved ${profile.tier.displayName} defaults")
+        }
     }
 
     fun createQuickSchedule(
@@ -607,8 +614,8 @@ class CalarmViewModel @Inject constructor(
                 }
             }.onFailure { err ->
                 if (manual) {
-                    val detail = err.message?.takeIf { it.isNotBlank() } ?: "Check your internet connection"
-                    _updateState.value = AppUpdateState.Error(detail)
+                    val detail = updateManager.friendlyErrorMessage(err)
+                    _updateState.value = AppUpdateState.Error(message = detail, release = null)
                     showMessage("Update check failed: $detail")
                 }
             }
@@ -627,9 +634,9 @@ class CalarmViewModel @Inject constructor(
         updateDownloadJob = viewModelScope.launch {
             updateManager.downloadApk(release)
                 .catch { err ->
-                    val msg = err.message?.takeIf { it.isNotBlank() } ?: "Download failed"
-                    _updateState.value = AppUpdateState.Error(msg)
-                    _showUpdateDialog.value = false
+                    val msg = updateManager.friendlyErrorMessage(err)
+                    _updateState.value = AppUpdateState.Error(message = msg, release = release)
+                    _showUpdateDialog.value = true
                     showMessage("Update download failed: $msg")
                 }
                 .collect { event ->
@@ -654,13 +661,19 @@ class CalarmViewModel @Inject constructor(
         }
     }
 
+    fun retryUpdateDownload() {
+        val current = _updateState.value
+        val release = (current as? AppUpdateState.Error)?.release ?: return
+        downloadUpdate(release)
+    }
+
     fun cancelUpdateDownload() {
         val current = _updateState.value
         updateDownloadJob?.cancel()
         updateDownloadJob = null
         if (current is AppUpdateState.Downloading) {
             _updateState.value = AppUpdateState.UpdateAvailable(
-                currentVersion = dev.calarm.app.BuildConfig.VERSION_NAME,
+                currentVersion = BuildConfig.VERSION_NAME,
                 release = current.release
             )
         }

@@ -50,14 +50,13 @@ data class CalarmSemanticColors(
 fun Color.accessibleInkColor(): Color =
     if (luminance() > 0.183f) Color(0xFF090D16) else Color(0xFFF8FAFF)
 
-fun Color.adaptForTextOnSurface(isLight: Boolean): Color =
-    if (isLight && luminance() > 0.28f) {
-        lerp(this, Color(0xFF0E1422), 0.36f)
-    } else if (!isLight && luminance() < 0.22f) {
-        lerp(this, Color(0xFFF4F7FD), 0.36f)
-    } else {
-        this
-    }
+fun Color.adaptForTextOnSurface(isLight: Boolean): Color = when {
+    isLight && luminance() > 0.42f -> lerp(this, Color(0xFF0E1422), 0.50f)
+    isLight && luminance() > 0.24f -> lerp(this, Color(0xFF0E1422), 0.36f)
+    !isLight && luminance() < 0.14f -> lerp(this, Color(0xFFF4F7FD), 0.48f)
+    !isLight && luminance() < 0.24f -> lerp(this, Color(0xFFF4F7FD), 0.34f)
+    else -> this
+}
 
 fun resolveCalarmSemanticColors(
     isLight: Boolean,
@@ -125,7 +124,7 @@ private fun standardLightSemanticColors(): CalarmSemanticColors = CalarmSemantic
     statusDangerContainer = Color(0xFFFDE8EC),
     onStatusDangerContainer = Color(0xFF540615),
     inkMuted = Color(0xFF64718B),
-    hairlineBorder = Color(0xFF0E1422).copy(alpha = 0.10f),
+    hairlineBorder = Color(0xFF0E1422).copy(alpha = 0.11f),
     scrimModal = Color(0xFF0A0F1A).copy(alpha = 0.38f),
     takeoverCanvas = Color(0xFFFFF8F9),
     takeoverOnCanvas = Color(0xFF1A050A),
@@ -143,7 +142,7 @@ private fun paperWhiteSemanticColors(): CalarmSemanticColors = standardLightSema
     statusDangerContainer = Color(0xFFFDECEF),
     onStatusDangerContainer = Color(0xFF500513),
     inkMuted = Color(0xFF5B6780),
-    hairlineBorder = Color(0xFF0A0F1A).copy(alpha = 0.12f),
+    hairlineBorder = Color(0xFF0A0F1A).copy(alpha = 0.13f),
     scrimModal = Color(0xFF0A0F1A).copy(alpha = 0.34f)
 )
 
@@ -185,8 +184,8 @@ private fun standardDarkSemanticColors(): CalarmSemanticColors = CalarmSemanticC
     statusDanger = Color(0xFFFF6E7A),
     statusDangerContainer = Color(0xFF331218),
     onStatusDangerContainer = Color(0xFFFFDCE0),
-    inkMuted = Color(0xFF7D8AA4),
-    hairlineBorder = Color.White.copy(alpha = 0.12f),
+    inkMuted = Color(0xFF8390AA),
+    hairlineBorder = Color.White.copy(alpha = 0.13f),
     scrimModal = Color.Black.copy(alpha = 0.58f),
     takeoverCanvas = Color(0xFF0F0609),
     takeoverOnCanvas = Color(0xFFFFF6F7),
@@ -231,8 +230,8 @@ private fun amoledDarkSemanticColors(): CalarmSemanticColors = standardDarkSeman
     statusDanger = Color(0xFFFF7884),
     statusDangerContainer = Color(0xFF290B11),
     onStatusDangerContainer = Color(0xFFFFE0E4),
-    inkMuted = Color(0xFF8591AA),
-    hairlineBorder = Color.White.copy(alpha = 0.14f),
+    inkMuted = Color(0xFF8C98B2),
+    hairlineBorder = Color.White.copy(alpha = 0.15f),
     scrimModal = Color.Black.copy(alpha = 0.72f),
     takeoverCanvas = Color.Black
 )
