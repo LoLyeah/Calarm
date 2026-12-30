@@ -298,11 +298,27 @@ fun HoldToConfirmGate(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                HoldGateLabelRow(
-                    statusText = statusText,
-                    iconTint = adaptedAccent,
-                    textColor = MaterialTheme.colorScheme.onSurface
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val frac = progressAnim.value.coerceIn(0f, 1f)
+                            if (frac < 0.999f) {
+                                val left = if (isRtl) 0f else size.width * frac
+                                val right = if (isRtl) size.width * (1f - frac) else size.width
+                                clipRect(left = left, top = 0f, right = right, bottom = size.height) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    HoldGateLabelRow(
+                        statusText = statusText,
+                        iconTint = adaptedAccent,
+                        textColor = MaterialTheme.colorScheme.onSurface
+                    )
+                }
 
                 Box(
                     modifier = Modifier

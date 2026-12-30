@@ -47,8 +47,11 @@ import dev.calarm.app.service.AppUpdateManager
 import dev.calarm.app.service.NotificationHelper
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -145,6 +148,7 @@ class CalarmViewModel @Inject constructor(
     private val systemHealth = MutableStateFlow(diagnosticsEngine.evaluate())
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     private val _showUpdateDialog = MutableStateFlow(false)
+    private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var hasAttemptedAutoCheck = false
 
@@ -582,9 +586,9 @@ class CalarmViewModel @Inject constructor(
 
     fun checkForUpdates(manual: Boolean = true) {
         val current = _updateState.value
-        if (current is AppUpdateState.Checking || current is AppUpdateState.Downloading) return
+        if (updateCheckJob?.isActive == true || current is AppUpdateState.Checking || current is AppUpdateState.Downloading) return
 
-        viewModelScope.launch {
+        updateCheckJob = viewModelScope.launch {
             if (manual) {
                 _updateState.value = AppUpdateState.Checking
             }
@@ -634,6 +638,9 @@ class CalarmViewModel @Inject constructor(
         updateDownloadJob = viewModelScope.launch {
             updateManager.downloadApk(release)
                 .catch { err ->
+                    if (err is CancellationException || !currentCoroutineContext().isActive) {
+                        throw err
+                    }
                     val msg = updateManager.friendlyErrorMessage(err)
                     _updateState.value = AppUpdateState.Error(message = msg, release = release)
                     _showUpdateDialog.value = true

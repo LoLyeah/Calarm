@@ -175,6 +175,7 @@ private fun AppUpdateSheetContent(
 ) {
     val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
+    val adaptive = LocalCalarmAdaptive.current
     val semanticColors = LocalCalarmColors.current
     val accent = MaterialTheme.colorScheme.primary
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
@@ -211,7 +212,9 @@ private fun AppUpdateSheetContent(
     val badgeShape = MaterialShapes.SoftBurst.toShape()
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
@@ -313,10 +316,27 @@ private fun AppUpdateSheetContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ContainedLoadingIndicator(
-                        containerColor = accent.copy(alpha = if (isLight) 0.14f else 0.22f),
-                        indicatorColor = adaptedAccent
-                    )
+                    if (reducedMotion) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = if (isLight) 0.14f else 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = adaptedAccent,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    } else {
+                        ContainedLoadingIndicator(
+                            containerColor = accent.copy(alpha = if (isLight) 0.14f else 0.22f),
+                            indicatorColor = adaptedAccent
+                        )
+                    }
                     Text(
                         text = "Contacting GitHub Releases…",
                         style = MaterialTheme.typography.bodyMedium,
@@ -476,7 +496,7 @@ private fun AppUpdateSheetContent(
                         accentColor = adaptedAccent,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 220.dp)
+                            .heightIn(max = if (adaptive.isCompactLandscape) 120.dp else 220.dp)
                     )
                 } else {
                     Text(

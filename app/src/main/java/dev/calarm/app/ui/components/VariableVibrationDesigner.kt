@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -239,6 +240,18 @@ object VibrationStudioModel {
         if (!clean.hasCustomRhythm) return 0
         return clean.customTimingsMs.indices.count { it % 2 == 1 && clean.customTimingsMs[it] > 0L }
     }
+
+    fun reconcileAutoCommitQueue(
+        pendingCommits: List<List<Long>>,
+        emittedTimings: List<Long>
+    ): Pair<List<List<Long>>, Boolean> {
+        val matchedIdx = pendingCommits.indexOf(emittedTimings)
+        return when {
+            matchedIdx >= 0 -> pendingCommits.drop(matchedIdx + 1) to false
+            pendingCommits.isEmpty() -> emptyList<List<Long>>() to true
+            else -> pendingCommits to false
+        }
+    }
 }
 
 private enum class VibrationStudioTab(val label: String) {
@@ -268,11 +281,15 @@ fun VariableVibrationDesigner(
     val adaptedAccent = accentColor.adaptForTextOnSurface(isLight)
     val currentOnStopPreview by rememberUpdatedState(onStopPreview)
 
-    var sliderIntensity by remember(cleanProfile) { mutableFloatStateOf(cleanProfile.intensityScale) }
-    var sliderTempo by remember(cleanProfile) { mutableFloatStateOf(cleanProfile.tempoScale) }
+    var sliderIntensity by remember(cleanProfile.intensityScale) {
+        mutableFloatStateOf(cleanProfile.intensityScale)
+    }
+    var sliderTempo by remember(cleanProfile.tempoScale) {
+        mutableFloatStateOf(cleanProfile.tempoScale)
+    }
     var showFineTuning by remember { mutableStateOf(!cleanProfile.isDefault) }
     var recordedTaps by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var lastAutoCommittedTimings by remember { mutableStateOf<List<Long>?>(null) }
+    val pendingAutoCommits = remember { mutableStateListOf<List<Long>>() }
 
     var studioTab by remember {
         mutableStateOf(
@@ -285,9 +302,14 @@ fun VariableVibrationDesigner(
     }
 
     LaunchedEffect(cleanProfile.customTimingsMs) {
-        if (lastAutoCommittedTimings != cleanProfile.customTimingsMs) {
+        val (remaining, shouldReset) = VibrationStudioModel.reconcileAutoCommitQueue(
+            pendingCommits = pendingAutoCommits.toList(),
+            emittedTimings = cleanProfile.customTimingsMs
+        )
+        pendingAutoCommits.clear()
+        pendingAutoCommits.addAll(remaining)
+        if (shouldReset) {
             recordedTaps = emptyList()
-            lastAutoCommittedTimings = null
         }
     }
 
@@ -546,7 +568,7 @@ fun VariableVibrationDesigner(
                         isLight = isLight,
                         onPickPattern = { pat ->
                             recordedTaps = emptyList()
-                            lastAutoCommittedTimings = null
+                            pendingAutoCommits.clear()
                             val clearedCustom = if (cleanProfile.hasCustomRhythm) {
                                 cleanProfile.copy(
                                     intensityScale = sliderIntensity,
@@ -579,7 +601,7 @@ fun VariableVibrationDesigner(
                         isLight = isLight,
                         onPickPattern = { pat ->
                             recordedTaps = emptyList()
-                            lastAutoCommittedTimings = null
+                            pendingAutoCommits.clear()
                             val clearedCustom = if (cleanProfile.hasCustomRhythm) {
                                 cleanProfile.copy(
                                     intensityScale = sliderIntensity,
@@ -621,8 +643,8 @@ fun VariableVibrationDesigner(
                             recordedTaps = result.tapTimestampsMs
                             onRecorderTap(sliderIntensity)
                             val committed = result.committedProfile
-                            if (committed != null && committed.customTimingsMs != lastAutoCommittedTimings) {
-                                lastAutoCommittedTimings = committed.customTimingsMs
+                            if (committed != null && committed.customTimingsMs != pendingAutoCommits.lastOrNull()) {
+                                pendingAutoCommits.add(committed.customTimingsMs)
                                 onProfileChanged(committed)
                             }
                         },
@@ -634,8 +656,8 @@ fun VariableVibrationDesigner(
                             )
                             recordedTaps = result.tapTimestampsMs
                             val committed = result.committedProfile
-                            if (committed != null && committed.customTimingsMs != lastAutoCommittedTimings) {
-                                lastAutoCommittedTimings = committed.customTimingsMs
+                            if (committed != null && committed.customTimingsMs != pendingAutoCommits.lastOrNull()) {
+                                pendingAutoCommits.add(committed.customTimingsMs)
                                 onProfileChanged(committed)
                             }
                         },
@@ -645,7 +667,7 @@ fun VariableVibrationDesigner(
                                 tempoScale = sliderTempo
                             )
                             recordedTaps = emptyList()
-                            lastAutoCommittedTimings = null
+                            pendingAutoCommits.clear()
                             val cleared = result.committedProfile
                             if (cleared != null) {
                                 onProfileChanged(cleared)

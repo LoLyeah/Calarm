@@ -79,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -124,7 +125,6 @@ import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.VariableVibrationDesigner
 import dev.calarm.app.ui.components.formatByteSize
-import dev.calarm.app.ui.theme.CalarmFormFactor
 import dev.calarm.app.ui.theme.LocalBottomChromePadding
 import dev.calarm.app.ui.theme.LocalCalarmAdaptive
 import dev.calarm.app.ui.theme.LocalCalarmColors
@@ -260,7 +260,7 @@ fun SettingsScreen(
         }
     }
 
-    if (adaptive.isCompactPortrait) {
+    if (adaptive.isCompactPortrait || adaptive.contentWidthDp < 620) {
         val listState = rememberLazyListState()
         val pillRowState = rememberLazyListState()
         val scope = rememberCoroutineScope()
@@ -385,12 +385,20 @@ fun SettingsScreen(
                 }
             }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
             ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 720.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                 item(key = SettingsCategory.HEALTH.name) {
                     PermissionHealthCard(
                         state = state,
@@ -469,12 +477,13 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
     } else {
-        val railWidth = when (adaptive.formFactor) {
-            CalarmFormFactor.COMPACT_LANDSCAPE -> 200.dp
-            CalarmFormFactor.MEDIUM_TABLET -> 248.dp
-            else -> 296.dp
+        val railWidth = when {
+            adaptive.isCompactLandscape -> 200.dp
+            adaptive.contentWidthDp < 780 -> 224.dp
+            else -> 284.dp
         }
         val paneFadeSpec = calarmFastEffectsSpec<Float>()
 
@@ -958,26 +967,28 @@ private fun PriorityDefaultsCard(
 
             if (selectedPriorityTier != PriorityTier.HIGH || selectedProfile.alertMode != AlertMode.SOUND_ONLY) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VariableVibrationDesigner(
-                        selectedPattern = selectedProfile.vibrationPattern,
-                        profile = selectedProfile.vibrationProfile,
-                        accentColor = selectedTierColors.accent,
-                        onAccentColor = selectedTierColors.onAccent,
-                        onPatternSelected = { pat ->
-                            val next = pendingProfile.copy(vibrationPattern = pat)
-                            pendingProfile = next
-                            onUpdateTierDefault(next)
-                        },
-                        onProfileChanged = { updatedProfile ->
-                            val next = pendingProfile.copy(vibrationProfile = updatedProfile)
-                            pendingProfile = next
-                            onUpdateTierDefaultSilent(next)
-                        },
-                        onPreviewPattern = onPreviewVibration,
-                        onRecorderTap = onRecorderTap,
-                        title = "Default vibration pattern",
-                        onStopPreview = onStopVibrationPreview
-                    )
+                    key(selectedPriorityTier) {
+                        VariableVibrationDesigner(
+                            selectedPattern = selectedProfile.vibrationPattern,
+                            profile = selectedProfile.vibrationProfile,
+                            accentColor = selectedTierColors.accent,
+                            onAccentColor = selectedTierColors.onAccent,
+                            onPatternSelected = { pat ->
+                                val next = pendingProfile.copy(vibrationPattern = pat)
+                                pendingProfile = next
+                                onUpdateTierDefault(next)
+                            },
+                            onProfileChanged = { updatedProfile ->
+                                val next = pendingProfile.copy(vibrationProfile = updatedProfile)
+                                pendingProfile = next
+                                onUpdateTierDefaultSilent(next)
+                            },
+                            onPreviewPattern = onPreviewVibration,
+                            onRecorderTap = onRecorderTap,
+                            title = "Default vibration pattern",
+                            onStopPreview = onStopVibrationPreview
+                        )
+                    }
 
                     if (selectedPriorityTier == PriorityTier.VERY_HIGH) {
                         Row(
@@ -2280,10 +2291,19 @@ private fun AppUpdatesCard(
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     if (updateState is AppUpdateState.Checking) {
-                        LoadingIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = adaptedAccent
-                        )
+                        if (reducedMotion) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = adaptedAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            LoadingIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = adaptedAccent
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text("Checking…", fontWeight = FontWeight.SemiBold)
                     } else {

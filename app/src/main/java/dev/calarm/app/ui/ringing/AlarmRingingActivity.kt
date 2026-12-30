@@ -66,11 +66,14 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -108,6 +111,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.data.prefs.UserPreferencesRepository
 import dev.calarm.app.domain.model.ActiveAlertState
+import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.PriorityTier
@@ -134,6 +138,7 @@ import dev.calarm.app.ui.theme.calarmDefaultEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import dev.calarm.app.ui.theme.calarmSlowSpatialSpec
+import dev.calarm.app.ui.theme.resolveCalarmSemanticColors
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
@@ -354,7 +359,7 @@ private fun AlarmRingingScreen(
         tier == PriorityTier.HIGH ||
         (tier == PriorityTier.VERY_HIGH && escalationStage == 0)
 
-    LaunchedEffect(escalationStage) {
+    LaunchedEffect(tier, escalationStage) {
         if (tier == PriorityTier.VERY_HIGH && escalationStage >= 1 && nightstandDimRequested) {
             nightstandDimRequested = false
         }
@@ -415,6 +420,32 @@ private fun AlarmRingingScreen(
 
     val completionFadeSpec = calarmFastEffectsSpec<Float>()
     val completionScaleSpec = calarmSlowSpatialSpec<Float>()
+    val nightstandColorScheme = remember(tierColors.accent, tierColors.onAccent) {
+        darkColorScheme(
+            primary = tierColors.accent,
+            onPrimary = tierColors.onAccent,
+            background = Color.Black,
+            onBackground = Color(0xFFE2D9CE),
+            surface = Color(0xFF101014),
+            onSurface = Color(0xFFE2D9CE),
+            surfaceVariant = Color(0xFF181920),
+            onSurfaceVariant = Color(0xFFA9A096),
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF101014),
+            surfaceContainer = Color(0xFF14151B),
+            surfaceContainerHigh = Color(0xFF1A1B22),
+            surfaceContainerHighest = Color(0xFF22242E),
+            outline = Color(0xFF4A4845),
+            outlineVariant = Color(0xFF2C2C33)
+        )
+    }
+    val nightstandSemanticColors = remember {
+        resolveCalarmSemanticColors(
+            isLight = false,
+            backgroundStyle = BackgroundStyle.PURE_BLACK,
+            surfaceContainer = Color(0xFF14151B)
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         DynamicAmbientBackground(
@@ -553,234 +584,260 @@ private fun AlarmRingingScreen(
                 }
 
                 val controlsColumn: @Composable (Modifier) -> Unit = { ctrlModifier ->
-                    Column(
-                        modifier = ctrlModifier.widthIn(max = 460.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (canSnooze) {
-                            SnoozePanel(
-                                tier = tier,
-                                policy = policy,
-                                snoozeCountUsed = snoozeCountUsed,
-                                nightstandDim = isNightstandDim,
-                                onSnooze = { mins ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSnooze(mins)
-                                }
-                            )
-                        }
-
-                        when (tier) {
-                            PriorityTier.MEDIUM, PriorityTier.LOW -> {
-                                Button(
-                                    onClick = {
-                                        CalarmHaptics.confirm(context)
-                                        triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(64.dp),
-                                    shape = RoundedCornerShape(32.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = tierColors.accent,
-                                        contentColor = tierColors.onAccent
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = if (tier == PriorityTier.MEDIUM) {
-                                            Icons.Rounded.Vibration
-                                        } else {
-                                            Icons.Rounded.AlarmOff
-                                        },
-                                        contentDescription = null
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = if (tier == PriorityTier.MEDIUM) {
-                                            "Turn Off Vibration"
-                                        } else {
-                                            "I'm on it"
-                                        },
-                                        style = MaterialTheme.typography.titleMediumEmphasized
-                                    )
-                                }
+                    val renderControls: @Composable () -> Unit = {
+                        Column(
+                            modifier = ctrlModifier.widthIn(max = 460.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (canSnooze) {
+                                SnoozePanel(
+                                    tier = tier,
+                                    policy = policy,
+                                    snoozeCountUsed = snoozeCountUsed,
+                                    nightstandDim = isNightstandDim,
+                                    onSnooze = { mins ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onSnooze(mins)
+                                    }
+                                )
                             }
 
-                            PriorityTier.HIGH -> {
-                                when (policy.highDismissChallenge) {
-                                    DismissChallenge.NONE -> {
-                                        Button(
-                                            onClick = {
-                                                CalarmHaptics.confirm(context)
-                                                triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                            when (tier) {
+                                PriorityTier.MEDIUM, PriorityTier.LOW -> {
+                                    Button(
+                                        onClick = {
+                                            CalarmHaptics.confirm(context)
+                                            triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(64.dp),
+                                        shape = RoundedCornerShape(32.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = tierColors.accent,
+                                            contentColor = tierColors.onAccent
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = if (tier == PriorityTier.MEDIUM) {
+                                                Icons.Rounded.Vibration
+                                            } else {
+                                                Icons.Rounded.AlarmOff
                                             },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(64.dp),
-                                            shape = RoundedCornerShape(32.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = tierColors.accent,
-                                                contentColor = tierColors.onAccent
+                                            contentDescription = null
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = if (tier == PriorityTier.MEDIUM) {
+                                                "Turn Off Vibration"
+                                            } else {
+                                                "I'm on it"
+                                            },
+                                            style = MaterialTheme.typography.titleMediumEmphasized
+                                        )
+                                    }
+                                }
+
+                                PriorityTier.HIGH -> {
+                                    when (policy.highDismissChallenge) {
+                                        DismissChallenge.NONE -> {
+                                            Button(
+                                                onClick = {
+                                                    CalarmHaptics.confirm(context)
+                                                    triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(64.dp),
+                                                shape = RoundedCornerShape(32.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = tierColors.accent,
+                                                    contentColor = tierColors.onAccent
+                                                )
+                                            ) {
+                                                Icon(Icons.Rounded.AlarmOff, contentDescription = null)
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = "I'm on it · Dismiss",
+                                                    style = MaterialTheme.typography.titleMediumEmphasized
+                                                )
+                                            }
+                                        }
+
+                                        DismissChallenge.SLIDE -> {
+                                            DragToUnlockGate(
+                                                label = "Slide to dismiss",
+                                                releaseLabel = "Release to dismiss",
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                                }
                                             )
-                                        ) {
-                                            Icon(Icons.Rounded.AlarmOff, contentDescription = null)
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                text = "I'm on it · Dismiss",
-                                                style = MaterialTheme.typography.titleMediumEmphasized
+                                        }
+
+                                        DismissChallenge.MATH -> {
+                                            QuickMathKeypadGate(
+                                                problemCount = 1,
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                                }
                                             )
                                         }
                                     }
-
-                                    DismissChallenge.SLIDE -> {
-                                        DragToUnlockGate(
-                                            label = "Slide to dismiss",
-                                            releaseLabel = "Release to dismiss",
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                            }
-                                        )
-                                    }
-
-                                    DismissChallenge.MATH -> {
-                                        QuickMathKeypadGate(
-                                            problemCount = 1,
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                            }
-                                        )
-                                    }
                                 }
-                            }
 
-                            PriorityTier.VERY_HIGH -> {
-                                val vhConfig = policy.veryHighConfig
-                                val gateMode = policy.veryHighDismissalMode
-                                    ?: vhConfig?.dismissalMode
-                                    ?: VeryHighDismissalMode.PRESS_AND_HOLD
+                                PriorityTier.VERY_HIGH -> {
+                                    val vhConfig = policy.veryHighConfig
+                                    val gateMode = policy.veryHighDismissalMode
+                                        ?: vhConfig?.dismissalMode
+                                        ?: VeryHighDismissalMode.PRESS_AND_HOLD
 
-                                ExpressiveConnectedButtonGroup(
-                                    options = listOf(
-                                        SafetyNetStateMachine.ACTION_IM_ON_IT,
-                                        SafetyNetStateMachine.ACTION_COMPLETED
-                                    ),
-                                    selectedOption = selectedVeryHighIntent,
-                                    onSelect = { selectedVeryHighIntent = it },
-                                    accentColor = tierColors.accent,
-                                    onAccentColor = tierColors.onAccent,
-                                    unselectedContainerColor = tierColors.container.copy(
-                                        alpha = if (isNightstandDim) 0.34f else 0.72f
-                                    ),
-                                    unselectedContentColor = tierColors.onContainer,
-                                    minHeight = 48.dp
-                                ) { actionKey, isSelected ->
-                                    val label = if (actionKey == SafetyNetStateMachine.ACTION_COMPLETED) {
+                                    ExpressiveConnectedButtonGroup(
+                                        options = listOf(
+                                            SafetyNetStateMachine.ACTION_IM_ON_IT,
+                                            SafetyNetStateMachine.ACTION_COMPLETED
+                                        ),
+                                        selectedOption = selectedVeryHighIntent,
+                                        onSelect = { selectedVeryHighIntent = it },
+                                        accentColor = tierColors.accent,
+                                        onAccentColor = tierColors.onAccent,
+                                        unselectedContainerColor = if (isNightstandDim) {
+                                            Color(0xFF1A1B22)
+                                        } else {
+                                            tierColors.container.copy(alpha = 0.72f)
+                                        },
+                                        unselectedContentColor = if (isNightstandDim) {
+                                            Color(0xFFE2D9CE)
+                                        } else {
+                                            tierColors.onContainer
+                                        },
+                                        minHeight = 48.dp
+                                    ) { actionKey, isSelected ->
+                                        val label = if (actionKey == SafetyNetStateMachine.ACTION_COMPLETED) {
+                                            "Completed"
+                                        } else {
+                                            "I'm on it"
+                                        }
+                                        Text(
+                                            text = label,
+                                            style = if (isSelected) {
+                                                MaterialTheme.typography.labelLargeEmphasized
+                                            } else {
+                                                MaterialTheme.typography.labelLarge
+                                            }
+                                        )
+                                    }
+
+                                    val intentLabel = if (selectedVeryHighIntent == SafetyNetStateMachine.ACTION_COMPLETED) {
                                         "Completed"
                                     } else {
                                         "I'm on it"
                                     }
-                                    Text(
-                                        text = label,
-                                        style = if (isSelected) {
-                                            MaterialTheme.typography.labelLargeEmphasized
-                                        } else {
-                                            MaterialTheme.typography.labelLarge
+
+                                    when (gateMode) {
+                                        VeryHighDismissalMode.PRESS_AND_HOLD -> {
+                                            HoldToConfirmGate(
+                                                holdDurationSeconds = vhConfig?.holdDurationSeconds ?: 3,
+                                                actionLabel = intentLabel,
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(selectedVeryHighIntent)
+                                                }
+                                            )
                                         }
-                                    )
-                                }
 
-                                val intentLabel = if (selectedVeryHighIntent == SafetyNetStateMachine.ACTION_COMPLETED) {
-                                    "Completed"
-                                } else {
-                                    "I'm on it"
-                                }
+                                        VeryHighDismissalMode.DRAG_TO_UNLOCK -> {
+                                            DragToUnlockGate(
+                                                label = "Drag to confirm · $intentLabel",
+                                                releaseLabel = "Release · $intentLabel",
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(selectedVeryHighIntent)
+                                                }
+                                            )
+                                        }
 
-                                when (gateMode) {
-                                    VeryHighDismissalMode.PRESS_AND_HOLD -> {
-                                        HoldToConfirmGate(
-                                            holdDurationSeconds = vhConfig?.holdDurationSeconds ?: 3,
-                                            actionLabel = intentLabel,
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(selectedVeryHighIntent)
-                                            }
-                                        )
-                                    }
+                                        VeryHighDismissalMode.MATH_CHALLENGE -> {
+                                            QuickMathKeypadGate(
+                                                problemCount = vhConfig?.mathProblemCount ?: 1,
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(selectedVeryHighIntent)
+                                                }
+                                            )
+                                        }
 
-                                    VeryHighDismissalMode.DRAG_TO_UNLOCK -> {
-                                        DragToUnlockGate(
-                                            label = "Drag to confirm · $intentLabel",
-                                            releaseLabel = "Release · $intentLabel",
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(selectedVeryHighIntent)
-                                            }
-                                        )
-                                    }
+                                        VeryHighDismissalMode.PATTERN_CHECK -> {
+                                            PatternTraceGate(
+                                                nodeCount = vhConfig?.patternNodeCount ?: 4,
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(selectedVeryHighIntent)
+                                                }
+                                            )
+                                        }
 
-                                    VeryHighDismissalMode.MATH_CHALLENGE -> {
-                                        QuickMathKeypadGate(
-                                            problemCount = vhConfig?.mathProblemCount ?: 1,
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(selectedVeryHighIntent)
-                                            }
-                                        )
-                                    }
-
-                                    VeryHighDismissalMode.PATTERN_CHECK -> {
-                                        PatternTraceGate(
-                                            nodeCount = vhConfig?.patternNodeCount ?: 4,
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(selectedVeryHighIntent)
-                                            }
-                                        )
-                                    }
-
-                                    VeryHighDismissalMode.TYPE_CONFIRMATION -> {
-                                        TypingConfirmGate(
-                                            targetPhrase = vhConfig?.confirmationPhrase ?: "ON IT",
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onGestureEngagedChanged = { engaged ->
-                                                AlarmRingingService.setGestureVibrationDucking(engaged)
-                                            },
-                                            onGatePassed = {
-                                                triggerCompletionBeat(selectedVeryHighIntent)
-                                            }
-                                        )
+                                        VeryHighDismissalMode.TYPE_CONFIRMATION -> {
+                                            TypingConfirmGate(
+                                                targetPhrase = vhConfig?.confirmationPhrase ?: "ON IT",
+                                                accentColor = tierColors.accent,
+                                                onAccentColor = tierColors.onAccent,
+                                                onGestureEngagedChanged = { engaged ->
+                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
+                                                },
+                                                onGatePassed = {
+                                                    triggerCompletionBeat(selectedVeryHighIntent)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+
+                    if (isNightstandDim) {
+                        MaterialTheme(
+                            colorScheme = nightstandColorScheme,
+                            typography = MaterialTheme.typography,
+                            shapes = MaterialTheme.shapes
+                        ) {
+                            CompositionLocalProvider(
+                                LocalIsLightTheme provides false,
+                                LocalCalarmColors provides nightstandSemanticColors,
+                                LocalContentColor provides Color(0xFFE2D9CE)
+                            ) {
+                                renderControls()
+                            }
+                        }
+                    } else {
+                        renderControls()
                     }
                 }
 
@@ -804,7 +861,8 @@ private fun AlarmRingingScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight(),
+                                    .fillMaxHeight()
+                                    .padding(top = if (canUseNightstandDim) 52.dp else 0.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 controlsColumn(
@@ -1468,10 +1526,16 @@ private fun SnoozePanel(
                 onSelect = onSnooze,
                 accentColor = tierColors.accent,
                 onAccentColor = tierColors.onAccent,
-                unselectedContainerColor = tierColors.container.copy(
-                    alpha = if (nightstandDim) 0.38f else 0.78f
-                ),
-                unselectedContentColor = tierColors.onContainer,
+                unselectedContainerColor = if (nightstandDim) {
+                    Color(0xFF1A1B22)
+                } else {
+                    tierColors.container.copy(alpha = 0.78f)
+                },
+                unselectedContentColor = if (nightstandDim) {
+                    Color(0xFFE2D9CE)
+                } else {
+                    tierColors.onContainer
+                },
                 minHeight = 56.dp,
                 borderForOption = { mins, _ ->
                     val isDefaultOption = mins == policy.snoozeDurationMin

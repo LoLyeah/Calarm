@@ -97,7 +97,8 @@ data class SystemHealthSnapshot(
 
 object ReliabilityDiagnosticsPolicy {
 
-    const val CHANNEL_TIER_LOW = "calarm_tier_low"
+    const val CHANNEL_TIER_LOW = "calarm_tier_low_v2"
+    const val LEGACY_CHANNEL_TIER_LOW = "calarm_tier_low"
     const val CHANNEL_TIER_MEDIUM = "calarm_tier_medium"
     const val CHANNEL_TIER_HIGH = "calarm_tier_high"
     const val CHANNEL_TIER_VERY_HIGH = "calarm_tier_very_high"

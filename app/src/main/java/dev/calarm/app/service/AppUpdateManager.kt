@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -122,7 +123,8 @@ class AppUpdateManager @Inject constructor(
                 val conn = openHttpGet(
                     urlString = downloadUrl,
                     acceptHeader = "application/octet-stream",
-                    activeConnection = activeConnection
+                    activeConnection = activeConnection,
+                    disableCompression = true
                 )
                 val code = conn.responseCode
                 if (code == 403 || code == 429) {
@@ -338,13 +340,15 @@ class AppUpdateManager @Inject constructor(
         }
     }
 
-    private fun openHttpGet(
+    private suspend fun openHttpGet(
         urlString: String,
         acceptHeader: String,
-        activeConnection: AtomicReference<HttpURLConnection?>
+        activeConnection: AtomicReference<HttpURLConnection?>,
+        disableCompression: Boolean = false
     ): HttpURLConnection {
         var currentUrl = urlString
         repeat(6) {
+            currentCoroutineContext().ensureActive()
             if (!UpdateUrlPolicy.isTrustedHttpsUrl(currentUrl)) {
                 throw IOException("Blocked untrusted or non-HTTPS URL.")
             }
@@ -354,9 +358,17 @@ class AppUpdateManager @Inject constructor(
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("Accept", acceptHeader)
+                if (disableCompression) {
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
                 setRequestProperty("User-Agent", "Calarm-Android/${BuildConfig.VERSION_NAME}")
             }
             activeConnection.set(conn)
+            if (!currentCoroutineContext().isActive) {
+                activeConnection.compareAndSet(conn, null)
+                conn.disconnect()
+                currentCoroutineContext().ensureActive()
+            }
             val code = conn.responseCode
             if (code in setOf(301, 302, 303, 307, 308)) {
                 val location = conn.getHeaderField("Location")

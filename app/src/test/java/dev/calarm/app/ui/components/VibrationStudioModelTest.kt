@@ -160,4 +160,32 @@ class VibrationStudioModelTest {
         assertEquals(0.60f, multiTapPreview.intensityScale, 0.001f)
         assertEquals(1.25f, multiTapPreview.tempoScale, 0.001f)
     }
+
+    @Test
+    fun `reconcile auto commit queue preserves rapid taps during async datastore round trips`() {
+        val tap2 = listOf(0L, 65L, 180L, 65L, 550L)
+        val tap3 = listOf(0L, 65L, 180L, 65L, 210L, 65L, 550L)
+        val queue = listOf(tap2, tap3)
+
+        val (afterTap2Emit, resetAfterTap2) = VibrationStudioModel.reconcileAutoCommitQueue(
+            pendingCommits = queue,
+            emittedTimings = tap2
+        )
+        assertFalse(resetAfterTap2)
+        assertEquals(listOf(tap3), afterTap2Emit)
+
+        val (afterTap3Emit, resetAfterTap3) = VibrationStudioModel.reconcileAutoCommitQueue(
+            pendingCommits = afterTap2Emit,
+            emittedTimings = tap3
+        )
+        assertFalse(resetAfterTap3)
+        assertTrue(afterTap3Emit.isEmpty())
+
+        val (afterExternalReset, resetOnExternal) = VibrationStudioModel.reconcileAutoCommitQueue(
+            pendingCommits = afterTap3Emit,
+            emittedTimings = emptyList()
+        )
+        assertTrue(resetOnExternal)
+        assertTrue(afterExternalReset.isEmpty())
+    }
 }

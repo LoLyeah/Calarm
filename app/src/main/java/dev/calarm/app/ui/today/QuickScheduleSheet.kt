@@ -56,6 +56,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -679,18 +680,20 @@ fun QuickScheduleSheet(
                                 if (selectedTier != PriorityTier.HIGH || effectiveAlertMode != AlertMode.SOUND_ONLY) {
                                     val currentVib = customVibration ?: activeProfile.vibrationPattern
                                     val currentVibProfile = customVibrationProfile ?: activeProfile.vibrationProfile
-                                    VariableVibrationDesigner(
-                                        selectedPattern = currentVib,
-                                        profile = currentVibProfile,
-                                        accentColor = tierColors.accent,
-                                        onAccentColor = tierColors.onAccent,
-                                        onPatternSelected = { customVibration = it },
-                                        onProfileChanged = { customVibrationProfile = it },
-                                        onPreviewPattern = onPreviewVibration,
-                                        onRecorderTap = onRecorderTap,
-                                        title = "Vibration pattern",
-                                        onStopPreview = onStopPreviewVibration
-                                    )
+                                    key(selectedTier) {
+                                        VariableVibrationDesigner(
+                                            selectedPattern = currentVib,
+                                            profile = currentVibProfile,
+                                            accentColor = tierColors.accent,
+                                            onAccentColor = tierColors.onAccent,
+                                            onPatternSelected = { customVibration = it },
+                                            onProfileChanged = { customVibrationProfile = it },
+                                            onPreviewPattern = onPreviewVibration,
+                                            onRecorderTap = onRecorderTap,
+                                            title = "Vibration pattern",
+                                            onStopPreview = onStopPreviewVibration
+                                        )
+                                    }
                                 }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

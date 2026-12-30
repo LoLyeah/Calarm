@@ -65,6 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1327,17 +1328,19 @@ private fun TemplateItemEditorSheet(
 
                 if (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY) {
                     item(key = "vibration_pattern") {
-                        VariableVibrationDesigner(
-                            selectedPattern = vibrationPattern,
-                            profile = vibrationProfile,
-                            accentColor = tierColors.accent,
-                            onAccentColor = tierColors.onAccent,
-                            onPatternSelected = { vibrationPattern = it },
-                            onProfileChanged = { vibrationProfile = it },
-                            onPreviewPattern = onPreviewVibration,
-                            onRecorderTap = onRecorderTap,
-                            onStopPreview = onStopPreviewVibration
-                        )
+                        key(priorityTier) {
+                            VariableVibrationDesigner(
+                                selectedPattern = vibrationPattern,
+                                profile = vibrationProfile,
+                                accentColor = tierColors.accent,
+                                onAccentColor = tierColors.onAccent,
+                                onPatternSelected = { vibrationPattern = it },
+                                onProfileChanged = { vibrationProfile = it },
+                                onPreviewPattern = onPreviewVibration,
+                                onRecorderTap = onRecorderTap,
+                                onStopPreview = onStopPreviewVibration
+                            )
+                        }
                     }
                 }
 

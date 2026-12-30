@@ -31,7 +31,14 @@ class TodayLayoutMetricsTest {
     }
 
     @Test
-    fun `compact landscape uses two pane landscape split with compact clock`() {
+    fun `compact landscape uses two pane split when post-rail viewport is at least 600dp`() {
+        val narrowLandscape = CalarmAdaptiveInfo(
+            formFactor = classifyFormFactor(widthDp = 640, heightDp = 360),
+            widthDp = 640,
+            heightDp = 360
+        )
+        assertEquals(TodayPaneMode.SINGLE_COLUMN, resolveTodayLayoutMetrics(narrowLandscape).paneMode)
+
         val landscapePhone = CalarmAdaptiveInfo(
             formFactor = classifyFormFactor(widthDp = 800, heightDp = 360),
             widthDp = 800,
@@ -45,17 +52,17 @@ class TodayLayoutMetricsTest {
     }
 
     @Test
-    fun `medium tablet splits at 700dp and expanded tablet always uses dashboard two pane`() {
-        val narrowMedium = CalarmAdaptiveInfo(
-            formFactor = classifyFormFactor(widthDp = 640, heightDp = 840),
-            widthDp = 640,
-            heightDp = 840
+    fun `tablets split only when post-rail content width is at least 700dp`() {
+        val medium700 = CalarmAdaptiveInfo(
+            formFactor = classifyFormFactor(widthDp = 700, heightDp = 900),
+            widthDp = 700,
+            heightDp = 900
         )
-        assertEquals(TodayPaneMode.SINGLE_COLUMN, resolveTodayLayoutMetrics(narrowMedium).paneMode)
+        assertEquals(TodayPaneMode.SINGLE_COLUMN, resolveTodayLayoutMetrics(medium700).paneMode)
 
         val wideMedium = CalarmAdaptiveInfo(
-            formFactor = classifyFormFactor(widthDp = 720, heightDp = 900),
-            widthDp = 720,
+            formFactor = classifyFormFactor(widthDp = 820, heightDp = 900),
+            widthDp = 820,
             heightDp = 900
         )
         val wideMediumMetrics = resolveTodayLayoutMetrics(wideMedium)

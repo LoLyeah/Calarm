@@ -82,7 +82,7 @@ fun CalendarScreen(
     modifier: Modifier = Modifier
 ) {
     val adaptive = LocalCalarmAdaptive.current
-    val isTwoPane = adaptive.isTwoPaneRecommended || adaptive.isCompactLandscape
+    val isTwoPane = adaptive.isTwoPaneRecommended
     val bottomClearance = LocalBottomChromePadding.current
     val month = state.selectedCalendarMonth
     val selectedDate = state.selectedCalendarDate

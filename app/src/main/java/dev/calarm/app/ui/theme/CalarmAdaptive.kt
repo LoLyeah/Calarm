@@ -43,7 +43,8 @@ data class CalarmAdaptiveInfo(
     val widthDp: Int = 412,
     val heightDp: Int = 915,
     val hasTabletopHinge: Boolean = false,
-    val hasVerticalSeparatingHinge: Boolean = false
+    val hasVerticalSeparatingHinge: Boolean = false,
+    val isWideRailExpanded: Boolean = formFactor == CalarmFormFactor.EXPANDED_TABLET && widthDp >= 1000
 ) {
     val isCompactPortrait: Boolean
         get() = formFactor == CalarmFormFactor.COMPACT_PORTRAIT
@@ -69,11 +70,21 @@ data class CalarmAdaptiveInfo(
     val defaultRailExpanded: Boolean
         get() = formFactor == CalarmFormFactor.EXPANDED_TABLET && widthDp >= 1000
 
+    val navigationRailReservedDp: Int
+        get() = when (formFactor) {
+            CalarmFormFactor.COMPACT_PORTRAIT -> 0
+            CalarmFormFactor.COMPACT_LANDSCAPE -> 78
+            CalarmFormFactor.MEDIUM_TABLET -> 104
+            CalarmFormFactor.EXPANDED_TABLET -> if (isWideRailExpanded) 244 else 104
+        }
+
+    val contentWidthDp: Int
+        get() = (widthDp - navigationRailReservedDp).coerceAtLeast(0)
+
     val isTwoPaneRecommended: Boolean
-        get() = formFactor == CalarmFormFactor.EXPANDED_TABLET ||
-            formFactor == CalarmFormFactor.COMPACT_LANDSCAPE ||
-            (formFactor == CalarmFormFactor.MEDIUM_TABLET && widthDp >= 680) ||
-            hasVerticalSeparatingHinge
+        get() = contentWidthDp >= 700 ||
+            (formFactor == CalarmFormFactor.COMPACT_LANDSCAPE && contentWidthDp >= 600) ||
+            (hasVerticalSeparatingHinge && contentWidthDp >= 640)
 }
 
 val LocalCalarmAdaptive = staticCompositionLocalOf {

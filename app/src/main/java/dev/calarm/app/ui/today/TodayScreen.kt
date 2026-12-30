@@ -41,7 +41,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
@@ -138,21 +140,21 @@ internal data class TodayLayoutMetrics(
 )
 
 internal fun resolveTodayLayoutMetrics(adaptive: CalarmAdaptiveInfo): TodayLayoutMetrics = when {
-    adaptive.isExpandedTablet -> TodayLayoutMetrics(
+    adaptive.isExpandedTablet && adaptive.contentWidthDp >= 700 -> TodayLayoutMetrics(
         paneMode = TodayPaneMode.TWO_PANE_TABLET,
         primaryPaneWeight = 0.52f,
         secondaryPaneWeight = 0.48f,
         horizontalPaddingDp = 22,
         heroClockSp = 56f
     )
-    adaptive.isCompactLandscape -> TodayLayoutMetrics(
+    adaptive.isCompactLandscape && adaptive.contentWidthDp >= 600 -> TodayLayoutMetrics(
         paneMode = TodayPaneMode.TWO_PANE_LANDSCAPE,
         primaryPaneWeight = 0.48f,
         secondaryPaneWeight = 0.52f,
         horizontalPaddingDp = 16,
         heroClockSp = 48f
     )
-    adaptive.isMediumTablet && adaptive.widthDp >= 700 -> TodayLayoutMetrics(
+    adaptive.isMediumTablet && adaptive.contentWidthDp >= 700 -> TodayLayoutMetrics(
         paneMode = TodayPaneMode.TWO_PANE_TABLET,
         primaryPaneWeight = 0.52f,
         secondaryPaneWeight = 0.48f,
@@ -1302,20 +1304,25 @@ private fun CompactLaterCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = formattedEffective,
                                 style = MaterialTheme.typography.headlineMediumEmphasized.copy(fontWeight = timeWeight),
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             PriorityBadge(tier = tier, compact = true)
                             Text(
                                 text = countdownLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -1803,6 +1810,7 @@ fun DelayOptionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 8.dp)

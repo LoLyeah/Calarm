@@ -35,7 +35,7 @@ class CalarmAdaptiveTest {
     }
 
     @Test
-    fun `adaptive info derives navigation rail and two-pane flags consistently`() {
+    fun `adaptive info derives post-rail content width and two-pane flags consistently`() {
         val narrowPhone = CalarmAdaptiveInfo(
             formFactor = classifyFormFactor(360, 800),
             widthDp = 360,
@@ -44,6 +44,7 @@ class CalarmAdaptiveTest {
         assertTrue(narrowPhone.isCompactPortrait)
         assertTrue(narrowPhone.isNarrowCompact)
         assertFalse(narrowPhone.usesNavigationRail)
+        assertEquals(360, narrowPhone.contentWidthDp)
         assertFalse(narrowPhone.isTwoPaneRecommended)
 
         val landscapePhone = CalarmAdaptiveInfo(
@@ -54,17 +55,47 @@ class CalarmAdaptiveTest {
         assertTrue(landscapePhone.isCompactLandscape)
         assertTrue(landscapePhone.usesNavigationRail)
         assertFalse(landscapePhone.supportsExpandedRail)
+        assertEquals(722, landscapePhone.contentWidthDp)
         assertTrue(landscapePhone.isTwoPaneRecommended)
 
-        val foldable = CalarmAdaptiveInfo(
+        val narrowMediumTablet = CalarmAdaptiveInfo(
             formFactor = classifyFormFactor(700, 900),
             widthDp = 700,
+            heightDp = 900
+        )
+        assertTrue(narrowMediumTablet.isMediumTablet)
+        assertTrue(narrowMediumTablet.usesNavigationRail)
+        assertEquals(596, narrowMediumTablet.contentWidthDp)
+        assertFalse(narrowMediumTablet.isTwoPaneRecommended)
+
+        val wideMediumTablet = CalarmAdaptiveInfo(
+            formFactor = classifyFormFactor(820, 900),
+            widthDp = 820,
+            heightDp = 900
+        )
+        assertTrue(wideMediumTablet.isMediumTablet)
+        assertEquals(716, wideMediumTablet.contentWidthDp)
+        assertTrue(wideMediumTablet.isTwoPaneRecommended)
+
+        val foldable = CalarmAdaptiveInfo(
+            formFactor = classifyFormFactor(760, 900),
+            widthDp = 760,
             heightDp = 900,
             hasVerticalSeparatingHinge = true
         )
         assertTrue(foldable.isMediumTablet)
-        assertTrue(foldable.usesNavigationRail)
+        assertEquals(656, foldable.contentWidthDp)
         assertTrue(foldable.isTwoPaneRecommended)
+
+        val compactExpandedTablet = CalarmAdaptiveInfo(
+            formFactor = classifyFormFactor(840, 600),
+            widthDp = 840,
+            heightDp = 600
+        )
+        assertTrue(compactExpandedTablet.isExpandedTablet)
+        assertFalse(compactExpandedTablet.defaultRailExpanded)
+        assertEquals(736, compactExpandedTablet.contentWidthDp)
+        assertTrue(compactExpandedTablet.isTwoPaneRecommended)
 
         val largeTablet = CalarmAdaptiveInfo(
             formFactor = classifyFormFactor(1100, 760),
@@ -74,6 +105,7 @@ class CalarmAdaptiveTest {
         assertTrue(largeTablet.isExpandedTablet)
         assertTrue(largeTablet.supportsExpandedRail)
         assertTrue(largeTablet.defaultRailExpanded)
+        assertEquals(856, largeTablet.contentWidthDp)
         assertTrue(largeTablet.isTwoPaneRecommended)
     }
 }

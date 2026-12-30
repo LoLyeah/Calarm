@@ -12,7 +12,6 @@ import dev.calarm.app.MainActivity
 import dev.calarm.app.R
 import dev.calarm.app.domain.diagnostics.ReliabilityDiagnosticsPolicy
 import dev.calarm.app.domain.model.ActiveAlertState
-import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import javax.inject.Inject
@@ -50,6 +49,9 @@ class NotificationHelper @Inject constructor(
     }
 
     fun ensureChannels() {
+        runCatching {
+            manager.deleteNotificationChannel(ReliabilityDiagnosticsPolicy.LEGACY_CHANNEL_TIER_LOW)
+        }
         val dndAccessGranted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
 
         val lowChannel = NotificationChannel(
@@ -58,6 +60,7 @@ class NotificationHelper @Inject constructor(
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = context.getString(R.string.channel_tier_low_desc)
+            setSound(null, null)
             enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
@@ -269,28 +272,22 @@ class NotificationHelper @Inject constructor(
             }
         }
 
-        val suppressSystemVibe = payload.resolvedPolicy.alertMode != AlertMode.SOUND_ONLY &&
-            runCatching { manager.getNotificationChannel(CHANNEL_TIER_LOW)?.shouldVibrate() == true }
-                .getOrDefault(false)
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_TIER_LOW)
+        val notification = NotificationCompat.Builder(context, CHANNEL_TIER_LOW)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(payload.title)
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
             .addAction(0, "Delay +10m", delay10)
             .addAction(0, "Delay +30m", delay30)
             .addAction(0, "Done", done)
+            .build()
 
-        if (suppressSystemVibe) {
-            builder.setSilent(true)
-        }
-
-        manager.notify(payload.requestCode, builder.build())
+        manager.notify(payload.requestCode, notification)
     }
 
     fun postReminderNotification(payload: AlarmTriggerPayload) {
