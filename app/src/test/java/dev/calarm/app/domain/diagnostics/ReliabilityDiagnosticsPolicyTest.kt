@@ -1,5 +1,6 @@
 package dev.calarm.app.domain.diagnostics
 
+import dev.calarm.app.domain.model.HapticEngineTier
 import dev.calarm.app.domain.model.PriorityTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,5 +143,30 @@ class ReliabilityDiagnosticsPolicyTest {
             ReliabilityDiagnosticsPolicy.CHANNEL_TIER_LOW,
             ReliabilityDiagnosticsPolicy.channelIdForTier(PriorityTier.LOW)
         )
+    }
+
+    @Test
+    fun `vibrator hardware diagnostic reports HD linear motor tier and resonant frequency`() {
+        val hdLinear = DeviceCapabilitySnapshot(
+            sdkInt = 36,
+            postNotificationsPermissionGranted = true,
+            areNotificationsEnabled = true,
+            canScheduleExactAlarms = true,
+            canUseFullScreenIntent = true,
+            isIgnoringBatteryOptimizations = true,
+            isNotificationPolicyAccessGranted = true,
+            veryHighChannelCanBypassDnd = true,
+            alarmStreamVolume = 6,
+            alarmStreamMaxVolume = 7,
+            hasVibrator = true,
+            hasAmplitudeControl = true,
+            canPostPromotedNotifications = true,
+            hapticEngineTier = HapticEngineTier.LRA_ENVELOPE,
+            resonantFrequencyHz = 170.4f
+        )
+        val health = ReliabilityDiagnosticsPolicy.evaluate(hdLinear)
+        val vibCheck = health.checkById(DiagnosticCheckId.VIBRATOR_HARDWARE)!!
+        assertEquals(DiagnosticCheckStatus.OK, vibCheck.status)
+        assertEquals("HD Linear motor ready (170 Hz)", vibCheck.summary)
     }
 }

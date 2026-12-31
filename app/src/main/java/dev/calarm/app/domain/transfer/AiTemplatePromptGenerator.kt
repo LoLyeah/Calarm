@@ -3,6 +3,7 @@ package dev.calarm.app.domain.transfer
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.HapticPrecisionMode
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.VeryHighDismissalMode
@@ -42,6 +43,7 @@ object AiTemplatePromptGenerator {
         val priorityTiers = PriorityTier.entries.joinToString(" | ") { it.name }
         val alertModes = AlertMode.entries.joinToString(" | ") { it.name }
         val vibrationPatterns = VibrationPattern.entries.joinToString(" | ") { it.name }
+        val hapticPrecisionModes = HapticPrecisionMode.entries.joinToString(" | ") { it.name }
         val dismissChallenges = DismissChallenge.entries.joinToString(" | ") { it.name }
         val veryHighDismissModes = VeryHighDismissalMode.entries.joinToString(" | ") { it.name }
         val iconList = supportedIcons.joinToString(", ")
@@ -111,7 +113,7 @@ object AiTemplatePromptGenerator {
             appendLine("  - useGlobalTierDefaults (boolean, default true; set false only if customizing pre-reminders, vibration profile, challenge, or veryHighConfig on this item)")
             appendLine("  - alertMode: $alertModes")
             appendLine("  - vibrationPattern: $vibrationPatterns")
-            appendLine("  - Optional variable vibration (when useGlobalTierDefaults is false): vibrationIntensity (0.25..1.0), vibrationTempo (0.60..1.60)")
+            appendLine("  - Optional variable vibration (when useGlobalTierDefaults is false): vibrationIntensity (0.25..1.0), vibrationTempo (0.60..1.60), vibrationSharpness (0.0..1.0 for linear motors), vibrationPrecisionMode ($hapticPrecisionModes)")
             appendLine("  - crescendo (boolean, default true)")
             appendLine("  - snoozeMinutes (integer 1..60, default 10)")
             appendLine("  - maxSnoozes (integer 0..10, default 3)")

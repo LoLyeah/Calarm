@@ -119,7 +119,7 @@ fun QuickScheduleSheet(
     onDismiss: () -> Unit,
     onFixPermission: (DiagnosticCheck) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
-    onRecorderTap: (Float) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopPreviewVibration: () -> Unit = {},
     onCreate: (
         title: String,

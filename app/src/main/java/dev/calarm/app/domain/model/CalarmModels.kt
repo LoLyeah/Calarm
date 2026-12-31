@@ -109,15 +109,140 @@ enum class VibrationPattern(
 }
 
 /**
+ * Preferred tactile rendering engine for devices equipped with linear resonant actuators (LRAs).
+ * Unsupported modes always degrade gracefully to the best available hardware API.
+ */
+@Serializable
+enum class HapticPrecisionMode(
+    val displayName: String,
+    val shortLabel: String,
+    val description: String
+) {
+    AUTO(
+        displayName = "Auto (Best Motor)",
+        shortLabel = "Auto",
+        description = "Uses Android 16 HD envelopes or LRA primitives automatically"
+    ),
+    ENVELOPE(
+        displayName = "HD Envelope",
+        shortLabel = "Envelope",
+        description = "Continuous intensity & sharpness curves on Android 16+ LRAs"
+    ),
+    PRIMITIVES(
+        displayName = "Crisp LRA Taps",
+        shortLabel = "Crisp LRA",
+        description = "Zero-tail calibrated actuator primitives (Android 11+)"
+    ),
+    CLASSIC(
+        displayName = "Classic Waveform",
+        shortLabel = "Classic",
+        description = "Standard stepwise amplitude/timing buzz waveform"
+    )
+}
+
+enum class HapticEngineTier(
+    val displayName: String,
+    val shortBadge: String
+) {
+    NONE("No Motor", "None"),
+    BASIC_ERM("Standard Motor", "On/Off"),
+    AMPLITUDE("Variable Amplitude", "Amplitude"),
+    LRA_PRIMITIVES("Linear Motor (LRA)", "Linear LRA"),
+    LRA_ENVELOPE("Linear Motor (HD Envelope)", "HD Linear")
+}
+
+enum class HapticPrimitiveKind {
+    CLICK,
+    TICK,
+    LOW_TICK,
+    THUD,
+    QUICK_RISE,
+    SLOW_RISE,
+    QUICK_FALL,
+    SPIN
+}
+
+data class HapticMotorCapabilities(
+    val hasVibrator: Boolean = false,
+    val hasAmplitudeControl: Boolean = false,
+    val supportedPrimitives: Set<HapticPrimitiveKind> = emptySet(),
+    val primitiveDurationsMs: Map<HapticPrimitiveKind, Int> = emptyMap(),
+    val supportsEnvelopes: Boolean = false,
+    val envelopeMaxControlPoints: Int = 0,
+    val envelopeMinPointDurationMs: Long = 20L,
+    val envelopeMaxPointDurationMs: Long = 1_000L,
+    val envelopeMaxDurationMs: Long = 0L,
+    val resonantFrequencyHz: Float? = null,
+    val qFactor: Float? = null,
+    val minFrequencyHz: Float? = null,
+    val maxFrequencyHz: Float? = null,
+    val maxOutputAccelerationGs: Float? = null
+) {
+    val supportsPrimitives: Boolean
+        get() = supportedPrimitives.isNotEmpty()
+
+    val supportsLinearPrecision: Boolean
+        get() = supportsEnvelopes || supportsPrimitives
+
+    val tier: HapticEngineTier
+        get() = when {
+            !hasVibrator -> HapticEngineTier.NONE
+            supportsEnvelopes -> HapticEngineTier.LRA_ENVELOPE
+            supportsPrimitives -> HapticEngineTier.LRA_PRIMITIVES
+            hasAmplitudeControl -> HapticEngineTier.AMPLITUDE
+            else -> HapticEngineTier.BASIC_ERM
+        }
+
+    val hardwareSummaryLabel: String
+        get() {
+            val freqLabel = resonantFrequencyHz
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { " · ${kotlin.math.round(it).toInt()} Hz" }
+                .orEmpty()
+            return "${tier.shortBadge}$freqLabel"
+        }
+
+    fun availablePrecisionModes(): List<HapticPrecisionMode> = when {
+        supportsEnvelopes && supportsPrimitives -> listOf(
+            HapticPrecisionMode.AUTO,
+            HapticPrecisionMode.ENVELOPE,
+            HapticPrecisionMode.PRIMITIVES,
+            HapticPrecisionMode.CLASSIC
+        )
+        supportsEnvelopes -> listOf(
+            HapticPrecisionMode.AUTO,
+            HapticPrecisionMode.ENVELOPE,
+            HapticPrecisionMode.CLASSIC
+        )
+        supportsPrimitives -> listOf(
+            HapticPrecisionMode.AUTO,
+            HapticPrecisionMode.PRIMITIVES,
+            HapticPrecisionMode.CLASSIC
+        )
+        else -> listOf(HapticPrecisionMode.AUTO)
+    }
+
+    companion object {
+        val UNKNOWN = HapticMotorCapabilities(
+            hasVibrator = true,
+            hasAmplitudeControl = true
+        )
+    }
+}
+
+/**
  * Fine-grained variable vibration tuning for subtle yet unmistakable haptic signatures.
- * Supports scaling amplitude intensity, tempo/cadence, or a user-recorded custom tap rhythm.
+ * Supports scaling amplitude intensity, tempo/cadence, LRA sharpness/texture, engine precision
+ * mode, or a user-recorded custom tap rhythm.
  */
 @Serializable
 data class VariableVibrationProfile(
     val intensityScale: Float = 1.0f,
     val tempoScale: Float = 1.0f,
     val customTimingsMs: List<Long> = emptyList(),
-    val customAmplitudes: List<Int> = emptyList()
+    val customAmplitudes: List<Int> = emptyList(),
+    val sharpness: Float = DEFAULT_SHARPNESS,
+    val precisionMode: HapticPrecisionMode = HapticPrecisionMode.AUTO
 ) {
     val hasCustomRhythm: Boolean
         get() = customTimingsMs.size >= 2 &&
@@ -126,11 +251,14 @@ data class VariableVibrationProfile(
     val isDefault: Boolean
         get() = !hasCustomRhythm &&
             kotlin.math.abs(intensityScale - 1.0f) < 0.01f &&
-            kotlin.math.abs(tempoScale - 1.0f) < 0.01f
+            kotlin.math.abs(tempoScale - 1.0f) < 0.01f &&
+            kotlin.math.abs(sharpness - DEFAULT_SHARPNESS) < 0.01f &&
+            precisionMode == HapticPrecisionMode.AUTO
 
     fun sanitized(): VariableVibrationProfile {
         val cleanIntensity = intensityScale.coerceIn(0.25f, 1.0f)
         val cleanTempo = tempoScale.coerceIn(0.60f, 1.60f)
+        val cleanSharpness = sharpness.coerceIn(0.0f, 1.0f)
         val cleanTimings = if (customTimingsMs.size >= 2) {
             customTimingsMs.take(18).mapIndexed { idx, ms ->
                 if (idx == 0) 0L
@@ -154,20 +282,32 @@ data class VariableVibrationProfile(
             intensityScale = cleanIntensity,
             tempoScale = cleanTempo,
             customTimingsMs = cleanTimings,
-            customAmplitudes = cleanAmps
+            customAmplitudes = cleanAmps,
+            sharpness = cleanSharpness,
+            precisionMode = precisionMode
         )
     }
 
     companion object {
+        const val DEFAULT_SHARPNESS = 0.50f
         val DEFAULT = VariableVibrationProfile()
 
         fun fromTapTimestamps(
             tapTimestampsMs: List<Long>,
             pulseDurationMs: Long = 65L,
             intensityScale: Float = 1.0f,
-            tempoScale: Float = 1.0f
+            tempoScale: Float = 1.0f,
+            sharpness: Float = DEFAULT_SHARPNESS,
+            precisionMode: HapticPrecisionMode = HapticPrecisionMode.AUTO
         ): VariableVibrationProfile {
-            if (tapTimestampsMs.isEmpty()) return VariableVibrationProfile(intensityScale, tempoScale)
+            if (tapTimestampsMs.isEmpty()) {
+                return VariableVibrationProfile(
+                    intensityScale = intensityScale,
+                    tempoScale = tempoScale,
+                    sharpness = sharpness,
+                    precisionMode = precisionMode
+                ).sanitized()
+            }
             val sorted = tapTimestampsMs.sorted().take(8)
             val timings = mutableListOf(0L)
             val amps = mutableListOf(0)
@@ -188,7 +328,9 @@ data class VariableVibrationProfile(
                 intensityScale = intensityScale,
                 tempoScale = tempoScale,
                 customTimingsMs = timings,
-                customAmplitudes = amps
+                customAmplitudes = amps,
+                sharpness = sharpness,
+                precisionMode = precisionMode
             ).sanitized()
         }
     }

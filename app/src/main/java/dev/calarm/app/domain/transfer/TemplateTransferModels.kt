@@ -4,6 +4,7 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.HapticPrecisionMode
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
 import dev.calarm.app.domain.model.PrioritySettings
@@ -102,6 +103,8 @@ data class ExportedItem(
     val vibrationPattern: String = VibrationPattern.ESCALATING.name,
     val vibrationIntensity: Float? = null,
     val vibrationTempo: Float? = null,
+    val vibrationSharpness: Float? = null,
+    val vibrationPrecisionMode: String? = null,
     val customVibrationTimings: List<Long>? = null,
     val customVibrationAmplitudes: List<Int>? = null,
     val ringtoneTitle: String? = null,
@@ -173,6 +176,8 @@ object TemplateTransferMapper {
                         vibrationPattern = item.vibrationPattern.name,
                         vibrationIntensity = overrideVibProfile?.intensityScale,
                         vibrationTempo = overrideVibProfile?.tempoScale,
+                        vibrationSharpness = overrideVibProfile?.sharpness,
+                        vibrationPrecisionMode = overrideVibProfile?.precisionMode?.name,
                         customVibrationTimings = overrideVibProfile?.customTimingsMs?.takeIf { it.isNotEmpty() },
                         customVibrationAmplitudes = overrideVibProfile?.customAmplitudes?.takeIf { it.isNotEmpty() },
                         ringtoneTitle = item.ringtoneTitle,
@@ -307,6 +312,8 @@ object TemplateTransferMapper {
                     val profile = defaultSettings.profileFor(resolvedTier)
                     val hasCustomVibProfile = expItem.vibrationIntensity != null ||
                         expItem.vibrationTempo != null ||
+                        expItem.vibrationSharpness != null ||
+                        !expItem.vibrationPrecisionMode.isNullOrBlank() ||
                         !expItem.customVibrationTimings.isNullOrEmpty()
                     val hasExplicitV2CustomData = expItem.preReminderMinutes != null ||
                         expItem.liveCountdown != null ||
@@ -339,7 +346,11 @@ object TemplateTransferMapper {
                                 intensityScale = expItem.vibrationIntensity ?: profile.vibrationProfile.intensityScale,
                                 tempoScale = expItem.vibrationTempo ?: profile.vibrationProfile.tempoScale,
                                 customTimingsMs = expItem.customVibrationTimings ?: emptyList(),
-                                customAmplitudes = expItem.customVibrationAmplitudes ?: emptyList()
+                                customAmplitudes = expItem.customVibrationAmplitudes ?: emptyList(),
+                                sharpness = expItem.vibrationSharpness ?: profile.vibrationProfile.sharpness,
+                                precisionMode = expItem.vibrationPrecisionMode?.let {
+                                    parseEnumOrDefault(it, profile.vibrationProfile.precisionMode)
+                                } ?: profile.vibrationProfile.precisionMode
                             ).sanitized()
                         } else {
                             null

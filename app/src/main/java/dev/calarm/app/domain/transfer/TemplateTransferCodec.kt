@@ -187,6 +187,8 @@ object TemplateTransferCodec {
                 append("""vibrationPattern="${xmlEsc(profile.vibrationPattern.name)}" """)
                 append("""vibrationIntensity="${vp.intensityScale}" """)
                 append("""vibrationTempo="${vp.tempoScale}" """)
+                append("""vibrationSharpness="${vp.sharpness}" """)
+                append("""vibrationPrecisionMode="${xmlEsc(vp.precisionMode.name)}" """)
                 if (vp.hasCustomRhythm) {
                     append("""customVibrationTimings="${xmlEsc(vp.customTimingsMs.joinToString(","))}" """)
                     if (vp.customAmplitudes.isNotEmpty()) {
@@ -244,6 +246,8 @@ object TemplateTransferCodec {
                 append("""vibrationPattern="${xmlEsc(item.vibrationPattern)}" """)
                 item.vibrationIntensity?.let { append("""vibrationIntensity="$it" """) }
                 item.vibrationTempo?.let { append("""vibrationTempo="$it" """) }
+                item.vibrationSharpness?.let { append("""vibrationSharpness="$it" """) }
+                item.vibrationPrecisionMode?.let { append("""vibrationPrecisionMode="${xmlEsc(it)}" """) }
                 item.customVibrationTimings?.takeIf { it.isNotEmpty() }?.let { timings ->
                     append("""customVibrationTimings="${xmlEsc(timings.joinToString(","))}" """)
                 }
@@ -406,6 +410,8 @@ object TemplateTransferCodec {
                     vibrationPattern = iEl.attrString("vibrationPattern", "ESCALATING"),
                     vibrationIntensity = iEl.attrFloatOrNull("vibrationIntensity"),
                     vibrationTempo = iEl.attrFloatOrNull("vibrationTempo"),
+                    vibrationSharpness = iEl.attrFloatOrNull("vibrationSharpness"),
+                    vibrationPrecisionMode = iEl.attrStringOrNull("vibrationPrecisionMode"),
                     customVibrationTimings = customVibrationTimings,
                     customVibrationAmplitudes = customVibrationAmplitudes,
                     ringtoneTitle = iEl.attrStringOrNull("ringtoneTitle"),
@@ -541,7 +547,12 @@ object TemplateTransferCodec {
                 intensityScale = tpEl.attrFloat("vibrationIntensity", fallback.vibrationProfile.intensityScale),
                 tempoScale = tpEl.attrFloat("vibrationTempo", fallback.vibrationProfile.tempoScale),
                 customTimingsMs = tierVibTimings,
-                customAmplitudes = tierVibAmps
+                customAmplitudes = tierVibAmps,
+                sharpness = tpEl.attrFloat("vibrationSharpness", fallback.vibrationProfile.sharpness),
+                precisionMode = parseEnumOrDefault(
+                    tpEl.attrString("vibrationPrecisionMode", fallback.vibrationProfile.precisionMode.name),
+                    fallback.vibrationProfile.precisionMode
+                )
             ).sanitized()
             val profile = TierDefaultProfile(
                 tier = tier,

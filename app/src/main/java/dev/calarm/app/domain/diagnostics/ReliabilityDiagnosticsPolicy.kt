@@ -1,6 +1,8 @@
 package dev.calarm.app.domain.diagnostics
 
+import dev.calarm.app.domain.model.HapticEngineTier
 import dev.calarm.app.domain.model.PriorityTier
+import kotlin.math.roundToInt
 
 enum class DiagnosticCheckId {
     POST_NOTIFICATIONS,
@@ -37,7 +39,13 @@ data class DeviceCapabilitySnapshot(
     val hasAmplitudeControl: Boolean,
     val canPostPromotedNotifications: Boolean,
     val manufacturer: String = "",
-    val oemBatteryHint: String? = null
+    val oemBatteryHint: String? = null,
+    val hapticEngineTier: HapticEngineTier = when {
+        !hasVibrator -> HapticEngineTier.NONE
+        hasAmplitudeControl -> HapticEngineTier.AMPLITUDE
+        else -> HapticEngineTier.BASIC_ERM
+    },
+    val resonantFrequencyHz: Float? = null
 )
 
 data class DiagnosticCheck(
@@ -354,15 +362,32 @@ object ReliabilityDiagnosticsPolicy {
                 affectedTiers = setOf(PriorityTier.MEDIUM, PriorityTier.HIGH, PriorityTier.VERY_HIGH)
             )
         } else {
-            val detail = if (snapshot.hasAmplitudeControl) {
-                "Haptic motor supports variable amplitude escalation."
-            } else {
-                "Basic vibration motor detected; Calarm will escalate using cadence and duty cycle."
+            val freqText = snapshot.resonantFrequencyHz
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { " (${it.roundToInt()} Hz)" }
+                .orEmpty()
+            val (summary, detail) = when (snapshot.hapticEngineTier) {
+                HapticEngineTier.LRA_ENVELOPE -> {
+                    "HD Linear motor ready$freqText" to
+                        "Linear actuator supports Android 16 continuous haptic envelopes (intensity + sharpness) and calibrated LRA primitives."
+                }
+                HapticEngineTier.LRA_PRIMITIVES -> {
+                    "Linear motor ready$freqText" to
+                        "Linear actuator supports calibrated hardware LRA primitives and variable amplitude escalation."
+                }
+                HapticEngineTier.AMPLITUDE -> {
+                    "Amplitude motor ready$freqText" to
+                        "Haptic motor supports variable amplitude escalation."
+                }
+                else -> {
+                    "Cadence motor ready" to
+                        "Basic vibration motor detected; Calarm will escalate using cadence and duty cycle."
+                }
             }
             DiagnosticCheck(
                 id = DiagnosticCheckId.VIBRATOR_HARDWARE,
                 title = "Vibration Motor",
-                summary = if (snapshot.hasAmplitudeControl) "Amplitude motor ready" else "Cadence motor ready",
+                summary = summary,
                 detail = detail,
                 status = DiagnosticCheckStatus.OK,
                 affectedTiers = setOf(PriorityTier.MEDIUM, PriorityTier.HIGH, PriorityTier.VERY_HIGH)

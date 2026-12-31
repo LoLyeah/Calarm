@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +81,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -89,9 +93,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.calarm.app.domain.model.HapticMotorCapabilities
+import dev.calarm.app.domain.model.HapticPrecisionMode
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.AlertEscalationCurve
+import dev.calarm.app.domain.policy.LinearHapticPlanner
+import dev.calarm.app.domain.policy.PlannedHapticEffect
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
@@ -101,6 +109,8 @@ import dev.calarm.app.ui.theme.calarmFastEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+val LocalHapticMotorCapabilities = staticCompositionLocalOf { HapticMotorCapabilities.UNKNOWN }
 
 data class TapRecordingResult(
     val tapTimestampsMs: List<Long>,
@@ -117,7 +127,9 @@ object VibrationStudioModel {
         existingTapsMs: List<Long>,
         nowMs: Long,
         intensityScale: Float,
-        tempoScale: Float
+        tempoScale: Float,
+        sharpness: Float = VariableVibrationProfile.DEFAULT_SHARPNESS,
+        precisionMode: HapticPrecisionMode = HapticPrecisionMode.AUTO
     ): TapRecordingResult {
         val lastTap = existingTapsMs.lastOrNull()
         val nextTaps = when {
@@ -131,7 +143,9 @@ object VibrationStudioModel {
                 tapTimestampsMs = nextTaps,
                 pulseDurationMs = DEFAULT_PULSE_MS,
                 intensityScale = intensityScale,
-                tempoScale = tempoScale
+                tempoScale = tempoScale,
+                sharpness = sharpness,
+                precisionMode = precisionMode
             )
         } else {
             null
@@ -145,7 +159,9 @@ object VibrationStudioModel {
     fun undoLastTap(
         existingTapsMs: List<Long>,
         intensityScale: Float,
-        tempoScale: Float
+        tempoScale: Float,
+        sharpness: Float = VariableVibrationProfile.DEFAULT_SHARPNESS,
+        precisionMode: HapticPrecisionMode = HapticPrecisionMode.AUTO
     ): TapRecordingResult {
         if (existingTapsMs.isEmpty()) {
             return TapRecordingResult(
@@ -159,12 +175,16 @@ object VibrationStudioModel {
                 tapTimestampsMs = remaining,
                 pulseDurationMs = DEFAULT_PULSE_MS,
                 intensityScale = intensityScale,
-                tempoScale = tempoScale
+                tempoScale = tempoScale,
+                sharpness = sharpness,
+                precisionMode = precisionMode
             )
         } else {
             VariableVibrationProfile(
                 intensityScale = intensityScale,
-                tempoScale = tempoScale
+                tempoScale = tempoScale,
+                sharpness = sharpness,
+                precisionMode = precisionMode
             ).sanitized()
         }
         return TapRecordingResult(
@@ -175,12 +195,16 @@ object VibrationStudioModel {
 
     fun clearTaps(
         intensityScale: Float,
-        tempoScale: Float
+        tempoScale: Float,
+        sharpness: Float = VariableVibrationProfile.DEFAULT_SHARPNESS,
+        precisionMode: HapticPrecisionMode = HapticPrecisionMode.AUTO
     ): TapRecordingResult = TapRecordingResult(
         tapTimestampsMs = emptyList(),
         committedProfile = VariableVibrationProfile(
             intensityScale = intensityScale,
-            tempoScale = tempoScale
+            tempoScale = tempoScale,
+            sharpness = sharpness,
+            precisionMode = precisionMode
         ).sanitized()
     )
 
@@ -216,7 +240,9 @@ object VibrationStudioModel {
         baseProfile: VariableVibrationProfile,
         liveIntensity: Float,
         liveTempo: Float,
-        recordedTapsMs: List<Long>
+        recordedTapsMs: List<Long>,
+        liveSharpness: Float = baseProfile.sharpness,
+        livePrecisionMode: HapticPrecisionMode = baseProfile.precisionMode
     ): VariableVibrationProfile {
         val cleanBase = baseProfile.sanitized()
         return when {
@@ -224,19 +250,25 @@ object VibrationStudioModel {
                 tapTimestampsMs = recordedTapsMs,
                 pulseDurationMs = DEFAULT_PULSE_MS,
                 intensityScale = liveIntensity,
-                tempoScale = liveTempo
+                tempoScale = liveTempo,
+                sharpness = liveSharpness,
+                precisionMode = livePrecisionMode
             )
 
             recordedTapsMs.size == 1 -> VariableVibrationProfile(
                 intensityScale = liveIntensity,
                 tempoScale = liveTempo,
                 customTimingsMs = listOf(0L, DEFAULT_PULSE_MS, 550L),
-                customAmplitudes = listOf(0, 185, 0)
+                customAmplitudes = listOf(0, 185, 0),
+                sharpness = liveSharpness,
+                precisionMode = livePrecisionMode
             ).sanitized()
 
             else -> cleanBase.copy(
                 intensityScale = liveIntensity,
-                tempoScale = liveTempo
+                tempoScale = liveTempo,
+                sharpness = liveSharpness,
+                precisionMode = livePrecisionMode
             ).sanitized()
         }
     }
@@ -275,9 +307,10 @@ fun VariableVibrationDesigner(
     onPatternSelected: (VibrationPattern) -> Unit,
     onProfileChanged: (VariableVibrationProfile) -> Unit,
     onPreviewPattern: (VibrationPattern, VariableVibrationProfile) -> Unit,
-    onRecorderTap: (Float) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Vibration Pattern",
+    motorCapabilities: HapticMotorCapabilities = LocalHapticMotorCapabilities.current,
     onStopPreview: () -> Unit = {}
 ) {
     val cleanProfile = remember(profile) { profile.sanitized() }
@@ -292,6 +325,12 @@ fun VariableVibrationDesigner(
     }
     var sliderTempo by remember(cleanProfile.tempoScale) {
         mutableFloatStateOf(cleanProfile.tempoScale)
+    }
+    var sliderSharpness by remember(cleanProfile.sharpness) {
+        mutableFloatStateOf(cleanProfile.sharpness)
+    }
+    var selectedPrecisionMode by remember(cleanProfile.precisionMode) {
+        mutableStateOf(cleanProfile.precisionMode)
     }
     var showFineTuning by remember { mutableStateOf(!cleanProfile.isDefault) }
     var recordedTaps by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -337,23 +376,43 @@ fun VariableVibrationDesigner(
         }
     }
 
-    val liveCanvasProfile = remember(cleanProfile, sliderIntensity, sliderTempo, recordedTaps) {
+    val liveCanvasProfile = remember(
+        cleanProfile,
+        sliderIntensity,
+        sliderTempo,
+        sliderSharpness,
+        selectedPrecisionMode,
+        recordedTaps
+    ) {
         VibrationStudioModel.previewProfileForCanvas(
             baseProfile = cleanProfile,
             liveIntensity = sliderIntensity,
             liveTempo = sliderTempo,
-            recordedTapsMs = recordedTaps
+            recordedTapsMs = recordedTaps,
+            liveSharpness = sliderSharpness,
+            livePrecisionMode = selectedPrecisionMode
         )
     }
 
-    val previewSpec = remember(selectedPattern, liveCanvasProfile) {
+    val previewSpec = remember(selectedPattern, liveCanvasProfile, motorCapabilities) {
         AlertEscalationCurve.buildVibrationWaveform(
             basePattern = selectedPattern,
             stage = 0,
             escalateCadence = false,
-            hasAmplitudeControl = true,
+            hasAmplitudeControl = motorCapabilities.hasAmplitudeControl,
             repeat = false,
             profile = liveCanvasProfile
+        )
+    }
+
+    val plannedPreview = remember(selectedPattern, liveCanvasProfile, motorCapabilities) {
+        LinearHapticPlanner.plan(
+            basePattern = selectedPattern,
+            stage = 0,
+            escalateCadence = false,
+            repeat = false,
+            profile = liveCanvasProfile,
+            capabilities = motorCapabilities
         )
     }
 
@@ -363,8 +422,12 @@ fun VariableVibrationDesigner(
 
     LaunchedEffect(playheadTrigger) {
         if (playheadTrigger == 0) return@LaunchedEffect
-        val sweepMs = VibrationStudioModel.visibleWaveformDurationMs(previewSpec.timings)
-            .coerceIn(180L, 4_000L)
+        val sweepMs = when (val plan = plannedPreview) {
+            is PlannedHapticEffect.BasicEnvelopePlan ->
+                plan.controlPoints.sumOf { it.durationMs }.coerceIn(180L, 4_000L)
+            else -> VibrationStudioModel.visibleWaveformDurationMs(previewSpec.timings)
+                .coerceIn(180L, 4_000L)
+        }
         if (reducedMotion) {
             isPreviewPlaying = false
             playheadProgress.snapTo(0f)
@@ -396,6 +459,24 @@ fun VariableVibrationDesigner(
         sliderTempo < 0.85f -> "Calm"
         sliderTempo > 1.18f -> "Brisk"
         else -> "Normal"
+    }
+    val sharpnessPct = (sliderSharpness * 100f).roundToInt()
+    val sharpnessLabel = when {
+        sharpnessPct <= 30 -> "Deep"
+        sharpnessPct <= 68 -> "Balanced"
+        else -> "Crisp"
+    }
+    val supportsLinearPrecision = motorCapabilities.supportsLinearPrecision
+    val availablePrecisionModes = remember(motorCapabilities) {
+        motorCapabilities.availablePrecisionModes()
+    }
+    val activeEngineBadge = remember(plannedPreview, motorCapabilities) {
+        val base = plannedPreview.engineTier.shortBadge
+        val freq = motorCapabilities.resonantFrequencyHz
+            ?.takeIf { it.isFinite() && it > 0f && plannedPreview !is PlannedHapticEffect.WaveformPlan }
+            ?.let { " · ${it.roundToInt()} Hz" }
+            .orEmpty()
+        "$base$freq"
     }
     val activeCustomTapCount = remember(liveCanvasProfile, recordedTaps) {
         if (recordedTaps.isNotEmpty()) {
@@ -488,6 +569,8 @@ fun VariableVibrationDesigner(
             VibrationWaveformBar(
                 timings = previewSpec.timings,
                 amplitudes = previewSpec.amplitudes,
+                plannedEffect = plannedPreview,
+                sharpness = sliderSharpness,
                 accentColor = adaptedAccent,
                 playheadColor = accentColor,
                 idleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
@@ -513,8 +596,32 @@ fun VariableVibrationDesigner(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (plannedPreview !is PlannedHapticEffect.WaveformPlan) {
+                                accentColor.copy(alpha = if (isLight) 0.14f else 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                            }
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = activeEngineBadge,
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        color = if (plannedPreview !is PlannedHapticEffect.WaveformPlan) {
+                            adaptedAccent
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                }
                 if (!liveCanvasProfile.isDefault || abs(sliderTempo - 1.0f) >= 0.02f) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "${"%.1f".format(sliderTempo)}×",
                         style = MaterialTheme.typography.labelSmallEmphasized,
@@ -589,13 +696,17 @@ fun VariableVibrationDesigner(
                                 cleanProfile.copy(
                                     intensityScale = sliderIntensity,
                                     tempoScale = sliderTempo,
+                                    sharpness = sliderSharpness,
+                                    precisionMode = selectedPrecisionMode,
                                     customTimingsMs = emptyList(),
                                     customAmplitudes = emptyList()
                                 ).sanitized()
                             } else {
                                 cleanProfile.copy(
                                     intensityScale = sliderIntensity,
-                                    tempoScale = sliderTempo
+                                    tempoScale = sliderTempo,
+                                    sharpness = sliderSharpness,
+                                    precisionMode = selectedPrecisionMode
                                 ).sanitized()
                             }
                             onPatternSelected(pat)
@@ -622,13 +733,17 @@ fun VariableVibrationDesigner(
                                 cleanProfile.copy(
                                     intensityScale = sliderIntensity,
                                     tempoScale = sliderTempo,
+                                    sharpness = sliderSharpness,
+                                    precisionMode = selectedPrecisionMode,
                                     customTimingsMs = emptyList(),
                                     customAmplitudes = emptyList()
                                 ).sanitized()
                             } else {
                                 cleanProfile.copy(
                                     intensityScale = sliderIntensity,
-                                    tempoScale = sliderTempo
+                                    tempoScale = sliderTempo,
+                                    sharpness = sliderSharpness,
+                                    precisionMode = selectedPrecisionMode
                                 ).sanitized()
                             }
                             onPatternSelected(pat)
@@ -654,10 +769,19 @@ fun VariableVibrationDesigner(
                                 existingTapsMs = recordedTaps,
                                 nowMs = now,
                                 intensityScale = sliderIntensity,
-                                tempoScale = sliderTempo
+                                tempoScale = sliderTempo,
+                                sharpness = sliderSharpness,
+                                precisionMode = selectedPrecisionMode
                             )
                             recordedTaps = result.tapTimestampsMs
-                            onRecorderTap(sliderIntensity)
+                            onRecorderTap(
+                                VariableVibrationProfile(
+                                    intensityScale = sliderIntensity,
+                                    tempoScale = sliderTempo,
+                                    sharpness = sliderSharpness,
+                                    precisionMode = selectedPrecisionMode
+                                ).sanitized()
+                            )
                             val committed = result.committedProfile
                             if (committed != null && committed.customTimingsMs != pendingAutoCommits.lastOrNull()) {
                                 pendingAutoCommits.add(committed.customTimingsMs)
@@ -668,7 +792,9 @@ fun VariableVibrationDesigner(
                             val result = VibrationStudioModel.undoLastTap(
                                 existingTapsMs = recordedTaps,
                                 intensityScale = sliderIntensity,
-                                tempoScale = sliderTempo
+                                tempoScale = sliderTempo,
+                                sharpness = sliderSharpness,
+                                precisionMode = selectedPrecisionMode
                             )
                             recordedTaps = result.tapTimestampsMs
                             val committed = result.committedProfile
@@ -680,7 +806,9 @@ fun VariableVibrationDesigner(
                         onClear = {
                             val result = VibrationStudioModel.clearTaps(
                                 intensityScale = sliderIntensity,
-                                tempoScale = sliderTempo
+                                tempoScale = sliderTempo,
+                                sharpness = sliderSharpness,
+                                precisionMode = selectedPrecisionMode
                             )
                             recordedTaps = emptyList()
                             pendingAutoCommits.clear()
@@ -735,7 +863,7 @@ fun VariableVibrationDesigner(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Strength & Tempo",
+                    text = if (supportsLinearPrecision) "Haptic Tuning" else "Strength & Tempo",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -743,15 +871,20 @@ fun VariableVibrationDesigner(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "$intensityPct% · ${"%.1f".format(sliderTempo)}×",
+                    text = if (supportsLinearPrecision) {
+                        "$intensityPct% · ${"%.1f".format(sliderTempo)}× · $sharpnessLabel"
+                    } else {
+                        "$intensityPct% · ${"%.1f".format(sliderTempo)}×"
+                    },
                     style = MaterialTheme.typography.labelSmallEmphasized,
                     color = adaptedAccent,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
-                contentDescription = if (showFineTuning) "Collapse strength and tempo" else "Expand strength and tempo",
+                contentDescription = if (showFineTuning) "Collapse haptic tuning" else "Expand haptic tuning",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(18.dp)
@@ -806,7 +939,9 @@ fun VariableVibrationDesigner(
                         onValueChangeFinished = {
                             val committed = cleanProfile.copy(
                                 intensityScale = sliderIntensity,
-                                tempoScale = sliderTempo
+                                tempoScale = sliderTempo,
+                                sharpness = sliderSharpness,
+                                precisionMode = selectedPrecisionMode
                             ).sanitized()
                             onProfileChanged(committed)
                             triggerFeelPreview(selectedPattern, committed)
@@ -852,7 +987,9 @@ fun VariableVibrationDesigner(
                         onValueChangeFinished = {
                             val committed = cleanProfile.copy(
                                 intensityScale = sliderIntensity,
-                                tempoScale = sliderTempo
+                                tempoScale = sliderTempo,
+                                sharpness = sliderSharpness,
+                                precisionMode = selectedPrecisionMode
                             ).sanitized()
                             onProfileChanged(committed)
                             triggerFeelPreview(selectedPattern, committed)
@@ -870,6 +1007,117 @@ fun VariableVibrationDesigner(
                         Text("Calm 0.6×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("1.0×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Brisk 1.6×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                if (supportsLinearPrecision) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Sharpness",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$sharpnessLabel · $sharpnessPct%",
+                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                color = adaptedAccent
+                            )
+                        }
+                        Slider(
+                            value = sliderSharpness,
+                            onValueChange = { value ->
+                                sliderSharpness = value.coerceIn(0.0f, 1.0f)
+                            },
+                            onValueChangeFinished = {
+                                val committed = cleanProfile.copy(
+                                    intensityScale = sliderIntensity,
+                                    tempoScale = sliderTempo,
+                                    sharpness = sliderSharpness,
+                                    precisionMode = selectedPrecisionMode
+                                ).sanitized()
+                                onProfileChanged(committed)
+                                triggerFeelPreview(selectedPattern, committed)
+                            },
+                            valueRange = 0.0f..1.0f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = accentColor,
+                                activeTrackColor = accentColor
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Deep", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Balanced", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Crisp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    if (availablePrecisionModes.size > 1) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Linear Motor Engine",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = motorCapabilities.hardwareSummaryLabel,
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    color = adaptedAccent
+                                )
+                            }
+                            val effectiveSelectedMode = if (selectedPrecisionMode in availablePrecisionModes) {
+                                selectedPrecisionMode
+                            } else {
+                                HapticPrecisionMode.AUTO
+                            }
+                            ExpressiveConnectedButtonGroup(
+                                options = availablePrecisionModes,
+                                selectedOption = effectiveSelectedMode,
+                                onSelect = { mode ->
+                                    selectedPrecisionMode = mode
+                                    val committed = cleanProfile.copy(
+                                        intensityScale = sliderIntensity,
+                                        tempoScale = sliderTempo,
+                                        sharpness = sliderSharpness,
+                                        precisionMode = mode
+                                    ).sanitized()
+                                    onProfileChanged(committed)
+                                    triggerFeelPreview(selectedPattern, committed)
+                                },
+                                accentColor = accentColor,
+                                onAccentColor = onAccentColor,
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                            ) { mode, isSelected ->
+                                Text(
+                                    text = mode.shortLabel,
+                                    style = if (isSelected) {
+                                        MaterialTheme.typography.labelSmallEmphasized
+                                    } else {
+                                        MaterialTheme.typography.labelSmall
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = effectiveSelectedMode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -1144,6 +1392,8 @@ private fun TapRhythmStudioPane(
 private fun VibrationWaveformBar(
     timings: LongArray,
     amplitudes: IntArray,
+    plannedEffect: PlannedHapticEffect,
+    sharpness: Float,
     accentColor: Color,
     playheadColor: Color,
     idleColor: Color,
@@ -1151,12 +1401,7 @@ private fun VibrationWaveformBar(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        if (timings.size < 2 || size.width <= 0f || size.height <= 0f) return@Canvas
-
-        val lastIdx = timings.lastIndex
-        val visibleCount = if (lastIdx % 2 == 0 && lastIdx >= 2) lastIdx else timings.size
-        val totalMs = VibrationStudioModel.visibleWaveformDurationMs(timings)
-        if (totalMs <= 0L) return@Canvas
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
 
         val centerY = size.height / 2f
         val baselineHeight = 2.dp.toPx()
@@ -1167,51 +1412,113 @@ private fun VibrationWaveformBar(
             cornerRadius = CornerRadius(baselineHeight / 2f, baselineHeight / 2f)
         )
 
-        val minPulseW = 5.dp.toPx()
-        val maxBarH = size.height * 0.90f
-        val minBarH = size.height * 0.24f
         val playheadX = playheadFraction?.let { it.coerceIn(0f, 1f) * size.width }
-        var cursorX = 0f
 
-        for (i in 1 until visibleCount) {
-            val segMs = timings[i].coerceAtLeast(1L)
-            val segW = (segMs.toFloat() / totalMs.toFloat()) * size.width
-            val isActive = (i % 2 == 1)
-            if (isActive) {
-                val amp = amplitudes.getOrElse(i) { 180 }.coerceIn(0, 255)
-                val ampFraction = (amp / 255f).coerceIn(0.15f, 1f)
-                val barH = minBarH + (maxBarH - minBarH) * ampFraction
-                val drawW = segW.coerceAtLeast(minPulseW).coerceAtMost(size.width - cursorX)
-                if (drawW > 0f) {
-                    val barMidX = cursorX + drawW / 2f
-                    val isLitByPlayhead = playheadX != null &&
-                        (playheadX in (cursorX - 8.dp.toPx())..(cursorX + drawW + 8.dp.toPx()))
-                    val effectiveH = if (isLitByPlayhead) (barH * 1.08f).coerceAtMost(size.height) else barH
-                    val radius = (drawW / 2f).coerceAtMost(effectiveH / 2f).coerceAtMost(8.dp.toPx())
-                    if (isLitByPlayhead) {
-                        drawRoundRect(
-                            color = playheadColor.copy(alpha = 0.28f),
-                            topLeft = Offset((cursorX - 3.dp.toPx()).coerceAtLeast(0f), centerY - effectiveH / 2f),
-                            size = Size((drawW + 6.dp.toPx()).coerceAtMost(size.width), effectiveH),
-                            cornerRadius = CornerRadius(radius + 2.dp.toPx(), radius + 2.dp.toPx())
-                        )
-                    }
-                    val barAlpha = if (isLitByPlayhead) {
-                        1f
-                    } else if (playheadX != null && barMidX > playheadX) {
-                        (0.32f + 0.40f * ampFraction).coerceIn(0.32f, 0.78f)
-                    } else {
-                        0.48f + 0.52f * ampFraction
-                    }
-                    drawRoundRect(
-                        color = accentColor.copy(alpha = barAlpha),
-                        topLeft = Offset(cursorX, centerY - effectiveH / 2f),
-                        size = Size(drawW, effectiveH),
-                        cornerRadius = CornerRadius(radius, radius)
+        if (plannedEffect is PlannedHapticEffect.BasicEnvelopePlan && plannedEffect.controlPoints.isNotEmpty()) {
+            val pts = plannedEffect.controlPoints
+            val totalMs = pts.sumOf { it.durationMs }.coerceAtLeast(1L)
+            val maxHalfH = size.height * 0.44f
+            val topPath = Path().apply { moveTo(0f, centerY) }
+            val fillPath = Path().apply { moveTo(0f, centerY) }
+            val bottomPoints = mutableListOf<Offset>()
+            var elapsedMs = 0L
+
+            for (pt in pts) {
+                elapsedMs += pt.durationMs
+                val x = (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) * size.width
+                val h = (pt.intensity.coerceIn(0f, 1f) * maxHalfH)
+                topPath.lineTo(x, centerY - h)
+                fillPath.lineTo(x, centerY - h)
+                bottomPoints += Offset(x, centerY + h)
+            }
+            for (i in bottomPoints.indices.reversed()) {
+                fillPath.lineTo(bottomPoints[i].x, bottomPoints[i].y)
+            }
+            fillPath.close()
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.42f),
+                        accentColor.copy(alpha = 0.16f),
+                        accentColor.copy(alpha = 0.42f)
                     )
+                )
+            )
+            val strokePx = (1.6f + sharpness.coerceIn(0f, 1f) * 1.1f).dp.toPx()
+            drawPath(
+                path = topPath,
+                color = accentColor.copy(alpha = 0.92f),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            val bottomPath = Path().apply {
+                moveTo(0f, centerY)
+                for (pt in bottomPoints) {
+                    lineTo(pt.x, pt.y)
                 }
             }
-            cursorX += segW
+            drawPath(
+                path = bottomPath,
+                color = accentColor.copy(alpha = 0.92f),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        } else {
+            if (timings.size < 2) return@Canvas
+            val lastIdx = timings.lastIndex
+            val visibleCount = if (lastIdx % 2 == 0 && lastIdx >= 2) lastIdx else timings.size
+            val totalMs = VibrationStudioModel.visibleWaveformDurationMs(timings)
+            if (totalMs <= 0L) return@Canvas
+
+            val isPrimitiveMode = plannedEffect is PlannedHapticEffect.PrimitiveCompositionPlan
+            val minPulseW = (if (isPrimitiveMode) 4.dp else 5.dp).toPx()
+            val maxBarH = size.height * 0.90f
+            val minBarH = size.height * 0.24f
+            var cursorX = 0f
+
+            for (i in 1 until visibleCount) {
+                val segMs = timings[i].coerceAtLeast(1L)
+                val segW = (segMs.toFloat() / totalMs.toFloat()) * size.width
+                val isActive = (i % 2 == 1)
+                if (isActive) {
+                    val amp = amplitudes.getOrElse(i) { 180 }.coerceIn(0, 255)
+                    val ampFraction = (amp / 255f).coerceIn(0.15f, 1f)
+                    val barH = minBarH + (maxBarH - minBarH) * ampFraction
+                    val drawW = segW.coerceAtLeast(minPulseW).coerceAtMost(size.width - cursorX)
+                    if (drawW > 0f) {
+                        val barMidX = cursorX + drawW / 2f
+                        val isLitByPlayhead = playheadX != null &&
+                            (playheadX in (cursorX - 8.dp.toPx())..(cursorX + drawW + 8.dp.toPx()))
+                        val effectiveH = if (isLitByPlayhead) (barH * 1.08f).coerceAtMost(size.height) else barH
+                        val cornerFactor = if (isPrimitiveMode) (1.0f - sharpness.coerceIn(0f, 1f) * 0.65f) else 1.0f
+                        val radius = ((drawW / 2f) * cornerFactor)
+                            .coerceAtMost(effectiveH / 2f)
+                            .coerceAtMost(8.dp.toPx())
+                        if (isLitByPlayhead) {
+                            drawRoundRect(
+                                color = playheadColor.copy(alpha = 0.28f),
+                                topLeft = Offset((cursorX - 3.dp.toPx()).coerceAtLeast(0f), centerY - effectiveH / 2f),
+                                size = Size((drawW + 6.dp.toPx()).coerceAtMost(size.width), effectiveH),
+                                cornerRadius = CornerRadius(radius + 2.dp.toPx(), radius + 2.dp.toPx())
+                            )
+                        }
+                        val barAlpha = if (isLitByPlayhead) {
+                            1f
+                        } else if (playheadX != null && barMidX > playheadX) {
+                            (0.32f + 0.40f * ampFraction).coerceIn(0.32f, 0.78f)
+                        } else {
+                            0.48f + 0.52f * ampFraction
+                        }
+                        drawRoundRect(
+                            color = accentColor.copy(alpha = barAlpha),
+                            topLeft = Offset(cursorX, centerY - effectiveH / 2f),
+                            size = Size(drawW, effectiveH),
+                            cornerRadius = CornerRadius(radius, radius)
+                        )
+                    }
+                }
+                cursorX += segW
+            }
         }
 
         if (playheadX != null) {

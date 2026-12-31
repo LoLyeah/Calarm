@@ -4,6 +4,7 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
+import dev.calarm.app.domain.model.HapticPrecisionMode
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
 import dev.calarm.app.domain.model.PrioritySettings
@@ -358,7 +359,9 @@ class TemplateTransferCodecTest {
             tapTimestampsMs = listOf(100L, 260L, 520L),
             pulseDurationMs = 65L,
             intensityScale = 0.55f,
-            tempoScale = 1.25f
+            tempoScale = 1.25f,
+            sharpness = 0.80f,
+            precisionMode = HapticPrecisionMode.ENVELOPE
         )
         val item = TemplateItem(
             id = "vib_item",
@@ -384,7 +387,12 @@ class TemplateTransferCodecTest {
         val defaultsWithProfile = base.copy(
             low = base.low.copy(
                 vibrationPattern = VibrationPattern.BREATHING,
-                vibrationProfile = VariableVibrationProfile(intensityScale = 0.45f, tempoScale = 0.85f)
+                vibrationProfile = VariableVibrationProfile(
+                    intensityScale = 0.45f,
+                    tempoScale = 0.85f,
+                    sharpness = 0.25f,
+                    precisionMode = HapticPrecisionMode.PRIMITIVES
+                )
             )
         )
 
@@ -393,6 +401,8 @@ class TemplateTransferCodecTest {
             if (format == TemplateTransferFormat.XML) {
                 assertTrue(encoded.contains("""vibrationIntensity="0.55""""))
                 assertTrue(encoded.contains("""vibrationTempo="1.25""""))
+                assertTrue(encoded.contains("""vibrationSharpness="0.8""""))
+                assertTrue(encoded.contains("""vibrationPrecisionMode="ENVELOPE""""))
                 assertTrue(encoded.contains("customVibrationTimings="))
             }
             val parsed = TemplateTransferCodec.parse(encoded)
@@ -404,6 +414,8 @@ class TemplateTransferCodecTest {
             assertNotNull("Expected vibrationProfile for $format", importedProfile)
             assertEquals(0.55f, importedProfile!!.intensityScale, 0.001f)
             assertEquals(1.25f, importedProfile.tempoScale, 0.001f)
+            assertEquals(0.80f, importedProfile.sharpness, 0.001f)
+            assertEquals(HapticPrecisionMode.ENVELOPE, importedProfile.precisionMode)
             assertEquals(customTap.customTimingsMs, importedProfile.customTimingsMs)
             assertEquals(customTap.customAmplitudes, importedProfile.customAmplitudes)
 
@@ -412,6 +424,8 @@ class TemplateTransferCodecTest {
             assertEquals(VibrationPattern.BREATHING, importedLowDefault!!.vibrationPattern)
             assertEquals(0.45f, importedLowDefault.vibrationProfile.intensityScale, 0.001f)
             assertEquals(0.85f, importedLowDefault.vibrationProfile.tempoScale, 0.001f)
+            assertEquals(0.25f, importedLowDefault.vibrationProfile.sharpness, 0.001f)
+            assertEquals(HapticPrecisionMode.PRIMITIVES, importedLowDefault.vibrationProfile.precisionMode)
         }
     }
 

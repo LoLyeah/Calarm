@@ -100,6 +100,7 @@ import dev.calarm.app.ui.components.CalarmWideNavigationRail
 import dev.calarm.app.ui.components.CompactLandscapeSideDock
 import dev.calarm.app.ui.components.FloatingGlassDock
 import dev.calarm.app.ui.components.LiquidGlassSnackbar
+import dev.calarm.app.ui.components.LocalHapticMotorCapabilities
 import dev.calarm.app.ui.components.NextUpMiniBar
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import dev.calarm.app.ui.settings.SettingsScreen
@@ -465,8 +466,9 @@ private fun CalarmRootApp(
             isAlarmUsage = false
         )
     }
-    val handleRecorderTap: (Float) -> Unit = { intensity ->
-        vibrationController.playRecorderTap(intensityScale = intensity)
+    val motorCapabilities = remember(vibrationController) { vibrationController.capabilities }
+    val handleRecorderTap: (VariableVibrationProfile) -> Unit = { profile ->
+        vibrationController.playRecorderTap(profile = profile)
     }
 
     val nextUpEmbeddedInRail = adaptive.isExpandedTablet && wideRailExpanded && !editingTemplate.first
@@ -525,7 +527,10 @@ private fun CalarmRootApp(
             }
         }
 
-        CompositionLocalProvider(LocalBottomChromePadding provides dynamicBottomPadding) {
+        CompositionLocalProvider(
+            LocalBottomChromePadding provides dynamicBottomPadding,
+            LocalHapticMotorCapabilities provides motorCapabilities
+        ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier

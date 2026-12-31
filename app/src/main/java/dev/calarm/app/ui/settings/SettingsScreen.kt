@@ -170,7 +170,7 @@ fun SettingsScreen(
     onUpdateTierDefault: (TierDefaultProfile) -> Unit,
     onPreviewTierAlert: (PriorityTier) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
-    onRecorderTap: (Float) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
     onSetLiveIslandWindow: (LiveIslandWindow) -> Unit,
     onTestLiveIsland: () -> Unit,
     onOpenLiveIslandSettings: () -> Unit,
@@ -890,7 +890,7 @@ private fun PriorityDefaultsCard(
     onUpdateTierDefaultSilent: (TierDefaultProfile) -> Unit,
     onPreviewTierAlert: (PriorityTier) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
-    onRecorderTap: (Float) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopVibrationPreview: () -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current

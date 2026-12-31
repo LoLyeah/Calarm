@@ -10,8 +10,6 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -91,9 +89,9 @@ class ReliabilityDiagnosticsEngine @Inject constructor(
             .getOrDefault(7)
             .coerceAtLeast(1)
 
-        val vibrator = getSystemVibrator()
-        val hasVibrator = runCatching { vibrator?.hasVibrator() == true }.getOrDefault(false)
-        val hasAmplitude = runCatching { vibrator?.hasAmplitudeControl() == true }.getOrDefault(false)
+        val motorCaps = AlertVibrationController.inspectMotorCapabilities(context)
+        val hasVibrator = motorCaps.hasVibrator
+        val hasAmplitude = motorCaps.hasAmplitudeControl
 
         val promotedLiveUpdates = if (sdkInt >= 36) {
             runCatching { notificationManager.canPostPromotedNotifications() }.getOrDefault(false)
@@ -118,7 +116,9 @@ class ReliabilityDiagnosticsEngine @Inject constructor(
             hasAmplitudeControl = hasAmplitude,
             canPostPromotedNotifications = promotedLiveUpdates,
             manufacturer = Build.MANUFACTURER.orEmpty(),
-            oemBatteryHint = buildOemBatteryHint(islandInfo)
+            oemBatteryHint = buildOemBatteryHint(islandInfo),
+            hapticEngineTier = motorCaps.tier,
+            resonantFrequencyHz = motorCaps.resonantFrequencyHz
         )
     }
 
@@ -248,14 +248,5 @@ class ReliabilityDiagnosticsEngine @Inject constructor(
         DeviceIslandFamily.MEIZU_LIVE_CAPSULE ->
             "On Flyme OS, allow background running for Calarm."
         DeviceIslandFamily.ANDROID_LIVE_UPDATES -> null
-    }
-
-    private fun getSystemVibrator(): Vibrator? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
     }
 }

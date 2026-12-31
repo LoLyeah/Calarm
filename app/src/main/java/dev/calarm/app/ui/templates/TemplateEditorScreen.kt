@@ -134,7 +134,7 @@ fun TemplateEditorScreen(
     formatHourMinute: (Int, Int) -> String,
     onFixCheck: (DiagnosticCheck) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
-    onRecorderTap: (Float) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
     onAccentPreviewChange: (Long?) -> Unit,
     onSave: (AlarmTemplate) -> Unit,
     onBack: () -> Unit,
@@ -1124,7 +1124,7 @@ private fun TemplateItemEditorSheet(
     formatHourMinute: (Int, Int) -> String,
     onFixCheck: (DiagnosticCheck) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
-    onRecorderTap: (Float) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopPreviewVibration: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (TemplateItem) -> Unit
