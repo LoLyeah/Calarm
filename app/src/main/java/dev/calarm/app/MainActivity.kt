@@ -23,9 +23,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
@@ -43,9 +47,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -68,6 +69,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -111,6 +113,7 @@ import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.calarmDefaultSpatialSpec
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import dev.calarm.app.ui.theme.rememberCalarmAdaptiveInfo
 import dev.calarm.app.ui.today.DelayOptionsSheet
 import dev.calarm.app.ui.today.QuickScheduleSheet
@@ -472,24 +475,6 @@ private fun CalarmRootApp(
         state.nextUpcoming != null &&
         (selectedTab != CalarmTab.TODAY || !todayHeroVisible)
 
-    val quickActionCallback: (() -> Unit)? = when (selectedTab) {
-        CalarmTab.TODAY -> ({ quickScheduleDate = LocalDate.now() })
-        CalarmTab.TEMPLATES -> ({ editingTemplate = true to null })
-        CalarmTab.CALENDAR -> ({ viewModel.selectCalendarDate(LocalDate.now()) })
-        CalarmTab.SETTINGS -> null
-    }
-    val quickActionIcon = when (selectedTab) {
-        CalarmTab.CALENDAR -> Icons.Rounded.Today
-        else -> Icons.Rounded.Add
-    }
-    val quickActionLabel = when (selectedTab) {
-        CalarmTab.TODAY -> "Quick Schedule"
-        CalarmTab.TEMPLATES -> "New Template"
-        CalarmTab.CALENDAR -> "Jump Today"
-        CalarmTab.SETTINGS -> "Quick Action"
-    }
-    val quickActionDesc = quickActionLabel
-
     val effectiveAccent = Color(previewAccentArgb ?: state.activeAccentColorArgb)
 
     CalarmTheme(
@@ -555,177 +540,204 @@ private fun CalarmRootApp(
                         wallpaperDimAlpha = prefs.wallpaperDimAlpha
                     )
 
-                    if (editingTemplate.first) {
-                        TemplateEditorScreen(
-                            initialTemplate = editingTemplate.second,
-                            prioritySettings = state.prioritySettings,
-                            systemHealth = state.systemHealth,
-                            use24HourClock = prefs.use24HourClock,
-                            formatHourMinute = state::formatHourMinute,
-                            onFixCheck = handleFixCheck,
-                            onPreviewVibration = handlePreviewVibration,
-                            onRecorderTap = handleRecorderTap,
-                            onStopPreviewVibration = viewModel::stopVibrationPreview,
-                            onAccentPreviewChange = { previewAccentArgb = it },
-                            onSave = { tpl ->
-                                previewAccentArgb = null
-                                viewModel.stopVibrationPreview()
-                                viewModel.saveTemplate(tpl)
-                                editingTemplate = false to null
-                            },
-                            onBack = {
-                                previewAccentArgb = null
-                                viewModel.stopVibrationPreview()
-                                editingTemplate = false to null
+                    val editorSpatialSpec = calarmDefaultSpatialSpec<IntOffset>()
+                    val editorFadeSpec = calarmFastEffectsSpec<Float>()
+                    AnimatedContent(
+                        targetState = editingTemplate,
+                        contentKey = { it.first },
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else if (targetState.first) {
+                                (slideInVertically(editorSpatialSpec) { it / 12 } + fadeIn(editorFadeSpec))
+                                    .togetherWith(fadeOut(editorFadeSpec))
+                            } else {
+                                fadeIn(editorFadeSpec)
+                                    .togetherWith(slideOutVertically(editorSpatialSpec) { it / 12 } + fadeOut(editorFadeSpec))
                             }
-                        )
-                    } else {
-                        val tabFadeSpec = calarmFastEffectsSpec<Float>()
-                        val contentViewport: @Composable (Modifier) -> Unit = { contentModifier ->
-                            AnimatedContent(
-                                targetState = selectedTab,
-                                transitionSpec = {
-                                    if (reducedMotion) {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    } else {
-                                        fadeIn(tabFadeSpec) togetherWith fadeOut(tabFadeSpec)
-                                    }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "editorTransition"
+                    ) { activeEdit ->
+                        if (activeEdit.first) {
+                            TemplateEditorScreen(
+                                initialTemplate = activeEdit.second,
+                                prioritySettings = state.prioritySettings,
+                                systemHealth = state.systemHealth,
+                                use24HourClock = prefs.use24HourClock,
+                                formatHourMinute = state::formatHourMinute,
+                                onFixCheck = handleFixCheck,
+                                onPreviewVibration = handlePreviewVibration,
+                                onRecorderTap = handleRecorderTap,
+                                onStopPreviewVibration = viewModel::stopVibrationPreview,
+                                onAccentPreviewChange = { previewAccentArgb = it },
+                                onSave = { tpl ->
+                                    previewAccentArgb = null
+                                    viewModel.stopVibrationPreview()
+                                    viewModel.saveTemplate(tpl)
+                                    editingTemplate = false to null
                                 },
-                                modifier = contentModifier,
-                                label = "tabTransition"
-                            ) { tab ->
-                                when (tab) {
-                                    CalarmTab.TODAY -> TodayScreen(
-                                        state = state,
-                                        activeAlertState = activeAlertState,
-                                        onFixCheck = handleFixCheck,
-                                        onOpenActiveAlert = handleOpenActiveAlert,
-                                        onDismissActiveAlert = viewModel::dismissActiveAlert,
-                                        onOpenSafetyNetVerification = handleOpenSafetyNetVerification,
-                                        onMarkCompleted = { viewModel.markInstanceCompleted(it) },
-                                        onDelayInstance = viewModel::delayInstance,
-                                        onSkipInstance = viewModel::skipInstance,
-                                        onRestoreInstance = viewModel::restoreInstance,
-                                        onToggleItemEnabled = viewModel::toggleItemEnabled,
-                                        onOpenTemplate = { id ->
-                                            val tpl = state.templates.firstOrNull { it.id == id }
-                                            if (tpl != null) editingTemplate = true to tpl
-                                        },
-                                        onOpenDelaySheet = { delaySheetInstance = it },
-                                        onOpenQuickSchedule = { quickScheduleDate = LocalDate.now() },
-                                        onBrowseTemplates = { selectedTab = CalarmTab.TEMPLATES },
-                                        onHeroVisibilityChanged = { visible -> todayHeroVisible = visible }
-                                    )
-
-                                    CalarmTab.TEMPLATES -> TemplatesScreen(
-                                        state = state,
-                                        onCreateTemplate = { editingTemplate = true to null },
-                                        onEditTemplate = { editingTemplate = true to it },
-                                        onToggleTemplate = viewModel::toggleTemplateEnabled,
-                                        onDuplicateTemplate = viewModel::duplicateTemplate,
-                                        onDeleteTemplate = handleDeleteTemplateWithUndo,
-                                        onExportTemplate = { exportSheetTemplates = listOf(it) },
-                                        onExportAll = { exportSheetTemplates = state.templates },
-                                        onOpenImport = { showImportSheet = true },
-                                        onOpenAiPrompt = { showAiPromptSheet = true }
-                                    )
-
-                                    CalarmTab.CALENDAR -> CalendarScreen(
-                                        state = state,
-                                        onSelectMonth = viewModel::selectCalendarMonth,
-                                        onSelectDate = viewModel::selectCalendarDate,
-                                        onToggleDatePin = viewModel::toggleDateAssignment,
-                                        onQuickScheduleOnDate = { date -> quickScheduleDate = date }
-                                    )
-
-                                    CalarmTab.SETTINGS -> SettingsScreen(
-                                        state = state,
-                                        deviceIslandInfo = liveIslandManager.deviceInfo,
-                                        canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications(),
-                                        onFixCheck = handleFixCheck,
-                                        onRefreshHealth = viewModel::refreshSystemHealth,
-                                        onUpdateTierDefault = { profile -> viewModel.updateTierDefault(profile) },
-                                        onPreviewTierAlert = viewModel::triggerTierTestAlert,
-                                        onPreviewVibration = handlePreviewVibration,
-                                        onRecorderTap = handleRecorderTap,
-                                        onSetLiveIslandWindow = viewModel::setLiveIslandWindow,
-                                        onTestLiveIsland = {
-                                            liveIslandManager.showTestCapsule(state.activeAccentColorArgb)
-                                            viewModel.showMessage("Posted live ${liveIslandManager.deviceInfo.featureName} preview")
-                                        },
-                                        onOpenLiveIslandSettings = {
-                                            runCatching {
-                                                context.startActivity(liveIslandManager.createPromotionSettingsIntent())
-                                            }.onFailure {
-                                                viewModel.showMessage("Open App Info -> Notifications to allow Live Updates")
+                                onBack = {
+                                    previewAccentArgb = null
+                                    viewModel.stopVibrationPreview()
+                                    editingTemplate = false to null
+                                }
+                            )
+                        } else {
+                            val tabFadeSpec = calarmFastEffectsSpec<Float>()
+                            val tabSlideSpec = calarmFastSpatialSpec<IntOffset>()
+                            val contentViewport: @Composable (Modifier) -> Unit = { contentModifier ->
+                                AnimatedContent(
+                                    targetState = selectedTab,
+                                    transitionSpec = {
+                                        if (reducedMotion) {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        } else {
+                                            val forward = targetState.ordinal >= initialState.ordinal
+                                            val enterSlide = slideInHorizontally(tabSlideSpec) { width ->
+                                                val delta = (width / 22).coerceIn(18, 42)
+                                                if (forward) delta else -delta
                                             }
-                                        },
-                                        onSetBackgroundStyle = viewModel::setBackgroundStyle,
-                                        onSetGradientPreset = viewModel::setGradientPreset,
-                                        onSetThemePolarity = viewModel::setThemePolarity,
-                                        onPickWallpaper = {
-                                            wallpaperPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        onClearWallpaper = {
-                                            clearCustomWallpaperFiles(context)
-                                            viewModel.setCustomWallpaper(null, useLightText = true)
-                                        },
-                                        onSetWallpaperDimAlpha = viewModel::setWallpaperDimAlpha,
-                                        onSetWallpaperUseLightText = viewModel::setWallpaperUseLightText,
-                                        onSetBlurQuality = viewModel::setBlurQuality,
-                                        onSet24HourClock = viewModel::setUse24HourClock,
-                                        onSetDefaultDelay = viewModel::setDefaultQuickDelayMinutes,
-                                        updateState = updateState,
-                                        onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
-                                        onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
-                                        onDownloadUpdate = viewModel::downloadUpdate,
-                                        onInstallUpdate = handleInstallApk,
-                                        onOpenUpdateDetails = viewModel::openUpdateDialog,
-                                        onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) },
-                                        onRetryUpdateDownload = viewModel::retryUpdateDownload,
-                                        onStopVibrationPreview = viewModel::stopVibrationPreview,
-                                        onUpdateTierDefaultSilent = { profile ->
-                                            viewModel.updateTierDefault(profile, silent = true)
+                                            val exitSlide = slideOutHorizontally(tabSlideSpec) { width ->
+                                                val delta = (width / 22).coerceIn(18, 42)
+                                                if (forward) -delta else delta
+                                            }
+                                            (enterSlide + fadeIn(tabFadeSpec)) togetherWith (exitSlide + fadeOut(tabFadeSpec))
                                         }
-                                    )
+                                    },
+                                    modifier = contentModifier,
+                                    label = "tabTransition"
+                                ) { tab ->
+                                    when (tab) {
+                                        CalarmTab.TODAY -> TodayScreen(
+                                            state = state,
+                                            activeAlertState = activeAlertState,
+                                            onFixCheck = handleFixCheck,
+                                            onOpenActiveAlert = handleOpenActiveAlert,
+                                            onDismissActiveAlert = viewModel::dismissActiveAlert,
+                                            onOpenSafetyNetVerification = handleOpenSafetyNetVerification,
+                                            onMarkCompleted = { viewModel.markInstanceCompleted(it) },
+                                            onDelayInstance = viewModel::delayInstance,
+                                            onSkipInstance = viewModel::skipInstance,
+                                            onRestoreInstance = viewModel::restoreInstance,
+                                            onToggleItemEnabled = viewModel::toggleItemEnabled,
+                                            onOpenTemplate = { id ->
+                                                val tpl = state.templates.firstOrNull { it.id == id }
+                                                if (tpl != null) editingTemplate = true to tpl
+                                            },
+                                            onOpenDelaySheet = { delaySheetInstance = it },
+                                            onOpenQuickSchedule = { quickScheduleDate = LocalDate.now() },
+                                            onBrowseTemplates = { selectedTab = CalarmTab.TEMPLATES },
+                                            onHeroVisibilityChanged = { visible -> todayHeroVisible = visible }
+                                        )
+
+                                        CalarmTab.TEMPLATES -> TemplatesScreen(
+                                            state = state,
+                                            onCreateTemplate = { editingTemplate = true to null },
+                                            onEditTemplate = { editingTemplate = true to it },
+                                            onToggleTemplate = viewModel::toggleTemplateEnabled,
+                                            onDuplicateTemplate = viewModel::duplicateTemplate,
+                                            onDeleteTemplate = handleDeleteTemplateWithUndo,
+                                            onExportTemplate = { exportSheetTemplates = listOf(it) },
+                                            onExportAll = { exportSheetTemplates = state.templates },
+                                            onOpenImport = { showImportSheet = true },
+                                            onOpenAiPrompt = { showAiPromptSheet = true }
+                                        )
+
+                                        CalarmTab.CALENDAR -> CalendarScreen(
+                                            state = state,
+                                            onSelectMonth = viewModel::selectCalendarMonth,
+                                            onSelectDate = viewModel::selectCalendarDate,
+                                            onToggleDatePin = viewModel::toggleDateAssignment,
+                                            onQuickScheduleOnDate = { date -> quickScheduleDate = date }
+                                        )
+
+                                        CalarmTab.SETTINGS -> SettingsScreen(
+                                            state = state,
+                                            deviceIslandInfo = liveIslandManager.deviceInfo,
+                                            canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications(),
+                                            onFixCheck = handleFixCheck,
+                                            onRefreshHealth = viewModel::refreshSystemHealth,
+                                            onUpdateTierDefault = { profile -> viewModel.updateTierDefault(profile) },
+                                            onPreviewTierAlert = viewModel::triggerTierTestAlert,
+                                            onPreviewVibration = handlePreviewVibration,
+                                            onRecorderTap = handleRecorderTap,
+                                            onSetLiveIslandWindow = viewModel::setLiveIslandWindow,
+                                            onTestLiveIsland = {
+                                                liveIslandManager.showTestCapsule(state.activeAccentColorArgb)
+                                                viewModel.showMessage("Posted live ${liveIslandManager.deviceInfo.featureName} preview")
+                                            },
+                                            onOpenLiveIslandSettings = {
+                                                runCatching {
+                                                    context.startActivity(liveIslandManager.createPromotionSettingsIntent())
+                                                }.onFailure {
+                                                    viewModel.showMessage("Open App Info -> Notifications to allow Live Updates")
+                                                }
+                                            },
+                                            onSetBackgroundStyle = viewModel::setBackgroundStyle,
+                                            onSetGradientPreset = viewModel::setGradientPreset,
+                                            onSetThemePolarity = viewModel::setThemePolarity,
+                                            onPickWallpaper = {
+                                                wallpaperPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            onClearWallpaper = {
+                                                clearCustomWallpaperFiles(context)
+                                                viewModel.setCustomWallpaper(null, useLightText = true)
+                                            },
+                                            onSetWallpaperDimAlpha = viewModel::setWallpaperDimAlpha,
+                                            onSetWallpaperUseLightText = viewModel::setWallpaperUseLightText,
+                                            onSetBlurQuality = viewModel::setBlurQuality,
+                                            onSet24HourClock = viewModel::setUse24HourClock,
+                                            onSetDefaultDelay = viewModel::setDefaultQuickDelayMinutes,
+                                            updateState = updateState,
+                                            onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                                            onDownloadUpdate = viewModel::downloadUpdate,
+                                            onInstallUpdate = handleInstallApk,
+                                            onOpenUpdateDetails = viewModel::openUpdateDialog,
+                                            onOpenReleasesPage = { handleOpenUrl(AppUpdateManager.RELEASES_PAGE_URL) },
+                                            onRetryUpdateDownload = viewModel::retryUpdateDownload,
+                                            onStopVibrationPreview = viewModel::stopVibrationPreview,
+                                            onUpdateTierDefaultSilent = { profile ->
+                                                viewModel.updateTierDefault(profile, silent = true)
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        if (adaptive.usesNavigationRail) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                Spacer(Modifier.width(sideRailSpaceDp))
-                                contentViewport(Modifier.weight(1f))
+                            if (adaptive.usesNavigationRail) {
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    Spacer(Modifier.width(sideRailSpaceDp))
+                                    contentViewport(Modifier.weight(1f))
+                                }
+                            } else {
+                                contentViewport(Modifier.fillMaxSize())
                             }
-                        } else {
-                            contentViewport(Modifier.fillMaxSize())
                         }
                     }
                 }
 
-                if (!editingTemplate.first) {
+                AnimatedVisibility(
+                    visible = !editingTemplate.first && adaptive.usesNavigationRail,
+                    enter = if (reducedMotion) EnterTransition.None else slideInHorizontally(calarmDefaultSpatialSpec()) { -it } + fadeIn(calarmFastEffectsSpec()),
+                    exit = if (reducedMotion) ExitTransition.None else slideOutHorizontally(calarmFastSpatialSpec()) { -it } + fadeOut(calarmFastEffectsSpec()),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
                     when (adaptive.formFactor) {
                         CalarmFormFactor.COMPACT_LANDSCAPE -> {
                             CompactLandscapeSideDock(
                                 selectedTab = selectedTab,
-                                onSelectTab = { selectedTab = it },
-                                onQuickAction = quickActionCallback,
-                                quickActionIcon = quickActionIcon,
-                                quickActionDescription = quickActionDesc,
-                                modifier = Modifier.align(Alignment.CenterStart)
+                                onSelectTab = { selectedTab = it }
                             )
                         }
 
                         CalarmFormFactor.MEDIUM_TABLET -> {
                             CalarmNavigationRail(
                                 selectedTab = selectedTab,
-                                onSelectTab = { selectedTab = it },
-                                onQuickAction = quickActionCallback,
-                                quickActionIcon = quickActionIcon,
-                                quickActionDescription = quickActionDesc,
-                                modifier = Modifier.align(Alignment.CenterStart)
+                                onSelectTab = { selectedTab = it }
                             )
                         }
 
@@ -736,10 +748,6 @@ private fun CalarmRootApp(
                                 expanded = wideRailExpanded,
                                 onToggleExpanded = { wideRailExpanded = !wideRailExpanded },
                                 onSelectTab = { selectedTab = it },
-                                onQuickAction = quickActionCallback,
-                                quickActionIcon = quickActionIcon,
-                                quickActionLabel = quickActionLabel,
-                                quickActionDescription = quickActionDesc,
                                 footerContent = if (railNextUpcoming != null) {
                                     {
                                         val minutesUntil = Duration.between(state.now, railNextUpcoming.effectiveTime)
@@ -765,8 +773,7 @@ private fun CalarmRootApp(
                                     }
                                 } else {
                                     null
-                                },
-                                modifier = Modifier.align(Alignment.CenterStart)
+                                }
                             )
                         }
 
@@ -800,8 +807,14 @@ private fun CalarmRootApp(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AnimatedVisibility(
                             visible = showNextUpBar,
-                            enter = if (reducedMotion) EnterTransition.None else slideInVertically { it / 2 } + fadeIn(calarmFastEffectsSpec()),
-                            exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it / 2 } + fadeOut(calarmFastEffectsSpec())
+                            enter = if (reducedMotion) EnterTransition.None else expandVertically(
+                                animationSpec = calarmFastSpatialSpec(),
+                                expandFrom = Alignment.Bottom
+                            ) + slideInVertically(calarmFastSpatialSpec()) { it / 3 } + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
+                                animationSpec = calarmFastSpatialSpec(),
+                                shrinkTowards = Alignment.Bottom
+                            ) + slideOutVertically(calarmFastSpatialSpec()) { it / 3 } + fadeOut(calarmFastEffectsSpec())
                         ) {
                             val next = state.nextUpcoming
                             if (next != null) {
@@ -842,9 +855,6 @@ private fun CalarmRootApp(
                             FloatingGlassDock(
                                 selectedTab = selectedTab,
                                 onSelectTab = { selectedTab = it },
-                                onQuickAction = quickActionCallback,
-                                quickActionIcon = quickActionIcon,
-                                quickActionDescription = quickActionDesc,
                                 modifier = Modifier.onSizeChanged { size ->
                                     if (size.height > 0 && size.height != navBarHeightPx) {
                                         navBarHeightPx = size.height

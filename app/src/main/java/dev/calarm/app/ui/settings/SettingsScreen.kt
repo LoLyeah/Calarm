@@ -3,8 +3,11 @@ package dev.calarm.app.ui.settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,12 +95,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.BuildConfig
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
@@ -133,6 +139,7 @@ import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -321,6 +328,8 @@ fun SettingsScreen(
                 }
             }
 
+            val haptics = LocalHapticFeedback.current
+            val pillColorSpec = calarmFastEffectsSpec<Color>()
             LazyRow(
                 state = pillRowState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -330,20 +339,34 @@ fun SettingsScreen(
                 items(categories, key = { it.name }) { category ->
                     val isActive = category == activeVisibleCategory
                     val dotTint = categoryAlertTint(category)
+                    val chipBg by animateColorAsState(
+                        targetValue = if (isActive) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                        animationSpec = pillColorSpec,
+                        label = "settingsPillBg"
+                    )
+                    val chipBorder by animateColorAsState(
+                        targetValue = if (isActive) accent else semanticColors.hairlineBorder,
+                        animationSpec = pillColorSpec,
+                        label = "settingsPillBorder"
+                    )
+                    val chipIconTint by animateColorAsState(
+                        targetValue = if (isActive) onAccent else adaptedAccent,
+                        animationSpec = pillColorSpec,
+                        label = "settingsPillIconTint"
+                    )
+                    val chipTextColor by animateColorAsState(
+                        targetValue = if (isActive) onAccent else MaterialTheme.colorScheme.onSurface,
+                        animationSpec = pillColorSpec,
+                        label = "settingsPillTextColor"
+                    )
                     Row(
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                if (isActive) {
-                                    accent
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                }
-                            )
+                            .background(chipBg)
                             .border(
                                 width = 0.75.dp,
-                                color = if (isActive) accent else semanticColors.hairlineBorder,
+                                color = chipBorder,
                                 shape = RoundedCornerShape(20.dp)
                             )
                             .semantics {
@@ -351,6 +374,7 @@ fun SettingsScreen(
                                 selected = isActive
                             }
                             .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch { listState.animateScrollToItem(category.ordinal) }
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -360,7 +384,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = category.icon,
                             contentDescription = null,
-                            tint = if (isActive) onAccent else adaptedAccent,
+                            tint = chipIconTint,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -370,7 +394,7 @@ fun SettingsScreen(
                             } else {
                                 MaterialTheme.typography.labelMedium
                             },
-                            color = if (isActive) onAccent else MaterialTheme.colorScheme.onSurface,
+                            color = chipTextColor,
                             maxLines = 1
                         )
                         if (dotTint != null && !isActive) {
@@ -521,32 +545,57 @@ fun SettingsScreen(
                     }
 
                     items(SettingsCategory.entries, key = { it.name }) { category ->
+                        val haptics = LocalHapticFeedback.current
+                        val railColorSpec = calarmFastEffectsSpec<Color>()
                         val isSelected = category == selectedCategory
                         val telemetry = categoryTelemetry(category)
                         val alertTint = categoryAlertTint(category)
+                        val itemBg by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                accent.copy(alpha = if (isLight) 0.16f else 0.24f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = railColorSpec,
+                            label = "settingsRailBg"
+                        )
+                        val itemBorder by animateColorAsState(
+                            targetValue = if (isSelected) adaptedAccent.copy(alpha = 0.55f) else Color.Transparent,
+                            animationSpec = railColorSpec,
+                            label = "settingsRailBorder"
+                        )
+                        val badgeBg by animateColorAsState(
+                            targetValue = if (isSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            animationSpec = railColorSpec,
+                            label = "settingsRailIconBg"
+                        )
+                        val badgeTint by animateColorAsState(
+                            targetValue = if (isSelected) onAccent else adaptedAccent,
+                            animationSpec = railColorSpec,
+                            label = "settingsRailIconTint"
+                        )
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 54.dp)
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(
-                                    if (isSelected) {
-                                        accent.copy(alpha = if (isLight) 0.16f else 0.24f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                )
+                                .background(itemBg)
                                 .border(
-                                    width = if (isSelected) 1.25.dp else 0.dp,
-                                    color = if (isSelected) adaptedAccent.copy(alpha = 0.55f) else Color.Transparent,
+                                    width = 1.dp,
+                                    color = itemBorder,
                                     shape = RoundedCornerShape(20.dp)
                                 )
                                 .semantics {
                                     role = Role.Tab
                                     selected = isSelected
                                 }
-                                .clickable { selectedCategory = category }
+                                .clickable {
+                                    if (!isSelected) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedCategory = category
+                                    }
+                                }
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -555,15 +604,13 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                    ),
+                                    .background(badgeBg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = category.icon,
                                     contentDescription = null,
-                                    tint = if (isSelected) onAccent else adaptedAccent,
+                                    tint = badgeTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -608,13 +655,21 @@ fun SettingsScreen(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.TopCenter
             ) {
+                val paneSlideSpec = calarmFastSpatialSpec<IntOffset>()
                 AnimatedContent(
                     targetState = selectedCategory,
                     transitionSpec = {
                         if (reducedMotion) {
                             EnterTransition.None togetherWith ExitTransition.None
                         } else {
-                            fadeIn(paneFadeSpec) togetherWith fadeOut(paneFadeSpec)
+                            val downward = targetState.ordinal >= initialState.ordinal
+                            (slideInVertically(paneSlideSpec) { height ->
+                                val delta = (height / 24).coerceIn(14, 28)
+                                if (downward) delta else -delta
+                            } + fadeIn(paneFadeSpec)) togetherWith (slideOutVertically(paneSlideSpec) { height ->
+                                val delta = (height / 24).coerceIn(14, 28)
+                                if (downward) -delta else delta
+                            } + fadeOut(paneFadeSpec))
                         }
                     },
                     modifier = Modifier

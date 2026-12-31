@@ -1,6 +1,18 @@
 package dev.calarm.app.ui.calendar
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,8 +60,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.PriorityTier
@@ -67,6 +82,7 @@ import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
+import dev.calarm.app.ui.theme.calarmFastEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -88,19 +104,7 @@ fun CalendarScreen(
     val month = state.selectedCalendarMonth
     val selectedDate = state.selectedCalendarDate
     val today = state.now.toLocalDate()
-
-    val monthCells = remember(month) {
-        val firstDay = month.atDay(1)
-        val leadingEmpty = firstDay.dayOfWeek.value - 1
-        val totalDays = month.lengthOfMonth()
-        val cells = mutableListOf<LocalDate?>()
-        repeat(leadingEmpty) { cells.add(null) }
-        for (d in 1..totalDays) {
-            cells.add(month.atDay(d))
-        }
-        while (cells.size % 7 != 0) cells.add(null)
-        cells.chunked(7)
-    }
+    val showJumpToday = selectedDate != today || month != YearMonth.from(today)
 
     if (isTwoPane) {
         val leftWeight = if (adaptive.isExpandedTablet) 0.50f else 0.52f
@@ -120,12 +124,14 @@ fun CalendarScreen(
                 item(key = "header") {
                     CalendarMonthHeader(
                         month = month,
-                        onSelectMonth = onSelectMonth
+                        showJumpToday = showJumpToday,
+                        onSelectMonth = onSelectMonth,
+                        onJumpToday = { onSelectDate(today) }
                     )
                 }
                 item(key = "month_card") {
                     CalendarMonthGridCard(
-                        monthCells = monthCells,
+                        month = month,
                         selectedDate = selectedDate,
                         today = today,
                         state = state,
@@ -164,12 +170,14 @@ fun CalendarScreen(
                 item(key = "header") {
                     CalendarMonthHeader(
                         month = month,
-                        onSelectMonth = onSelectMonth
+                        showJumpToday = showJumpToday,
+                        onSelectMonth = onSelectMonth,
+                        onJumpToday = { onSelectDate(today) }
                     )
                 }
                 item(key = "month_card") {
                     CalendarMonthGridCard(
-                        monthCells = monthCells,
+                        month = month,
                         selectedDate = selectedDate,
                         today = today,
                         state = state,
@@ -191,49 +199,118 @@ fun CalendarScreen(
 @Composable
 private fun CalendarMonthHeader(
     month: YearMonth,
-    onSelectMonth: (YearMonth) -> Unit
+    showJumpToday: Boolean,
+    onSelectMonth: (YearMonth) -> Unit,
+    onJumpToday: () -> Unit
 ) {
+    val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
+    val primary = MaterialTheme.colorScheme.primary
+    val adaptedPrimary = primary.adaptForTextOnSurface(isLight)
+    val slideSpec = calarmFastSpatialSpec<IntOffset>()
+    val fadeSpec = calarmFastEffectsSpec<Float>()
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-            style = MaterialTheme.typography.headlineLargeEmphasized,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        AnimatedContent(
+            targetState = month,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val forward = targetState.isAfter(initialState)
+                    (slideInHorizontally(slideSpec) { width ->
+                        val delta = (width / 10).coerceIn(14, 32)
+                        if (forward) delta else -delta
+                    } + fadeIn(fadeSpec)) togetherWith (slideOutHorizontally(slideSpec) { width ->
+                        val delta = (width / 10).coerceIn(14, 32)
+                        if (forward) -delta else delta
+                    } + fadeOut(fadeSpec))
+                }
+            },
+            modifier = Modifier.weight(1f),
+            label = "calendarMonthTitle"
+        ) { targetMonth ->
+            Text(
+                text = targetMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                style = MaterialTheme.typography.headlineLargeEmphasized,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
         Spacer(Modifier.width(8.dp))
 
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(50),
-            role = GlassSurfaceRole.CHROME,
-            clearGlass = true
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { onSelectMonth(month.minusMonths(1)) },
-                    modifier = Modifier.size(48.dp)
+            AnimatedVisibility(
+                visible = showJumpToday,
+                enter = if (reducedMotion) EnterTransition.None else expandHorizontally(
+                    animationSpec = calarmFastSpatialSpec()
+                ) + fadeIn(fadeSpec),
+                exit = if (reducedMotion) ExitTransition.None else shrinkHorizontally(
+                    animationSpec = calarmFastSpatialSpec()
+                ) + fadeOut(fadeSpec)
+            ) {
+                LiquidGlassSurface(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onJumpToday()
+                        },
+                    shape = RoundedCornerShape(50),
+                    role = GlassSurfaceRole.CHROME,
+                    clearGlass = true
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronLeft,
-                        contentDescription = "Previous month",
-                        tint = MaterialTheme.colorScheme.onSurface
+                    Text(
+                        text = "Today",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = adaptedPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                     )
                 }
-                IconButton(
-                    onClick = { onSelectMonth(month.plusMonths(1)) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Next month",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+            }
+
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(50),
+                role = GlassSurfaceRole.CHROME,
+                clearGlass = true
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectMonth(month.minusMonths(1))
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronLeft,
+                            contentDescription = "Previous month",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectMonth(month.plusMonths(1))
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Next month",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -243,7 +320,7 @@ private fun CalendarMonthHeader(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CalendarMonthGridCard(
-    monthCells: List<List<LocalDate?>>,
+    month: YearMonth,
     selectedDate: LocalDate,
     today: LocalDate,
     state: CalarmUiState,
@@ -252,12 +329,16 @@ private fun CalendarMonthGridCard(
 ) {
     val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
     val semanticColors = LocalCalarmColors.current
     val primary = MaterialTheme.colorScheme.primary
     val adaptedPrimary = primary.adaptForTextOnSurface(isLight)
     val onPrimary = primary.accessibleInkColor()
     val selectedShape = MaterialShapes.Cookie7Sided.toShape()
     val scaleSpec = calarmFastSpatialSpec<Float>()
+    val slideSpec = calarmFastSpatialSpec<IntOffset>()
+    val fadeSpec = calarmFastEffectsSpec<Float>()
+    val colorSpec = calarmFastEffectsSpec<Color>()
 
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -280,99 +361,141 @@ private fun CalendarMonthGridCard(
                 }
             }
 
-            monthCells.forEach { week ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    week.forEach { cellDate ->
-                        if (cellDate == null) {
-                            Spacer(Modifier.weight(1f))
-                        } else {
-                            val activeOnDay = remember(cellDate, state.templates) {
-                                ScheduleResolver.templatesActiveOn(cellDate, state.templates)
-                            }
-                            val dayDotColors = remember(activeOnDay, semanticColors) {
-                                val topTiers = activeOnDay
-                                    .flatMap { it.items }
-                                    .filter { it.isEnabled }
-                                    .map { it.priorityTier }
-                                    .distinct()
-                                    .sortedByDescending { it.rank }
-                                    .take(3)
-                                if (topTiers.isNotEmpty()) {
-                                    topTiers.map { tier -> semanticColors.forTier(tier).accent }
+            AnimatedContent(
+                targetState = month,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val forward = targetState.isAfter(initialState)
+                        (slideInHorizontally(slideSpec) { width ->
+                            val delta = (width / 12).coerceIn(18, 42)
+                            if (forward) delta else -delta
+                        } + fadeIn(fadeSpec)) togetherWith (slideOutHorizontally(slideSpec) { width ->
+                            val delta = (width / 12).coerceIn(18, 42)
+                            if (forward) -delta else delta
+                        } + fadeOut(fadeSpec))
+                    }
+                },
+                label = "calendarMonthGrid"
+            ) { targetMonth ->
+                val monthCells = remember(targetMonth) {
+                    val firstDay = targetMonth.atDay(1)
+                    val leadingEmpty = firstDay.dayOfWeek.value - 1
+                    val totalDays = targetMonth.lengthOfMonth()
+                    val cells = mutableListOf<LocalDate?>()
+                    repeat(leadingEmpty) { cells.add(null) }
+                    for (d in 1..totalDays) {
+                        cells.add(targetMonth.atDay(d))
+                    }
+                    while (cells.size % 7 != 0) cells.add(null)
+                    cells.chunked(7)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 8.dp)) {
+                    monthCells.forEach { week ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            week.forEach { cellDate ->
+                                if (cellDate == null) {
+                                    Spacer(Modifier.weight(1f))
                                 } else {
-                                    activeOnDay.take(3).map { tpl -> Color(tpl.accentColorArgb) }
-                                }
-                            }
-
-                            val isSelected = cellDate == selectedDate
-                            val isToday = cellDate == today
-                            val badgeScale by animateFloatAsState(
-                                targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
-                                animationSpec = scaleSpec,
-                                label = "calendarDateScale"
-                            )
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = if (compactLandscape) 42.dp else 48.dp)
-                                    .aspectRatio(if (compactLandscape) 1.22f else 0.95f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onSelectDate(cellDate) }
-                                    .padding(vertical = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(if (compactLandscape) 28.dp else 32.dp)
-                                        .graphicsLayer {
-                                            scaleX = badgeScale
-                                            scaleY = badgeScale
-                                        }
-                                        .then(
-                                            when {
-                                                isSelected -> Modifier
-                                                    .clip(selectedShape)
-                                                    .background(primary)
-                                                isToday -> Modifier
-                                                    .clip(CircleShape)
-                                                    .background(primary.copy(alpha = if (isLight) 0.14f else 0.22f))
-                                                    .border(1.25.dp, adaptedPrimary, CircleShape)
-                                                else -> Modifier
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = cellDate.dayOfMonth.toString(),
-                                        style = if (isSelected || isToday) {
-                                            MaterialTheme.typography.labelLargeEmphasized
+                                    val activeOnDay = remember(cellDate, state.templates) {
+                                        ScheduleResolver.templatesActiveOn(cellDate, state.templates)
+                                    }
+                                    val dayDotColors = remember(activeOnDay, semanticColors) {
+                                        val topTiers = activeOnDay
+                                            .flatMap { it.items }
+                                            .filter { it.isEnabled }
+                                            .map { it.priorityTier }
+                                            .distinct()
+                                            .sortedByDescending { it.rank }
+                                            .take(3)
+                                        if (topTiers.isNotEmpty()) {
+                                            topTiers.map { tier -> semanticColors.forTier(tier).accent }
                                         } else {
-                                            MaterialTheme.typography.labelLarge
-                                        },
-                                        color = when {
+                                            activeOnDay.take(3).map { tpl -> Color(tpl.accentColorArgb) }
+                                        }
+                                    }
+
+                                    val isSelected = cellDate == selectedDate
+                                    val isToday = cellDate == today
+                                    val badgeScale by animateFloatAsState(
+                                        targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
+                                        animationSpec = scaleSpec,
+                                        label = "calendarDateScale"
+                                    )
+                                    val dateTextColor by animateColorAsState(
+                                        targetValue = when {
                                             isSelected -> onPrimary
                                             isToday -> adaptedPrimary
                                             else -> MaterialTheme.colorScheme.onSurface
-                                        }
+                                        },
+                                        animationSpec = colorSpec,
+                                        label = "calendarDateTextColor"
                                     )
-                                }
 
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    dayDotColors.forEach { dotColor ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = if (compactLandscape) 42.dp else 48.dp)
+                                            .aspectRatio(if (compactLandscape) 1.22f else 0.95f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectDate(cellDate)
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(dotColor)
-                                        )
+                                                .size(if (compactLandscape) 28.dp else 32.dp)
+                                                .graphicsLayer {
+                                                    scaleX = badgeScale
+                                                    scaleY = badgeScale
+                                                }
+                                                .then(
+                                                    when {
+                                                        isSelected -> Modifier
+                                                            .clip(selectedShape)
+                                                            .background(primary)
+                                                        isToday -> Modifier
+                                                            .clip(CircleShape)
+                                                            .background(primary.copy(alpha = if (isLight) 0.14f else 0.22f))
+                                                            .border(1.25.dp, adaptedPrimary, CircleShape)
+                                                        else -> Modifier
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = cellDate.dayOfMonth.toString(),
+                                                style = if (isSelected || isToday) {
+                                                    MaterialTheme.typography.labelLargeEmphasized
+                                                } else {
+                                                    MaterialTheme.typography.labelLarge
+                                                },
+                                                color = dateTextColor
+                                            )
+                                        }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            dayDotColors.forEach { dotColor ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

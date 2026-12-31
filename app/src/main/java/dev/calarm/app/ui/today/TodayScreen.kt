@@ -6,6 +6,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -16,6 +17,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +52,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Layers
@@ -88,7 +90,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,6 +126,7 @@ import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.calarm.app.ui.theme.calarmDefaultSpatialSpec
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -471,6 +477,16 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
 ) {
     item(key = "header") {
         val isLight = LocalIsLightTheme.current
+        val reducedMotion = LocalReducedMotion.current
+        val haptics = LocalHapticFeedback.current
+        val primary = MaterialTheme.colorScheme.primary
+        val addInteraction = remember { MutableInteractionSource() }
+        val addPressed by addInteraction.collectIsPressedAsState()
+        val addScale by animateFloatAsState(
+            targetValue = if (addPressed && !reducedMotion) 0.94f else 1f,
+            animationSpec = calarmFastSpatialSpec(),
+            label = "todayQuickAddScale"
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -498,17 +514,48 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
 
             Spacer(Modifier.width(10.dp))
 
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(50),
-                role = GlassSurfaceRole.CHROME,
-                clearGlass = true
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = datePill,
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary.adaptForTextOnSurface(isLight),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                )
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    role = GlassSurfaceRole.CHROME,
+                    clearGlass = true
+                ) {
+                    Text(
+                        text = datePill,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = primary.adaptForTextOnSurface(isLight),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            scaleX = addScale
+                            scaleY = addScale
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(primary)
+                        .clickable(
+                            interactionSource = addInteraction,
+                            indication = null
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenQuickSchedule()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Quick schedule",
+                        tint = primary.accessibleInkColor(),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -751,7 +798,8 @@ private fun LazyListScope.todayLaterAndPastItems(
                 onDone = { onMarkCompleted(instance) },
                 onSkip = { onSkipInstance(instance) },
                 onRestore = { onRestoreInstance(instance) },
-                onToggleEnabled = { enabled -> onToggleItemEnabled(instance.item.id, enabled) }
+                onToggleEnabled = { enabled -> onToggleItemEnabled(instance.item.id, enabled) },
+                modifier = Modifier.animateItem()
             )
         }
     }
@@ -759,6 +807,8 @@ private fun LazyListScope.todayLaterAndPastItems(
     if (completedAndPast.isNotEmpty()) {
         item(key = "completed_past_toggle") {
             val semanticColors = LocalCalarmColors.current
+            val reducedMotion = LocalReducedMotion.current
+            val haptics = LocalHapticFeedback.current
             val completedCount = completedAndPast.count { it.isCompleted }
             val skippedCount = completedAndPast.count { it.isSkipped }
             val pastCount = (completedAndPast.size - completedCount - skippedCount).coerceAtLeast(0)
@@ -767,55 +817,79 @@ private fun LazyListScope.todayLaterAndPastItems(
                 if (skippedCount > 0) add("$skippedCount skipped")
                 if (pastCount > 0) add("$pastCount past")
             }.joinToString(" · ")
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (showPastSection) 180f else 0f,
+                animationSpec = calarmFastSpatialSpec(),
+                label = "pastSectionChevron"
+            )
 
-            LiquidGlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clickable(onClick = onTogglePastSection),
-                shape = RoundedCornerShape(22.dp),
-                role = GlassSurfaceRole.SUBTLE
+            Column(
+                modifier = Modifier.animateItem(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
+                LiquidGlassSurface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .heightIn(min = 52.dp)
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePastSection()
+                        },
+                    shape = RoundedCornerShape(22.dp),
+                    role = GlassSurfaceRole.SUBTLE
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = semanticColors.statusSuccess,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "$summaryLabel today",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = semanticColors.statusSuccess,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "$summaryLabel today",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = if (showPastSection) "Collapse completed items" else "Expand completed items",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
                         )
                     }
-                    Icon(
-                        imageVector = if (showPastSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (showPastSection) "Collapse completed items" else "Expand completed items",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
-            }
-        }
 
-        if (showPastSection) {
-            items(completedAndPast, key = { "past_${it.instanceKey}" }) { instance ->
-                CompletedOrPastRow(
-                    instance = instance,
-                    formattedTime = state.formatTime(instance.effectiveTime),
-                    onRestore = { onRestoreInstance(instance) },
-                    onToggleEnabled = { enabled -> onToggleItemEnabled(instance.item.id, enabled) }
-                )
+                AnimatedVisibility(
+                    visible = showPastSection,
+                    enter = if (reducedMotion) EnterTransition.None else expandVertically(
+                        animationSpec = calarmDefaultSpatialSpec()
+                    ) + fadeIn(calarmFastEffectsSpec()),
+                    exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
+                        animationSpec = calarmDefaultSpatialSpec()
+                    ) + fadeOut(calarmFastEffectsSpec())
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        completedAndPast.forEach { instance ->
+                            CompletedOrPastRow(
+                                instance = instance,
+                                formattedTime = state.formatTime(instance.effectiveTime),
+                                onRestore = { onRestoreInstance(instance) },
+                                onToggleEnabled = { enabled -> onToggleItemEnabled(instance.item.id, enabled) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1265,14 +1339,21 @@ private fun CompactLaterCard(
     onDone: () -> Unit,
     onSkip: () -> Unit,
     onRestore: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit
+    onToggleEnabled: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
     val tier = instance.effectivePolicy.tier
     val tierColors = semanticColors.forTier(tier)
     val accent = Color(instance.template.accentColorArgb)
     val isDisabled = !instance.item.isEnabled
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded && !isDisabled) 180f else 0f,
+        animationSpec = calarmFastSpatialSpec(),
+        label = "laterCardChevron"
+    )
 
     val preSummary = formatPreReminderSummary(
         leadMinutes = instance.effectivePolicy.preReminders.leadMinutes,
@@ -1287,10 +1368,13 @@ private fun CompactLaterCard(
     }
 
     LiquidGlassSurface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .alpha(if (isDisabled) 0.56f else 1f)
-            .clickable(enabled = !isDisabled, onClick = onToggleExpand),
+            .clickable(enabled = !isDisabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleExpand()
+            },
         shape = RoundedCornerShape(26.dp),
         role = GlassSurfaceRole.CARD,
         accentRimColor = if (!isDisabled && (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH)) {
@@ -1375,14 +1459,29 @@ private fun CompactLaterCard(
                         }
                     }
 
-                    Switch(
-                        checked = instance.item.isEnabled,
-                        onCheckedChange = onToggleEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = tierColors.onAccent,
-                            checkedTrackColor = tierColors.accent
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (!isDisabled) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = if (expanded) "Collapse actions" else "Expand actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation }
+                            )
+                        }
+                        Switch(
+                            checked = instance.item.isEnabled,
+                            onCheckedChange = onToggleEnabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = tierColors.onAccent,
+                                checkedTrackColor = tierColors.accent
+                            )
                         )
-                    )
+                    }
                 }
 
                 AnimatedVisibility(

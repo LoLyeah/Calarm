@@ -3,6 +3,7 @@ package dev.calarm.app.ui.today
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,7 +34,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -66,6 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +95,7 @@ import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.calarm.app.ui.theme.calarmDefaultSpatialSpec
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
+import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -575,6 +579,12 @@ fun QuickScheduleSheet(
                 }
 
                 item(key = "more_options") {
+                    val haptics = LocalHapticFeedback.current
+                    val moreOptionsChevron by animateFloatAsState(
+                        targetValue = if (showMoreOptions) 180f else 0f,
+                        animationSpec = calarmFastSpatialSpec(),
+                        label = "quickScheduleMoreChevron"
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -585,7 +595,10 @@ fun QuickScheduleSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showMoreOptions = !showMoreOptions }
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showMoreOptions = !showMoreOptions
+                                }
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -607,9 +620,10 @@ fun QuickScheduleSheet(
                                 )
                             }
                             Icon(
-                                imageVector = if (showMoreOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                imageVector = Icons.Rounded.ExpandMore,
                                 contentDescription = if (showMoreOptions) "Collapse options" else "Expand options",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.graphicsLayer { rotationZ = moreOptionsChevron }
                             )
                         }
 

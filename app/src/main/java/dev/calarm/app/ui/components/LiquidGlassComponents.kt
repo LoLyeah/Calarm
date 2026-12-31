@@ -1,5 +1,6 @@
 package dev.calarm.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -7,9 +8,14 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +25,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -52,6 +60,7 @@ import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Weekend
@@ -61,6 +70,7 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -101,6 +111,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.BlurQuality
@@ -495,6 +506,7 @@ fun FloatingGlassDock(
     val spatialFloatSpec = calarmFastSpatialSpec<Float>()
     val spatialDpSpec = calarmFastSpatialSpec<Dp>()
     val effectsColorSpec = calarmFastEffectsSpec<Color>()
+    val slotHeight = if (isNarrow) 52.dp else 56.dp
 
     Row(
         modifier = modifier
@@ -507,113 +519,140 @@ fun FloatingGlassDock(
     ) {
         LiquidGlassSurface(
             modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(34.dp),
+            shape = RoundedCornerShape(32.dp),
             role = GlassSurfaceRole.CHROME,
             borderAlpha = 0.36f,
             clearGlass = true
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (isNarrow) 4.dp else 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                CalarmTab.entries.forEach { tab ->
-                    val isSelected = tab == selectedTab
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val isPressed by interactionSource.collectIsPressedAsState()
+                val tabs = CalarmTab.entries
+                val slotWidth = maxWidth / tabs.size
+                val indicatorOffset by animateDpAsState(
+                    targetValue = slotWidth * selectedTab.ordinal,
+                    animationSpec = spatialDpSpec,
+                    label = "navIndicatorOffset"
+                )
 
-                    val pressScale by animateFloatAsState(
-                        targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
-                        animationSpec = spatialFloatSpec,
-                        label = "navPressScale"
-                    )
-                    val pillBg by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            accent.copy(alpha = if (isLight) 0.16f else 0.24f)
-                        } else {
-                            Color.Transparent
-                        },
-                        animationSpec = effectsColorSpec,
-                        label = "navPillBg"
-                    )
-                    val iconTint by animateColorAsState(
-                        targetValue = if (isSelected) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = effectsColorSpec,
-                        label = "navTint"
-                    )
-                    val horizontalPad by animateDpAsState(
-                        targetValue = when {
-                            isSelected && isNarrow -> 10.dp
-                            isSelected -> 14.dp
-                            isNarrow -> 9.dp
-                            else -> 12.dp
-                        },
-                        animationSpec = spatialDpSpec,
-                        label = "navPad"
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .graphicsLayer {
-                                scaleX = pressScale
-                                scaleY = pressScale
-                            }
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(pillBg)
-                            .semantics {
-                                role = Role.Tab
-                                selected = isSelected
-                            }
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null
-                            ) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectTab(tab)
-                            }
-                            .padding(horizontal = horizontalPad, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = iconTint,
-                            modifier = Modifier.size(if (isNarrow) 20.dp else 22.dp)
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(slotWidth)
+                        .height(slotHeight)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(accent.copy(alpha = if (isLight) 0.16f else 0.24f))
+                        .border(
+                            width = 0.75.dp,
+                            color = adaptedAccent.copy(alpha = if (isLight) 0.28f else 0.38f),
+                            shape = RoundedCornerShape(26.dp)
                         )
-                        AnimatedVisibility(
-                            visible = isSelected,
-                            enter = if (reducedMotion) EnterTransition.None else expandHorizontally(
-                                animationSpec = calarmFastSpatialSpec()
-                            ) + fadeIn(calarmFastEffectsSpec()),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkHorizontally(
-                                animationSpec = calarmFastSpatialSpec()
-                            ) + fadeOut(calarmFastEffectsSpec())
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { tab ->
+                        val isSelected = tab == selectedTab
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
+
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
+                            animationSpec = spatialFloatSpec,
+                            label = "navPressScale"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
+                            animationSpec = spatialFloatSpec,
+                            label = "navIconScale"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = effectsColorSpec,
+                            label = "navIconTint"
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = effectsColorSpec,
+                            label = "navLabelColor"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(slotHeight)
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
+                                .clip(RoundedCornerShape(26.dp))
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = isSelected
+                                }
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null
+                                ) {
+                                    if (!isSelected) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectTab(tab)
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Spacer(Modifier.width(if (isNarrow) 4.dp else 6.dp))
-                                Text(
-                                    text = tab.label,
-                                    style = if (isNarrow) {
-                                        MaterialTheme.typography.labelMediumEmphasized
-                                    } else {
-                                        MaterialTheme.typography.labelLargeEmphasized
-                                    },
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(if (isNarrow) 20.dp else 21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelSmallEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelSmall
+                                },
+                                color = labelColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         }
 
-        if (onQuickAction != null) {
+        AnimatedVisibility(
+            visible = onQuickAction != null,
+            enter = if (reducedMotion) EnterTransition.None else expandHorizontally(
+                animationSpec = calarmFastSpatialSpec()
+            ) + scaleIn(
+                initialScale = 0.85f,
+                animationSpec = calarmFastSpatialSpec()
+            ) + fadeIn(calarmFastEffectsSpec()),
+            exit = if (reducedMotion) ExitTransition.None else shrinkHorizontally(
+                animationSpec = calarmFastSpatialSpec()
+            ) + scaleOut(
+                targetScale = 0.85f,
+                animationSpec = calarmFastSpatialSpec()
+            ) + fadeOut(calarmFastEffectsSpec())
+        ) {
+            val action = onQuickAction ?: return@AnimatedVisibility
             val orbInteraction = remember { MutableInteractionSource() }
             val orbPressed by orbInteraction.collectIsPressedAsState()
             val orbScale by animateFloatAsState(
@@ -640,7 +679,7 @@ fun FloatingGlassDock(
                         indication = null
                     ) {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onQuickAction()
+                        action()
                     },
                 shape = RoundedCornerShape(orbCorner),
                 tintColor = accent,
@@ -677,8 +716,10 @@ fun CompactLandscapeSideDock(
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
     val accent = MaterialTheme.colorScheme.primary
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
+    val spatialFloatSpec = calarmFastSpatialSpec<Float>()
     val effectsColorSpec = calarmFastEffectsSpec<Color>()
 
     LiquidGlassSurface(
@@ -722,6 +763,13 @@ fun CompactLandscapeSideDock(
 
             CalarmTab.entries.forEach { tab ->
                 val isSelected = tab == selectedTab
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (isPressed && !reducedMotion) 0.92f else 1f,
+                    animationSpec = spatialFloatSpec,
+                    label = "compactSideDockPress"
+                )
                 val pillBg by animateColorAsState(
                     targetValue = if (isSelected) {
                         accent.copy(alpha = if (isLight) 0.18f else 0.26f)
@@ -730,6 +778,15 @@ fun CompactLandscapeSideDock(
                     },
                     animationSpec = effectsColorSpec,
                     label = "compactSideDockBg"
+                )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        adaptedAccent.copy(alpha = if (isLight) 0.30f else 0.40f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = effectsColorSpec,
+                    label = "compactSideDockBorder"
                 )
                 val tint by animateColorAsState(
                     targetValue = if (isSelected) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -740,15 +797,25 @@ fun CompactLandscapeSideDock(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
                         .clip(RoundedCornerShape(16.dp))
                         .background(pillBg)
+                        .border(0.75.dp, pillBorder, RoundedCornerShape(16.dp))
                         .semantics {
                             role = Role.Tab
                             selected = isSelected
                         }
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(tab)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) {
+                            if (!isSelected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(tab)
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -775,8 +842,10 @@ fun CalarmNavigationRail(
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
     val accent = MaterialTheme.colorScheme.primary
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
+    val spatialFloatSpec = calarmFastSpatialSpec<Float>()
     val effectsColorSpec = calarmFastEffectsSpec<Color>()
 
     LiquidGlassSurface(
@@ -823,6 +892,13 @@ fun CalarmNavigationRail(
 
             CalarmTab.entries.forEach { tab ->
                 val isSelected = tab == selectedTab
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
+                    animationSpec = spatialFloatSpec,
+                    label = "railPress"
+                )
                 val pillBg by animateColorAsState(
                     targetValue = if (isSelected) {
                         accent.copy(alpha = if (isLight) 0.18f else 0.26f)
@@ -832,25 +908,49 @@ fun CalarmNavigationRail(
                     animationSpec = effectsColorSpec,
                     label = "railBg"
                 )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        adaptedAccent.copy(alpha = if (isLight) 0.28f else 0.38f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = effectsColorSpec,
+                    label = "railBorder"
+                )
                 val tint by animateColorAsState(
                     targetValue = if (isSelected) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = effectsColorSpec,
                     label = "railTint"
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = effectsColorSpec,
+                    label = "railLabel"
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
                         .clip(RoundedCornerShape(20.dp))
                         .background(pillBg)
+                        .border(0.75.dp, pillBorder, RoundedCornerShape(20.dp))
                         .semantics {
                             role = Role.Tab
                             selected = isSelected
                         }
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(tab)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) {
+                            if (!isSelected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(tab)
+                            }
                         }
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -858,7 +958,7 @@ fun CalarmNavigationRail(
                 ) {
                     Icon(
                         imageVector = tab.icon,
-                        contentDescription = tab.label,
+                        contentDescription = null,
                         tint = tint,
                         modifier = Modifier.size(22.dp)
                     )
@@ -870,7 +970,7 @@ fun CalarmNavigationRail(
                         } else {
                             MaterialTheme.typography.labelSmall
                         },
-                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = labelColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -895,6 +995,7 @@ fun CalarmWideNavigationRail(
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
+    val reducedMotion = LocalReducedMotion.current
     val accent = MaterialTheme.colorScheme.primary
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
     val railWidth by animateDpAsState(
@@ -902,7 +1003,9 @@ fun CalarmWideNavigationRail(
         animationSpec = calarmDefaultSpatialSpec(),
         label = "wideRailWidth"
     )
+    val spatialFloatSpec = calarmFastSpatialSpec<Float>()
     val effectsColorSpec = calarmFastEffectsSpec<Color>()
+    val effectsFloatSpec = calarmFastEffectsSpec<Float>()
 
     LiquidGlassSurface(
         modifier = modifier
@@ -927,11 +1030,20 @@ fun CalarmWideNavigationRail(
                 horizontalArrangement = if (expanded) Arrangement.SpaceBetween else Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (expanded) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = if (reducedMotion) EnterTransition.None else expandHorizontally(
+                        animationSpec = calarmDefaultSpatialSpec()
+                    ) + fadeIn(effectsFloatSpec),
+                    exit = if (reducedMotion) ExitTransition.None else shrinkHorizontally(
+                        animationSpec = calarmFastSpatialSpec()
+                    ) + fadeOut(effectsFloatSpec)
+                ) {
                     Text(
                         text = "Calarm",
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
                         modifier = Modifier.padding(start = 8.dp)
                     )
                 }
@@ -942,11 +1054,24 @@ fun CalarmWideNavigationRail(
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Rounded.ChevronLeft else Icons.Rounded.Menu,
-                        contentDescription = if (expanded) "Collapse navigation rail" else "Expand navigation rail",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    AnimatedContent(
+                        targetState = expanded,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                (fadeIn(effectsFloatSpec) + scaleIn(initialScale = 0.8f, animationSpec = spatialFloatSpec))
+                                    .togetherWith(fadeOut(effectsFloatSpec) + scaleOut(targetScale = 0.8f, animationSpec = spatialFloatSpec))
+                            }
+                        },
+                        label = "wideRailToggleIcon"
+                    ) { isExpanded ->
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Rounded.ChevronLeft else Icons.Rounded.Menu,
+                            contentDescription = if (isExpanded) "Collapse navigation rail" else "Expand navigation rail",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -973,15 +1098,25 @@ fun CalarmWideNavigationRail(
                         tint = accent.accessibleInkColor(),
                         modifier = Modifier.size(22.dp)
                     )
-                    if (expanded) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = quickActionLabel,
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            color = accent.accessibleInkColor(),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = if (reducedMotion) EnterTransition.None else expandHorizontally(
+                            animationSpec = calarmDefaultSpatialSpec()
+                        ) + fadeIn(effectsFloatSpec),
+                        exit = if (reducedMotion) ExitTransition.None else shrinkHorizontally(
+                            animationSpec = calarmFastSpatialSpec()
+                        ) + fadeOut(effectsFloatSpec)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = quickActionLabel,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = accent.accessibleInkColor(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -996,6 +1131,13 @@ fun CalarmWideNavigationRail(
             ) {
                 CalarmTab.entries.forEach { tab ->
                     val isSelected = tab == selectedTab
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (isPressed && !reducedMotion) 0.96f else 1f,
+                        animationSpec = spatialFloatSpec,
+                        label = "wideRailPress"
+                    )
                     val pillBg by animateColorAsState(
                         targetValue = if (isSelected) {
                             accent.copy(alpha = if (isLight) 0.18f else 0.26f)
@@ -1005,94 +1147,152 @@ fun CalarmWideNavigationRail(
                         animationSpec = effectsColorSpec,
                         label = "wideRailBg"
                     )
+                    val pillBorder by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            adaptedAccent.copy(alpha = if (isLight) 0.28f else 0.38f)
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = effectsColorSpec,
+                        label = "wideRailBorder"
+                    )
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = effectsColorSpec,
                         label = "wideRailTint"
                     )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = effectsColorSpec,
+                        label = "wideRailLabel"
+                    )
 
-                    if (expanded) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(pillBg)
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = isSelected
-                                }
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectTab(tab)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = tint,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = tab.label,
-                                style = if (isSelected) {
-                                    MaterialTheme.typography.titleMediumEmphasized
-                                } else {
-                                    MaterialTheme.typography.titleMedium
-                                },
-                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(pillBg)
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = isSelected
-                                }
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectTab(tab)
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = tint,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = tab.label,
-                                style = if (isSelected) {
-                                    MaterialTheme.typography.labelSmallEmphasized
-                                } else {
-                                    MaterialTheme.typography.labelSmall
-                                },
-                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    AnimatedContent(
+                        targetState = expanded,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                fadeIn(effectsFloatSpec) togetherWith fadeOut(effectsFloatSpec)
+                            }
+                        },
+                        label = "wideRailTabLayout"
+                    ) { isExpanded ->
+                        if (isExpanded) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .graphicsLayer {
+                                        scaleX = pressScale
+                                        scaleY = pressScale
+                                    }
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(pillBg)
+                                    .border(0.75.dp, pillBorder, RoundedCornerShape(20.dp))
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSelected
+                                    }
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null
+                                    ) {
+                                        if (!isSelected) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectTab(tab)
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = tab.label,
+                                    style = if (isSelected) {
+                                        MaterialTheme.typography.titleMediumEmphasized
+                                    } else {
+                                        MaterialTheme.typography.titleMedium
+                                    },
+                                    color = labelColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .graphicsLayer {
+                                        scaleX = pressScale
+                                        scaleY = pressScale
+                                    }
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(pillBg)
+                                    .border(0.75.dp, pillBorder, RoundedCornerShape(20.dp))
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSelected
+                                    }
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null
+                                    ) {
+                                        if (!isSelected) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectTab(tab)
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = if (isSelected) {
+                                        MaterialTheme.typography.labelSmallEmphasized
+                                    } else {
+                                        MaterialTheme.typography.labelSmall
+                                    },
+                                    color = labelColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (expanded && footerContent != null) {
-                Spacer(Modifier.height(8.dp))
-                footerContent()
+            AnimatedVisibility(
+                visible = expanded && footerContent != null,
+                enter = if (reducedMotion) EnterTransition.None else expandVertically(
+                    animationSpec = calarmDefaultSpatialSpec()
+                ) + fadeIn(effectsFloatSpec),
+                exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
+                    animationSpec = calarmFastSpatialSpec()
+                ) + fadeOut(effectsFloatSpec)
+            ) {
+                if (footerContent != null) {
+                    Column {
+                        Spacer(Modifier.height(8.dp))
+                        footerContent()
+                    }
+                }
             }
         }
     }
@@ -1257,6 +1457,7 @@ fun DelaySplitButton(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val isLight = LocalIsLightTheme.current
+    val semanticColors = LocalCalarmColors.current
     val haptics = LocalHapticFeedback.current
     val adaptedAccent = accentColor.adaptForTextOnSurface(isLight)
     val chevronRotation by animateFloatAsState(
@@ -1298,7 +1499,10 @@ fun DelaySplitButton(
             trailingButton = {
                 SplitButtonDefaults.TrailingButton(
                     checked = menuExpanded,
-                    onCheckedChange = { menuExpanded = it },
+                    onCheckedChange = { expanded ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        menuExpanded = expanded
+                    },
                     colors = buttonColors
                 ) {
                     Icon(
@@ -1316,32 +1520,60 @@ fun DelaySplitButton(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
+            offset = DpOffset(0.dp, 6.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, semanticColors.hairlineBorder),
             shape = RoundedCornerShape(22.dp)
         ) {
             listOf(5, 10, 15, 30, 60).forEach { mins ->
                 DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
                     text = {
                         Text(
                             text = if (mins == 60) "Delay +1 hour" else "Delay +$mins min",
+                            style = MaterialTheme.typography.bodyMediumEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     },
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         menuExpanded = false
                         onDelay(mins)
                     }
                 )
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                color = semanticColors.hairlineBorder
+            )
             DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = adaptedAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 text = {
                     Text(
                         text = "Cascade shift / custom…",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
                         color = adaptedAccent,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     menuExpanded = false
                     onOpenAdvancedDelay()
                 }

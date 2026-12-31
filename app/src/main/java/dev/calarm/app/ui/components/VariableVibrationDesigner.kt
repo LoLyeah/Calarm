@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,6 +14,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,7 +42,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -80,8 +82,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VibrationPattern
@@ -545,15 +551,25 @@ fun VariableVibrationDesigner(
 
         val subtlePatterns = remember { VibrationPattern.entries.filter { it.isSubtle } }
         val firmPatterns = remember { VibrationPattern.entries.filter { !it.isSubtle } }
+        val tabSlideSpec = calarmFastSpatialSpec<IntOffset>()
+        val tabSizeSpec = calarmDefaultSpatialSpec<IntSize>()
 
         AnimatedContent(
             targetState = studioTab,
             transitionSpec = {
-                if (reducedMotion) {
+                val transform = if (reducedMotion) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    fadeIn(tabFadeSpec) togetherWith fadeOut(tabFadeSpec)
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    (slideInHorizontally(tabSlideSpec) { width ->
+                        val delta = (width / 16).coerceIn(14, 30)
+                        if (forward) delta else -delta
+                    } + fadeIn(tabFadeSpec)) togetherWith (slideOutHorizontally(tabSlideSpec) { width ->
+                        val delta = (width / 16).coerceIn(14, 30)
+                        if (forward) -delta else delta
+                    } + fadeOut(tabFadeSpec))
                 }
+                transform.using(SizeTransform(clip = false) { _, _ -> tabSizeSpec })
             },
             label = "vibrationStudioTabContent"
         ) { activeTab ->
@@ -679,6 +695,13 @@ fun VariableVibrationDesigner(
             }
         }
 
+        val haptics = LocalHapticFeedback.current
+        val fineTuningChevron by animateFloatAsState(
+            targetValue = if (showFineTuning) 180f else 0f,
+            animationSpec = calarmFastSpatialSpec(),
+            label = "vibrationFineTuningChevron"
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -692,7 +715,10 @@ fun VariableVibrationDesigner(
                     }
                 )
                 .border(0.75.dp, semanticColors.hairlineBorder, RoundedCornerShape(16.dp))
-                .clickable { showFineTuning = !showFineTuning }
+                .clickable {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showFineTuning = !showFineTuning
+                }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -724,10 +750,12 @@ fun VariableVibrationDesigner(
                 )
             }
             Icon(
-                imageVector = if (showFineTuning) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = if (showFineTuning) "Collapse strength and tempo" else "Expand strength and tempo",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = fineTuningChevron }
             )
         }
 
