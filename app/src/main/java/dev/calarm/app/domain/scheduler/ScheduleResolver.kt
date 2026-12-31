@@ -58,7 +58,8 @@ object ScheduleResolver {
         templates: List<AlarmTemplate>,
         overrides: List<InstanceOverride>,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        prioritySettings: PrioritySettings = PrioritySettings()
+        prioritySettings: PrioritySettings = PrioritySettings(),
+        includeDisabled: Boolean = false
     ): List<ResolvedAlarmInstance> {
         val activeTemplates = templatesActiveOn(date, templates)
         val overrideByItem = overrides
@@ -68,7 +69,7 @@ object ScheduleResolver {
         return activeTemplates
             .flatMap { template ->
                 template.items
-                    .filter { it.isEnabled }
+                    .filter { includeDisabled || it.isEnabled }
                     .map { item ->
                         val originalZdt = LocalDateTime.of(date, item.localTime).atZone(zoneId)
                         val originalLdt = originalZdt.toLocalDateTime()
@@ -124,8 +125,17 @@ object ScheduleResolver {
 
         for (offset in 0..daysAhead) {
             val date = startDate.plusDays(offset.toLong())
-            val resolved = resolveForDate(date, templates, overrides, zoneId, prioritySettings)
-            results += resolved.filter { !it.isSkipped && !it.isCompleted && it.effectiveEpochMs > nowEpochMs }
+            val resolved = resolveForDate(
+                date = date,
+                templates = templates,
+                overrides = overrides,
+                zoneId = zoneId,
+                prioritySettings = prioritySettings,
+                includeDisabled = false
+            )
+            results += resolved.filter {
+                it.item.isEnabled && !it.isSkipped && !it.isCompleted && it.effectiveEpochMs > nowEpochMs
+            }
         }
         return results.sortedBy { it.effectiveEpochMs }
     }
@@ -151,6 +161,7 @@ object ScheduleResolver {
         val targets = if (cascadeTemplate) {
             allInstancesOnDate.filter {
                 it.template.id == targetInstance.template.id &&
+                    it.item.isEnabled &&
                     !it.isSkipped &&
                     !it.isCompleted &&
                     it.effectiveEpochMs >= targetInstance.effectiveEpochMs

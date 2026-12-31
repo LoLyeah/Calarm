@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <strong>Calarm</strong> is a free, open-source (<strong>GPL-3.0</strong>) Kotlin Android alarm &amp; reminder app built around <strong>reusable Day Templates</strong>, <strong>JSON &amp; XML import/export</strong>, <strong>vibrate-only alerts</strong>, <strong>quick delay / cascade shifting</strong>, and a <strong>Liquid Glass &times; Material 3 Expressive</strong> interface.
+  <strong>Calarm</strong> is a free, open-source (<strong>GPL-3.0</strong>) Kotlin Android alarm &amp; reminder app built around <strong>reusable Day Templates</strong>, <strong>JSON &amp; XML import/export</strong>, <strong>vibrate-only tactile signatures</strong>, <strong>quick delay / cascade shifting</strong>, <strong>Bedside Nightstand OLED mode</strong>, and an <strong>adaptive Liquid Glass &times; Material 3 Expressive</strong> interface across phones, foldables, and tablets.
 </p>
 
 ## Screenshots
@@ -34,11 +34,16 @@
 - **Import & Export (JSON & XML)**:
   - Export individual templates or full packs to `.calarm.json` or `.calarm.xml` via Storage Access Framework, Share Sheet, or clipboard.
   - Import with automatic format detection, schema validation, preview dialog, and conflict handling (*Keep Both* or *Replace*).
-- **Variable Vibration Patterns & Tactile Signatures**:
+- **Tap-Rhythm Vibration Studio & Tactile Signatures**:
   - 10 distinct presets grouped into **Subtle & Distinct** (*Soft Tap*, *Double Tap*, *Triple Tick*, *Dot-Dash*, *Breathing*, *Gentle Pulse*) and **Firm & Alarm** (*Heartbeat*, *Steady*, *Escalating*, *Urgent SOS*).
-  - Continuous **Intensity (25%–100%)** and **Tempo (0.6×–1.6×)** sliders with live visual waveform preview and instant **Feel** haptic playback across all 4 priority tiers (including subtle Low-priority reminders & pre-reminder nudges).
-  - **Custom Tap Rhythm Composer**: tap out your own 2–8 tap signature so you recognize alerts in your pocket without looking — fully preserved in JSON & XML exports.
-  - Per-item **Sound + Vibrate**, **Vibrate Only**, or **Sound Only**, plus gradual volume crescendo, configurable snooze, and dismiss challenges.
+  - Continuous **Intensity (25%–100%)** and **Tempo (0.6×–1.6×)** sliders with live visual waveform preview and instant **Feel** haptic playback (with one-tap stop) across all 4 priority tiers.
+  - **Buffered Tap-Rhythm Composer**: tap out your own 2–8 tap pocket signature with live beat-gap & waveform visualization, **Undo** / **Clear** controls, and full preservation in JSON & XML exports.
+  - **Unified Silent Low-Tier Channel (`v2`)**: silences stock system notification sound/vibration on Low-priority reminders and pre-reminder nudges so Calarm's custom tactile patterns play cleanly without interference.
+  - Per-item **Sound + Vibrate**, **Vibrate Only**, or **Sound Only**, plus gradual volume crescendo and configurable snooze.
+- **Full-Screen Ringing, Bedside Nightstand OLED Mode & Dismissal Gates**:
+  - **Bedside Nightstand OLED Mode**: one-tap pure-black dimmed overlay for dark bedrooms that automatically restores full brightness if a *Very High* priority alarm escalates.
+  - **Expressive Dismissal Gates**: RTL-aware **Hold to Confirm** with glowing progress fill, animated chevron **Drag to Unlock**, and **Quick Math** keypad challenges, paired with the anti-ignore safety net.
+  - Responsive ringing layouts tailored to portrait, landscape, and tablet screens.
 - **Quick Delay & Cascade Template Shift**:
   - Expressive **Delay** split-button (`+5m`, `+10m`, `+15m`, `+30m`, `+1h`, or custom) on every card, pre-ring notification, and the floating **Next Up** mini-bar.
   - **Cascade Shift**: Shift the remaining items in today's template together when your morning starts late.
@@ -50,13 +55,15 @@
     - **OPPO / OnePlus / Realme** — *Live Alerts / Fluid Cloud* (ColorOS / OxygenOS / Realme UI)
     - **Honor** — *Magic Capsule* (MagicOS) & **Pixel / AOSP** — *Android 16 Live Updates*
   - Configurable visibility window (*Off*, *Pre-ring & Snooze*, *2h before*, *Always next*) plus a 1-tap **Test Capsule** preview in Settings.
-- **Liquid Glass × Material 3 Expressive UI & Custom Backdrops**:
-  - Built with Jetpack Compose, **Material 3 Expressive (`1.5.0`)** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer`)**.
+- **Adaptive Liquid Glass × Material 3 Expressive UI & Custom Backdrops**:
+  - Adapts across **phone portrait** (floating glass bottom dock), **phone landscape** (compact side dock), **foldables** (tabletop & vertical hinge posture awareness), and **medium / expanded tablets** (collapsible wide navigation rail with embedded *Next Up* bar, two-pane *Today* timeline, side-by-side *Template Inspector*, and categorized two-pane *Settings*).
+  - Built with Jetpack Compose, **Material 3 Expressive** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), **Material 3 Adaptive (`1.3.0`)**, **`androidx.graphics:graphics-shapes` (`1.1.0`)** priority emblems, and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer`)** with subtle animated ambient refraction glow overlays.
   - **Backdrop Studio** in Settings: choose **Material 3 Dynamic (Material You)**, **AMOLED Pure Black**, **Paper White (Light Liquid Glass)**, **5 Studio Gradients** (*Slate Mist*, *Nordic Dawn*, *Warm Dusk*, *Deep Forest*, *Oceanic*), **Template Tint**, or your own **Custom Wallpaper** with adjustable contrast scrim & automatic light/dark text polarity.
   - Configurable blur quality (*Liquid Glass*, *Soft Blur*, *Solid Material*).
-- **Built-In GitHub Update Checker**:
-  - Checks [GitHub Releases](https://github.com/LoLyeah/Calarm/releases) directly over HTTPS with zero tracking or third-party update SDKs.
-  - Optional daily auto-check on launch, manual **Check Now** in Settings, release notes preview, skip-version option, and in-app APK download with progress bar & 1-tap system install.
+- **Hardened Built-In GitHub Update Checker**:
+  - Checks [GitHub Releases](https://github.com/LoLyeah/Calarm/releases) directly over HTTPS with zero tracking or third-party update SDKs, enforcing a trusted GitHub host & HTTPS redirect allowlist.
+  - Optional daily auto-check on launch, manual **Check Now** in Settings, formatted Markdown release notes sheet, skip-version option, clean download cancel & retry, and automatic install resume after granting *Install unknown apps*.
+  - Verifies downloaded APK integrity (ZIP header, matching `packageName`, and SHA-256 checksum when published) before launching the system installer.
 
 ## Building from Source
 Requirements: **JDK 17** and **Android SDK (API 37)**.
@@ -66,6 +73,34 @@ Requirements: **JDK 17** and **Android SDK (API 37)**.
 ```
 
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Signed Release Builds (Persistent Certificate)
+To guarantee smooth in-place upgrades across releases (instead of changing debug certificates), sign release APKs with a single persistent keystore:
+
+1. **Generate a release keystore once** (keep it private — never commit it to Git):
+   ```bash
+   keytool -genkeypair -v -keystore calarm-release.jks -alias calarm \
+     -keyalg RSA -keysize 4096 -validity 10000
+   ```
+2. **Local signed build**: create a gitignored `keystore.properties` in the repo root (or export `CALARM_KEYSTORE_PATH`, `CALARM_KEYSTORE_PASSWORD`, `CALARM_KEY_ALIAS`, `CALARM_KEY_PASSWORD`):
+   ```properties
+   storeFile=calarm-release.jks
+   storePassword=YOUR_STORE_PASSWORD
+   keyAlias=calarm
+   keyPassword=YOUR_KEY_PASSWORD
+   ```
+   Then run:
+   ```bash
+   ./gradlew assembleRelease
+   ```
+   Signed APK output: `app/build/outputs/apk/release/app-release.apk` (`dev.calarm.app`).
+3. **GitHub Actions automated releases** ([release.yml](.github/workflows/release.yml)): add these 4 repository secrets under *Settings → Secrets and variables → Actions*:
+   - `CALARM_RELEASE_KEYSTORE_BASE64` — `base64 -w 0 calarm-release.jks`
+   - `CALARM_KEYSTORE_PASSWORD`
+   - `CALARM_KEY_ALIAS`
+   - `CALARM_KEY_PASSWORD`
+
+   Pushing a `v*` tag (or running the **Signed Release APK** workflow manually) runs unit tests, builds & verifies the signed `calarm-<tag>-release.apk` + `.sha256`, and attaches them to the GitHub Release.
 
 ## License
 Calarm is free software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for full terms.

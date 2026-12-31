@@ -8,7 +8,10 @@ import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.StringReader
@@ -35,26 +38,140 @@ object TemplateTransferCodec {
         }
     }
 
+    private val fencedBlockRegex = Regex(
+        pattern = """```([a-zA-Z0-9_-]*)\s*\r?\n([\s\S]*?)```""",
+        options = setOf(RegexOption.MULTILINE)
+    )
+
     fun parse(rawContent: String, hintFormat: TemplateTransferFormat? = null): ImportPreview {
-        val trimmed = rawContent.trim()
-        if (trimmed.isEmpty()) {
+        val cleaned = extractPayload(rawContent, hintFormat)
+        if (cleaned.isEmpty()) {
             throw IllegalArgumentException("Import content is empty.")
         }
         val detectedFormat = hintFormat ?: when {
-            trimmed.startsWith("<") -> TemplateTransferFormat.XML
-            trimmed.startsWith("{") || trimmed.startsWith("[") -> TemplateTransferFormat.JSON
+            cleaned.startsWith("<") -> TemplateTransferFormat.XML
+            cleaned.startsWith("{") || cleaned.startsWith("[") -> TemplateTransferFormat.JSON
             else -> throw IllegalArgumentException("Unrecognized template format. Expected JSON or XML.")
         }
 
         val bundle = when (detectedFormat) {
-            TemplateTransferFormat.JSON -> decodeJson(trimmed)
-            TemplateTransferFormat.XML -> decodeXml(trimmed)
+            TemplateTransferFormat.JSON -> decodeJson(cleaned)
+            TemplateTransferFormat.XML -> decodeXml(cleaned)
         }
         return TemplateTransferMapper.fromExportBundle(bundle, detectedFormat)
     }
 
-    private fun decodeJson(content: String): TemplateExportBundle =
-        json.decodeFromString(TemplateExportBundle.serializer(), content)
+    /**
+     * Strips UTF-8 BOM, markdown code fences (e.g. ```json ... ``` or ```xml ... ```),
+     * and surrounding conversational text often included when pasting output from an AI chat.
+     */
+    internal fun extractPayload(rawContent: String, hintFormat: TemplateTransferFormat? = null): String {
+        val trimmed = rawContent.removePrefix("\uFEFF").trim()
+        if (trimmed.isEmpty()) return ""
+
+        if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("<")) {
+            return stripTrailingProseIfNeeded(trimmed)
+        }
+
+        val blocks = fencedBlockRegex.findAll(trimmed).toList()
+        if (blocks.isNotEmpty()) {
+            val preferredTag = when (hintFormat) {
+                TemplateTransferFormat.JSON -> "json"
+                TemplateTransferFormat.XML -> "xml"
+                null -> null
+            }
+            val chosen = blocks.firstOrNull { match ->
+                val lang = match.groupValues[1].trim().lowercase()
+                preferredTag != null && lang == preferredTag
+            } ?: blocks.firstOrNull { match ->
+                val lang = match.groupValues[1].trim().lowercase()
+                val body = match.groupValues[2].trim()
+                lang == "json" || lang == "xml" ||
+                    body.startsWith("{") || body.startsWith("[") || body.startsWith("<")
+            } ?: blocks.first()
+
+            val body = chosen.groupValues[2].removePrefix("\uFEFF").trim()
+            if (body.isNotEmpty()) return body
+        }
+
+        val xmlStart = listOf("<?xml", "<calarmExport", "<template")
+            .map { trimmed.indexOf(it) }
+            .filter { it >= 0 }
+            .minOrNull()
+        val jsonStart = listOf('{', '[')
+            .map { trimmed.indexOf(it) }
+            .filter { it >= 0 }
+            .minOrNull()
+
+        val preferXml = when {
+            hintFormat == TemplateTransferFormat.XML && xmlStart != null -> true
+            hintFormat == TemplateTransferFormat.JSON && jsonStart != null -> false
+            xmlStart != null && jsonStart != null -> xmlStart < jsonStart
+            xmlStart != null -> true
+            else -> false
+        }
+
+        if (preferXml && xmlStart != null) {
+            return extractXmlSlice(trimmed, xmlStart)
+        }
+        if (jsonStart != null) {
+            return extractJsonSlice(trimmed, jsonStart)
+        }
+        return trimmed
+    }
+
+    private fun stripTrailingProseIfNeeded(content: String): String = when {
+        content.startsWith("<") -> extractXmlSlice(content, 0)
+        content.startsWith("{") || content.startsWith("[") -> extractJsonSlice(content, 0)
+        else -> content
+    }
+
+    private fun extractXmlSlice(text: String, startIndex: Int): String {
+        val closeExport = text.lastIndexOf("</calarmExport>")
+        if (closeExport >= startIndex) {
+            return text.substring(startIndex, closeExport + "</calarmExport>".length).trim()
+        }
+        val closeTemplate = text.lastIndexOf("</template>")
+        if (closeTemplate >= startIndex) {
+            return text.substring(startIndex, closeTemplate + "</template>".length).trim()
+        }
+        return text.substring(startIndex).trim()
+    }
+
+    private fun extractJsonSlice(text: String, startIndex: Int): String {
+        val openChar = text[startIndex]
+        val closeChar = if (openChar == '{') '}' else ']'
+        val endIndex = text.lastIndexOf(closeChar)
+        return if (endIndex > startIndex) {
+            text.substring(startIndex, endIndex + 1).trim()
+        } else {
+            text.substring(startIndex).trim()
+        }
+    }
+
+    private fun decodeJson(content: String): TemplateExportBundle {
+        val element = json.parseToJsonElement(content)
+        return when (element) {
+            is JsonArray -> {
+                val templates = json.decodeFromJsonElement(
+                    ListSerializer(ExportedTemplate.serializer()),
+                    element
+                )
+                TemplateExportBundle(templates = templates)
+            }
+            is JsonObject -> {
+                if ("templates" in element) {
+                    json.decodeFromJsonElement(TemplateExportBundle.serializer(), element)
+                } else {
+                    val single = json.decodeFromJsonElement(ExportedTemplate.serializer(), element)
+                    TemplateExportBundle(templates = listOf(single))
+                }
+            }
+            else -> throw IllegalArgumentException(
+                "Invalid JSON root. Expected a Calarm export object or template list."
+            )
+        }
+    }
 
     private fun encodeXml(bundle: TemplateExportBundle): String = buildString {
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
@@ -186,18 +303,32 @@ object TemplateTransferCodec {
         }
         val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(content)))
         val root = doc.documentElement
-        if (root.tagName != "calarmExport") {
-            throw IllegalArgumentException("Invalid XML root element '<${root.tagName}>'. Expected '<calarmExport>'.")
+        val schemaVersion: Int
+        val exportedAt: String
+        val app: String
+        val priorityDefaults: PrioritySettings?
+        val templateNodes: List<Element>
+        when (root.tagName) {
+            "calarmExport" -> {
+                schemaVersion = root.attrInt("schemaVersion", 1)
+                exportedAt = root.attrString("exportedAt", "")
+                app = root.attrString("app", "Calarm")
+                priorityDefaults = root.childElements("priorityDefaults").firstOrNull()?.let { pdEl ->
+                    parsePriorityDefaultsXml(pdEl)
+                }
+                templateNodes = root.childElements("template")
+            }
+            "template" -> {
+                schemaVersion = TemplateExportBundle.CURRENT_SCHEMA_VERSION
+                exportedAt = ""
+                app = "Calarm"
+                priorityDefaults = null
+                templateNodes = listOf(root)
+            }
+            else -> throw IllegalArgumentException(
+                "Invalid XML root element '<${root.tagName}>'. Expected '<calarmExport>' or '<template>'."
+            )
         }
-
-        val schemaVersion = root.attrInt("schemaVersion", 1)
-        val exportedAt = root.attrString("exportedAt", "")
-        val app = root.attrString("app", "Calarm")
-        val priorityDefaults = root.childElements("priorityDefaults").firstOrNull()?.let { pdEl ->
-            parsePriorityDefaultsXml(pdEl)
-        }
-
-        val templateNodes = root.childElements("template")
         val templates = templateNodes.map { tEl ->
             val schedEl = tEl.childElements("schedule").firstOrNull()
             val schedule = if (schedEl != null) {

@@ -78,7 +78,9 @@ class CalarmRepository @Inject constructor(
         val prefs = prefsRepo.preferences.first()
         if (prefs.hasSeededDefaults) return
         if (dao.getTemplateCount() == 0) {
-            starterTemplates(prefs.prioritySettings).forEach { saveTemplateInternal(it, prefs.prioritySettings) }
+            createStarterTemplates(prefs.prioritySettings).forEach {
+                saveTemplateInternal(it, prefs.prioritySettings)
+            }
         }
         prefsRepo.markDefaultsSeeded()
         if (reschedule) {
@@ -651,136 +653,138 @@ class CalarmRepository @Inject constructor(
         )
     }
 
-    private fun starterTemplates(settings: PrioritySettings): List<AlarmTemplate> {
-        val workdayId = UUID.randomUUID().toString()
-        val weekendId = UUID.randomUUID().toString()
-        val wellnessId = UUID.randomUUID().toString()
-
-        return listOf(
-            AlarmTemplate(
-                id = workdayId,
-                name = "Weekday Flow",
-                description = "Full 4-tier routine: wake-up, critical medication, commute vibration, and quiet wind-down",
-                iconName = "work",
-                accentColorArgb = 0xFF6B8AFF,
-                isEnabled = true,
-                scheduleType = ScheduleType.WEEKLY,
-                daysOfWeek = setOf(
-                    DayOfWeek.MONDAY,
-                    DayOfWeek.TUESDAY,
-                    DayOfWeek.WEDNESDAY,
-                    DayOfWeek.THURSDAY,
-                    DayOfWeek.FRIDAY
-                ),
-                isOverlay = false,
-                priority = 1,
-                items = listOf(
-                    TemplateItem(
-                        templateId = workdayId,
-                        title = "Morning Wake-Up",
-                        note = "Open blinds and drink a glass of water",
-                        hour = 6,
-                        minute = 45,
-                        priorityTier = PriorityTier.HIGH,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings),
-                    TemplateItem(
-                        templateId = workdayId,
-                        title = "Morning Medication",
-                        note = "Take with breakfast • Confirm when done",
-                        hour = 8,
-                        minute = 0,
-                        priorityTier = PriorityTier.VERY_HIGH,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings),
-                    TemplateItem(
-                        templateId = workdayId,
-                        title = "Head Out / Standup",
-                        note = "Grab keys, badge, and earbuds",
-                        hour = 8,
-                        minute = 30,
-                        priorityTier = PriorityTier.MEDIUM,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings),
-                    TemplateItem(
-                        templateId = workdayId,
-                        title = "Evening Wind-Down",
-                        note = "Wrap up tasks & prep tomorrow's template",
-                        hour = 21,
-                        minute = 30,
-                        priorityTier = PriorityTier.LOW,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings)
-                )
-            ),
-            AlarmTemplate(
-                id = weekendId,
-                name = "Weekend Recharge",
-                description = "Slow mornings with vibrate-only gentle nudges",
-                iconName = "weekend",
-                accentColorArgb = 0xFFFF8A65,
-                isEnabled = true,
-                scheduleType = ScheduleType.WEEKLY,
-                daysOfWeek = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
-                isOverlay = false,
-                priority = 1,
-                items = listOf(
-                    TemplateItem(
-                        templateId = weekendId,
-                        title = "Slow Wake-Up",
-                        note = "Coffee & sunlight",
-                        hour = 8,
-                        minute = 30,
-                        priorityTier = PriorityTier.MEDIUM,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings),
-                    TemplateItem(
-                        templateId = weekendId,
-                        title = "Outdoor Walk / Gym",
-                        note = "45 minutes movement",
-                        hour = 11,
-                        minute = 0,
-                        priorityTier = PriorityTier.LOW,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings)
-                )
-            ),
-            AlarmTemplate(
-                id = wellnessId,
-                name = "Hydrate & Vitamins",
-                description = "Daily overlay that stacks cleanly on top of any day template",
-                iconName = "medication",
-                accentColorArgb = 0xFF4CD4A9,
-                isEnabled = false,
-                scheduleType = ScheduleType.DAILY,
-                intervalDays = 1,
-                isOverlay = true,
-                priority = 0,
-                items = listOf(
-                    TemplateItem(
-                        templateId = wellnessId,
-                        title = "Morning Vitamins",
-                        note = "Take with breakfast",
-                        hour = 9,
-                        minute = 0,
-                        priorityTier = PriorityTier.MEDIUM,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings),
-                    TemplateItem(
-                        templateId = wellnessId,
-                        title = "Afternoon Stretch & Water",
-                        note = "2-minute posture reset",
-                        hour = 15,
-                        minute = 0,
-                        priorityTier = PriorityTier.LOW,
-                        useGlobalTierDefaults = true
-                    ).withSyncedLegacyFields(settings)
-                )
-            )
-        )
-    }
-
     companion object {
         private const val STALE_RINGING_GRACE_MS = 15_000L
+
+        internal fun createStarterTemplates(
+            settings: PrioritySettings = PrioritySettings()
+        ): List<AlarmTemplate> {
+            val workdayId = UUID.randomUUID().toString()
+            val weekendId = UUID.randomUUID().toString()
+            val wellnessId = UUID.randomUUID().toString()
+
+            return listOf(
+                AlarmTemplate(
+                    id = workdayId,
+                    name = "Weekday Flow",
+                    description = "Full 4-tier routine: wake-up, critical medication, commute vibration, and quiet wind-down",
+                    iconName = "work",
+                    accentColorArgb = 0xFF6B8AFF,
+                    isEnabled = false,
+                    scheduleType = ScheduleType.WEEKLY,
+                    daysOfWeek = setOf(
+                        DayOfWeek.MONDAY,
+                        DayOfWeek.TUESDAY,
+                        DayOfWeek.WEDNESDAY,
+                        DayOfWeek.THURSDAY,
+                        DayOfWeek.FRIDAY
+                    ),
+                    isOverlay = false,
+                    priority = 1,
+                    items = listOf(
+                        TemplateItem(
+                            templateId = workdayId,
+                            title = "Morning Wake-Up",
+                            note = "Open blinds and drink a glass of water",
+                            hour = 6,
+                            minute = 45,
+                            priorityTier = PriorityTier.HIGH,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings),
+                        TemplateItem(
+                            templateId = workdayId,
+                            title = "Morning Medication",
+                            note = "Take with breakfast • Confirm when done",
+                            hour = 8,
+                            minute = 0,
+                            priorityTier = PriorityTier.VERY_HIGH,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings),
+                        TemplateItem(
+                            templateId = workdayId,
+                            title = "Head Out / Standup",
+                            note = "Grab keys, badge, and earbuds",
+                            hour = 8,
+                            minute = 30,
+                            priorityTier = PriorityTier.MEDIUM,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings),
+                        TemplateItem(
+                            templateId = workdayId,
+                            title = "Evening Wind-Down",
+                            note = "Wrap up tasks & prep tomorrow's template",
+                            hour = 21,
+                            minute = 30,
+                            priorityTier = PriorityTier.LOW,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings)
+                    )
+                ),
+                AlarmTemplate(
+                    id = weekendId,
+                    name = "Weekend Recharge",
+                    description = "Slow mornings with vibrate-only gentle nudges",
+                    iconName = "weekend",
+                    accentColorArgb = 0xFFFF8A65,
+                    isEnabled = false,
+                    scheduleType = ScheduleType.WEEKLY,
+                    daysOfWeek = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
+                    isOverlay = false,
+                    priority = 1,
+                    items = listOf(
+                        TemplateItem(
+                            templateId = weekendId,
+                            title = "Slow Wake-Up",
+                            note = "Coffee & sunlight",
+                            hour = 8,
+                            minute = 30,
+                            priorityTier = PriorityTier.MEDIUM,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings),
+                        TemplateItem(
+                            templateId = weekendId,
+                            title = "Outdoor Walk / Gym",
+                            note = "45 minutes movement",
+                            hour = 11,
+                            minute = 0,
+                            priorityTier = PriorityTier.LOW,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings)
+                    )
+                ),
+                AlarmTemplate(
+                    id = wellnessId,
+                    name = "Hydrate & Vitamins",
+                    description = "Daily overlay that stacks cleanly on top of any day template",
+                    iconName = "medication",
+                    accentColorArgb = 0xFF4CD4A9,
+                    isEnabled = false,
+                    scheduleType = ScheduleType.DAILY,
+                    intervalDays = 1,
+                    isOverlay = true,
+                    priority = 0,
+                    items = listOf(
+                        TemplateItem(
+                            templateId = wellnessId,
+                            title = "Morning Vitamins",
+                            note = "Take with breakfast",
+                            hour = 9,
+                            minute = 0,
+                            priorityTier = PriorityTier.MEDIUM,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings),
+                        TemplateItem(
+                            templateId = wellnessId,
+                            title = "Afternoon Stretch & Water",
+                            note = "2-minute posture reset",
+                            hour = 15,
+                            minute = 0,
+                            priorityTier = PriorityTier.LOW,
+                            useGlobalTierDefaults = true
+                        ).withSyncedLegacyFields(settings)
+                    )
+                )
+            )
+        }
     }
 }

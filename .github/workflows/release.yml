@@ -1,0 +1,141 @@
+name: Signed Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.2.0). Defaults to v<versionName> from app/build.gradle.kts'
+        required: false
+        type: string
+      prerelease:
+        description: 'Mark GitHub release as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.CALARM_RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.CALARM_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CALARM_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.CALARM_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -z "$KEYSTORE_B64" ] && missing+=(CALARM_RELEASE_KEYSTORE_BASE64)
+          [ -z "$KEYSTORE_PASS" ] && missing+=(CALARM_KEYSTORE_PASSWORD)
+          [ -z "$KEY_ALIAS" ] && missing+=(CALARM_KEY_ALIAS)
+          [ -z "$KEY_PASS" ] && missing+=(CALARM_KEY_PASSWORD)
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
+            echo "Configure them in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.CALARM_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          KEYSTORE_FILE="${RUNNER_TEMP}/calarm-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          echo "CALARM_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build signed Release APK
+        env:
+          CALARM_KEYSTORE_PASSWORD: ${{ secrets.CALARM_KEYSTORE_PASSWORD }}
+          CALARM_KEY_ALIAS: ${{ secrets.CALARM_KEY_ALIAS }}
+          CALARM_KEY_PASSWORD: ${{ secrets.CALARM_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+
+      - name: Verify APK signature and stage assets
+        id: stage
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "::error::Signed release APK not found at $APK_SRC (check signing configuration)."
+            exit 1
+          fi
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            VERSION_NAME=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
+            TAG="v${VERSION_NAME}"
+          fi
+
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          echo "Verifying APK with ${BUILD_TOOLS_DIR}/apksigner..."
+          "${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "$APK_SRC"
+
+          PKG_NAME=$("${BUILD_TOOLS_DIR}/aapt2" dump badging "$APK_SRC" | sed -nE "s/^package: name='([^']+)'.*/\1/p" | head -n 1)
+          echo "Verified packageName: ${PKG_NAME}"
+          if [ "$PKG_NAME" != "dev.calarm.app" ]; then
+            echo "::error::Expected release packageName dev.calarm.app, got ${PKG_NAME}"
+            exit 1
+          fi
+
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$OUT_DIR"
+          APK_NAME="calarm-${TAG}-release.apk"
+          cp "$APK_SRC" "${OUT_DIR}/${APK_NAME}"
+          (cd "$OUT_DIR" && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          cat "${OUT_DIR}/${APK_NAME}.sha256"
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=${OUT_DIR}/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=${OUT_DIR}/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.stage.outputs.tag }}
+          APK_PATH: ${{ steps.stage.outputs.apk_path }}
+          SHA_PATH: ${{ steps.stage.outputs.sha_path }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" "$SHA_PATH" --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$INPUT_PRERELEASE" = "true" ] || [[ "$TAG" == *-* ]]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "$APK_PATH" "$SHA_PATH" \
+              --title "Calarm ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/calarm-release.jks"

@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -507,8 +508,11 @@ private fun LazyListScope.selectedDaySections(
 
     if (state.selectedDateInstances.isNotEmpty()) {
         item(key = "preview_title") {
+            val activeCount = state.selectedDateInstances.count {
+                it.item.isEnabled && !it.isSkipped && !it.isCompleted
+            }
             Text(
-                text = "Scheduled (${state.selectedDateInstances.size})",
+                text = "Scheduled ($activeCount)",
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -518,16 +522,19 @@ private fun LazyListScope.selectedDaySections(
             val isLight = LocalIsLightTheme.current
             val tier = inst.effectivePolicy.tier
             val tierColors = semanticColors.forTier(tier)
+            val isInactive = !inst.item.isEnabled || inst.isSkipped || inst.isCompleted
             val preSummary = formatPreReminderSummary(
                 leadMinutes = inst.effectivePolicy.preReminders.leadMinutes,
                 liveCountdown = inst.effectivePolicy.preReminders.enableLiveCountdown
             )
 
             LiquidGlassSurface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isInactive) 0.56f else 1f),
                 shape = RoundedCornerShape(22.dp),
                 role = GlassSurfaceRole.CARD,
-                accentRimColor = if (tier.rank >= PriorityTier.HIGH.rank) tierColors.accent else null
+                accentRimColor = if (!isInactive && tier.rank >= PriorityTier.HIGH.rank) tierColors.accent else null
             ) {
                 Row(
                     modifier = Modifier
@@ -562,7 +569,12 @@ private fun LazyListScope.selectedDaySections(
                         Text(
                             text = buildString {
                                 append(inst.template.name)
-                                if (preSummary != "Off") append(" · Pre: $preSummary")
+                                when {
+                                    !inst.item.isEnabled -> append(" · Off")
+                                    inst.isCompleted -> append(" · Done")
+                                    inst.isSkipped -> append(" · Skipped")
+                                    preSummary != "Off" -> append(" · Pre: $preSummary")
+                                }
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

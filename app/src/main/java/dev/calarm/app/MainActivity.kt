@@ -115,6 +115,7 @@ import dev.calarm.app.ui.theme.rememberCalarmAdaptiveInfo
 import dev.calarm.app.ui.today.DelayOptionsSheet
 import dev.calarm.app.ui.today.QuickScheduleSheet
 import dev.calarm.app.ui.today.TodayScreen
+import dev.calarm.app.ui.transfer.AiTemplatePromptSheet
 import dev.calarm.app.ui.transfer.ExportTemplatesSheet
 import dev.calarm.app.ui.transfer.ImportPreviewDialog
 import dev.calarm.app.ui.transfer.ImportTemplatesSheet
@@ -159,6 +160,7 @@ class MainActivity : ComponentActivity() {
                 vibrationController = vibrationController,
                 updateManager = updateManager,
                 onShareExportText = ::shareExportText,
+                onSharePlainText = ::sharePlainText,
                 onCopyClipboard = ::copyToClipboard
             )
         }
@@ -200,10 +202,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun copyToClipboard(label: String, text: String) {
+    private fun sharePlainText(chooserTitle: String, text: String) {
+        runCatching {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        }.onFailure {
+            viewModel.showMessage("Could not share prompt: ${it.message}")
+        }
+    }
+
+    private fun copyToClipboard(
+        label: String,
+        text: String,
+        confirmationMessage: String = "Copied template to clipboard"
+    ) {
         val cm = getSystemService(ClipboardManager::class.java)
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        viewModel.showMessage("Copied template to clipboard")
+        viewModel.showMessage(confirmationMessage)
     }
 }
 
@@ -215,7 +233,8 @@ private fun CalarmRootApp(
     vibrationController: AlertVibrationController,
     updateManager: AppUpdateManager,
     onShareExportText: (filename: String, mimeType: String, content: String) -> Unit,
-    onCopyClipboard: (label: String, text: String) -> Unit
+    onSharePlainText: (chooserTitle: String, text: String) -> Unit,
+    onCopyClipboard: (label: String, text: String, confirmationMessage: String) -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -249,6 +268,7 @@ private fun CalarmRootApp(
     var quickScheduleDate by remember { mutableStateOf<LocalDate?>(null) }
     var exportSheetTemplates by remember { mutableStateOf<List<AlarmTemplate>?>(null) }
     var showImportSheet by remember { mutableStateOf(false) }
+    var showAiPromptSheet by remember { mutableStateOf(false) }
     var todayHeroVisible by remember { mutableStateOf(true) }
     var navBarHeightPx by remember { mutableIntStateOf(0) }
     var miniBarHeightPx by remember { mutableIntStateOf(0) }
@@ -606,7 +626,8 @@ private fun CalarmRootApp(
                                         onDeleteTemplate = handleDeleteTemplateWithUndo,
                                         onExportTemplate = { exportSheetTemplates = listOf(it) },
                                         onExportAll = { exportSheetTemplates = state.templates },
-                                        onOpenImport = { showImportSheet = true }
+                                        onOpenImport = { showImportSheet = true },
+                                        onOpenAiPrompt = { showAiPromptSheet = true }
                                     )
 
                                     CalarmTab.CALENDAR -> CalendarScreen(
@@ -920,7 +941,7 @@ private fun CalarmRootApp(
                 },
                 onCopyClipboard = { fmt, includeDefaults ->
                     val content = viewModel.exportTemplatesContent(toExport, fmt, includeDefaults)
-                    onCopyClipboard("Calarm Template (${fmt.name})", content)
+                    onCopyClipboard("Calarm Template (${fmt.name})", content, "Copied template to clipboard")
                 }
             )
         }
@@ -931,9 +952,27 @@ private fun CalarmRootApp(
                 onPickFile = {
                     openDocLauncher.launch(arrayOf("application/json", "application/xml", "text/xml", "text/plain", "*/*"))
                 },
+                onOpenAiPrompt = { showAiPromptSheet = true },
                 onParseRawText = { raw ->
                     viewModel.parseImportContent(raw)
                 }
+            )
+        }
+
+        if (showAiPromptSheet) {
+            AiTemplatePromptSheet(
+                onDismiss = { showAiPromptSheet = false },
+                onCopyPrompt = { fmt, prompt ->
+                    onCopyClipboard(
+                        "Calarm AI Prompt (${fmt.name})",
+                        prompt,
+                        "Copied AI prompt (${fmt.name}) — paste it into any AI"
+                    )
+                },
+                onSharePrompt = { fmt, prompt ->
+                    onSharePlainText("Send Calarm ${fmt.name} Prompt to AI", prompt)
+                },
+                onOpenImport = { showImportSheet = true }
             )
         }
 

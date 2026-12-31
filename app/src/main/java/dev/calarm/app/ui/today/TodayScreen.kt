@@ -205,12 +205,17 @@ fun TodayScreen(
 
     val upcomingToday = remember(state.todayInstances, state.now) {
         state.todayInstances.filter { inst ->
-            !inst.isCompleted && !inst.isSkipped && !inst.effectiveTime.isBefore(state.now)
+            inst.item.isEnabled && !inst.isCompleted && !inst.isSkipped && !inst.effectiveTime.isBefore(state.now)
         }
     }
     val heroInstance = upcomingToday.firstOrNull()
-    val laterTodayAll = remember(upcomingToday) {
-        if (upcomingToday.size > 1) upcomingToday.drop(1) else emptyList()
+    val laterTodayAll = remember(state.todayInstances, state.now, heroInstance) {
+        state.todayInstances.filter { inst ->
+            inst.instanceKey != heroInstance?.instanceKey &&
+                !inst.isCompleted &&
+                !inst.isSkipped &&
+                !inst.effectiveTime.isBefore(state.now)
+        }
     }
     val completedAndPast = remember(state.todayInstances, state.now) {
         state.todayInstances.filter { inst ->
@@ -699,7 +704,11 @@ private fun LazyListScope.todayLaterAndPastItems(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "LATER TODAY (${laterTodayAll.size})",
+                    text = if (laterTodayAll.all { !it.item.isEnabled }) {
+                        "TURNED OFF (${laterTodayAll.size})"
+                    } else {
+                        "LATER TODAY (${laterTodayAll.size})"
+                    },
                     style = MaterialTheme.typography.labelMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -804,7 +813,8 @@ private fun LazyListScope.todayLaterAndPastItems(
                 CompletedOrPastRow(
                     instance = instance,
                     formattedTime = state.formatTime(instance.effectiveTime),
-                    onRestore = { onRestoreInstance(instance) }
+                    onRestore = { onRestoreInstance(instance) },
+                    onToggleEnabled = { enabled -> onToggleItemEnabled(instance.item.id, enabled) }
                 )
             }
         }
@@ -1262,6 +1272,7 @@ private fun CompactLaterCard(
     val tier = instance.effectivePolicy.tier
     val tierColors = semanticColors.forTier(tier)
     val accent = Color(instance.template.accentColorArgb)
+    val isDisabled = !instance.item.isEnabled
 
     val preSummary = formatPreReminderSummary(
         leadMinutes = instance.effectivePolicy.preReminders.leadMinutes,
@@ -1278,10 +1289,15 @@ private fun CompactLaterCard(
     LiquidGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggleExpand),
+            .alpha(if (isDisabled) 0.56f else 1f)
+            .clickable(enabled = !isDisabled, onClick = onToggleExpand),
         shape = RoundedCornerShape(26.dp),
         role = GlassSurfaceRole.CARD,
-        accentRimColor = if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) tierColors.accent else null
+        accentRimColor = if (!isDisabled && (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH)) {
+            tierColors.accent
+        } else {
+            null
+        }
     ) {
         Row(
             modifier = Modifier
@@ -1318,7 +1334,7 @@ private fun CompactLaterCard(
                             )
                             PriorityBadge(tier = tier, compact = true)
                             Text(
-                                text = countdownLabel,
+                                text = if (isDisabled) "Off" else countdownLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1370,7 +1386,7 @@ private fun CompactLaterCard(
                 }
 
                 AnimatedVisibility(
-                    visible = expanded,
+                    visible = expanded && !isDisabled,
                     enter = if (reducedMotion) EnterTransition.None else expandVertically(
                         animationSpec = calarmDefaultSpatialSpec()
                     ) + fadeIn(calarmFastEffectsSpec()),
@@ -1441,14 +1457,17 @@ private fun CompactLaterCard(
 private fun CompletedOrPastRow(
     instance: ResolvedAlarmInstance,
     formattedTime: String,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
+    val tierColors = semanticColors.forTier(instance.effectivePolicy.tier)
+    val isDisabled = !instance.item.isEnabled
 
     LiquidGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(0.80f),
+            .alpha(if (isDisabled) 0.56f else 0.80f),
         shape = RoundedCornerShape(22.dp),
         role = GlassSurfaceRole.SUBTLE
     ) {
@@ -1481,16 +1500,26 @@ private fun CompletedOrPastRow(
                 )
                 Text(
                     text = when {
+                        isDisabled -> "Off · ${instance.template.name}"
                         instance.isCompleted -> "Completed · ${instance.template.name}"
                         instance.isSkipped -> "Skipped · ${instance.template.name}"
                         else -> "Past · ${instance.template.name}"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (instance.isCompleted) semanticColors.statusSuccess else semanticColors.inkMuted
+                    color = if (!isDisabled && instance.isCompleted) semanticColors.statusSuccess else semanticColors.inkMuted
                 )
             }
 
-            if (instance.isSkipped || instance.isCompleted || instance.isDelayed || instance.isSnoozed) {
+            if (isDisabled) {
+                Switch(
+                    checked = false,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = tierColors.onAccent,
+                        checkedTrackColor = tierColors.accent
+                    )
+                )
+            } else if (instance.isSkipped || instance.isCompleted || instance.isDelayed || instance.isSnoozed) {
                 ActionPillButton(
                     label = "Restore",
                     icon = Icons.Rounded.Restore,

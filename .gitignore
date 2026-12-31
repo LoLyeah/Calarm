@@ -25,3 +25,6 @@ out/
 release/
 *.jks
 *.keystore
+*.p12
+*.pk8
+keystore.properties

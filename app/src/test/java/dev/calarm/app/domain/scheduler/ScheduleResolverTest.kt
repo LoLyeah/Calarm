@@ -1,5 +1,6 @@
 package dev.calarm.app.domain.scheduler
 
+import dev.calarm.app.data.repository.CalarmRepository
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.EntryType
@@ -250,5 +251,62 @@ class ScheduleResolverTest {
             zoneId = zone
         )
         assertEquals("next2", next?.item?.id)
+    }
+
+    @Test
+    fun `disabled items remain visible when includeDisabled is true but are excluded from upcoming`() {
+        val date = LocalDate.of(2026, 12, 31)
+        val tpl = AlarmTemplate(
+            id = "tpl",
+            name = "Daily",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "i1", templateId = "tpl", title = "Disabled Wake", hour = 7, minute = 0, isEnabled = false),
+                TemplateItem(id = "i2", templateId = "tpl", title = "Enabled Reminder", hour = 8, minute = 0, isEnabled = true)
+            )
+        )
+
+        val visibleOnToday = ScheduleResolver.resolveForDate(
+            date = date,
+            templates = listOf(tpl),
+            overrides = emptyList(),
+            zoneId = zone,
+            includeDisabled = true
+        )
+        assertEquals(listOf("i1", "i2"), visibleOnToday.map { it.item.id })
+        assertFalse(visibleOnToday.first { it.item.id == "i1" }.item.isEnabled)
+
+        val enabledOnly = ScheduleResolver.resolveForDate(
+            date = date,
+            templates = listOf(tpl),
+            overrides = emptyList(),
+            zoneId = zone,
+            includeDisabled = false
+        )
+        assertEquals(listOf("i2"), enabledOnly.map { it.item.id })
+
+        val next = ScheduleResolver.findNextUpcoming(
+            now = LocalDateTime.of(2026, 12, 31, 6, 30),
+            templates = listOf(tpl),
+            overrides = emptyList(),
+            zoneId = zone
+        )
+        assertEquals("i2", next?.item?.id)
+    }
+
+    @Test
+    fun `starter templates are seeded inactive as examples`() {
+        val starters = CalarmRepository.createStarterTemplates()
+        assertTrue(starters.isNotEmpty())
+        assertTrue(starters.all { !it.isEnabled })
+        assertTrue(starters.all { it.items.isNotEmpty() })
+        assertTrue(
+            ScheduleResolver.resolveUpcoming(
+                now = LocalDateTime.of(2026, 12, 31, 6, 0),
+                templates = starters,
+                overrides = emptyList(),
+                zoneId = zone
+            ).isEmpty()
+        )
     }
 }

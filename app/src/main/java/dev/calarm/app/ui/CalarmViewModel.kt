@@ -210,7 +210,8 @@ class CalarmViewModel @Inject constructor(
             date = today,
             templates = core.templates,
             overrides = core.overrides,
-            prioritySettings = prioritySettings
+            prioritySettings = prioritySettings,
+            includeDisabled = true
         )
         val nextUpcoming = ScheduleResolver.findNextUpcoming(
             now = core.now,
@@ -224,7 +225,8 @@ class CalarmViewModel @Inject constructor(
             date = overlay.date,
             templates = core.templates,
             overrides = core.overrides,
-            prioritySettings = prioritySettings
+            prioritySettings = prioritySettings,
+            includeDisabled = true
         )
 
         val activeSafetyNets = core.safetyNets.filter { it.isActiveIncident }

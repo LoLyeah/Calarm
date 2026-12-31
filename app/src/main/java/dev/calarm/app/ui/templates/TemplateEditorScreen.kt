@@ -373,6 +373,9 @@ fun TemplateEditorScreen(
                         onAddAlarm = { openNewAlarm() },
                         onAddReminder = { openNewReminder() },
                         onEditItem = { editingItem = it },
+                        onToggleItemEnabled = { target, enabled ->
+                            items = items.map { if (it.id == target.id) it.copy(isEnabled = enabled) else it }
+                        },
                         onDeleteItem = { target -> items = items.filterNot { it.id == target.id } }
                     )
                 }
@@ -426,6 +429,9 @@ fun TemplateEditorScreen(
                         onAddAlarm = { openNewAlarm() },
                         onAddReminder = { openNewReminder() },
                         onEditItem = { editingItem = it },
+                        onToggleItemEnabled = { target, enabled ->
+                            items = items.map { if (it.id == target.id) it.copy(isEnabled = enabled) else it }
+                        },
                         onDeleteItem = { target -> items = items.filterNot { it.id == target.id } }
                     )
                 }
@@ -925,6 +931,7 @@ private fun LazyListScope.templateItemsSection(
     onAddAlarm: () -> Unit,
     onAddReminder: () -> Unit,
     onEditItem: (TemplateItem) -> Unit,
+    onToggleItemEnabled: (TemplateItem, Boolean) -> Unit,
     onDeleteItem: (TemplateItem) -> Unit
 ) {
     item(key = "items_header") {
@@ -1024,6 +1031,7 @@ private fun LazyListScope.templateItemsSection(
 
     items(sortedItems, key = { it.id }) { item ->
         val semanticColors = LocalCalarmColors.current
+        val tierColors = semanticColors.forTier(item.priorityTier)
         val resolvedPolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
         val preSummary = formatPreReminderSummary(
             leadMinutes = resolvedPolicy.preReminders.leadMinutes,
@@ -1033,11 +1041,12 @@ private fun LazyListScope.templateItemsSection(
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = if (item.isEnabled) 1f else 0.56f }
                 .clickable { onEditItem(item) },
             shape = RoundedCornerShape(24.dp),
             role = GlassSurfaceRole.CARD,
-            accentRimColor = if (item.priorityTier.rank >= PriorityTier.HIGH.rank) {
-                semanticColors.forTier(item.priorityTier).accent
+            accentRimColor = if (item.isEnabled && item.priorityTier.rank >= PriorityTier.HIGH.rank) {
+                tierColors.accent
             } else {
                 null
             }
@@ -1080,6 +1089,15 @@ private fun LazyListScope.templateItemsSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                Switch(
+                    checked = item.isEnabled,
+                    onCheckedChange = { enabled -> onToggleItemEnabled(item, enabled) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = tierColors.onAccent,
+                        checkedTrackColor = tierColors.accent
+                    )
+                )
 
                 IconButton(
                     onClick = { onDeleteItem(item) },

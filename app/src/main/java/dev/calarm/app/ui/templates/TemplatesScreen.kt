@@ -34,6 +34,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -96,6 +98,7 @@ fun TemplatesScreen(
     onExportTemplate: (AlarmTemplate) -> Unit,
     onExportAll: () -> Unit,
     onOpenImport: () -> Unit,
+    onOpenAiPrompt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val adaptive = LocalCalarmAdaptive.current
@@ -135,7 +138,8 @@ fun TemplatesScreen(
                         ConnectedTransferActionBar(
                             canExportAll = state.templates.isNotEmpty(),
                             onOpenImport = onOpenImport,
-                            onExportAll = onExportAll
+                            onExportAll = onExportAll,
+                            onOpenAiPrompt = onOpenAiPrompt
                         )
                     }
                     if (state.templates.isEmpty()) {
@@ -210,7 +214,8 @@ fun TemplatesScreen(
                     ConnectedTransferActionBar(
                         canExportAll = state.templates.isNotEmpty(),
                         onOpenImport = onOpenImport,
-                        onExportAll = onExportAll
+                        onExportAll = onExportAll,
+                        onOpenAiPrompt = onOpenAiPrompt
                     )
                 }
                 if (state.templates.isEmpty()) {
@@ -260,7 +265,8 @@ fun TemplatesScreen(
                         ConnectedTransferActionBar(
                             canExportAll = state.templates.isNotEmpty(),
                             onOpenImport = onOpenImport,
-                            onExportAll = onExportAll
+                            onExportAll = onExportAll,
+                            onOpenAiPrompt = onOpenAiPrompt
                         )
                     }
                     if (state.templates.isEmpty()) {
@@ -347,81 +353,133 @@ private fun TemplatesHeader(
 private fun ConnectedTransferActionBar(
     canExportAll: Boolean,
     onOpenImport: () -> Unit,
-    onExportAll: () -> Unit
+    onExportAll: () -> Unit,
+    onOpenAiPrompt: () -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
     val isLight = LocalIsLightTheme.current
     val adaptedPrimary = MaterialTheme.colorScheme.primary.adaptForTextOnSurface(isLight)
+    val adaptedSecondary = MaterialTheme.colorScheme.secondary.adaptForTextOnSurface(isLight)
     val adaptedSuccess = semanticColors.statusSuccess.adaptForTextOnSurface(isLight)
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .hazeGlassContainer(mergeDistance = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        LiquidGlassSurface(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .clickable(onClick = onOpenImport),
-            shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 10.dp, bottomEnd = 10.dp),
-            role = GlassSurfaceRole.CHROME,
-            clearGlass = true
+                .fillMaxWidth()
+                .hazeGlassContainer(mergeDistance = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
         ) {
-            Row(
+            LiquidGlassSurface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onOpenImport),
+                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 10.dp, bottomEnd = 10.dp),
+                role = GlassSurfaceRole.CHROME,
+                clearGlass = true
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.FileDownload,
-                    contentDescription = null,
-                    tint = adaptedPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Import JSON/XML",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileDownload,
+                        contentDescription = null,
+                        tint = adaptedPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Import JSON/XML",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            LiquidGlassSurface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = canExportAll, onClick = onExportAll),
+                shape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 24.dp, bottomEnd = 24.dp),
+                role = GlassSurfaceRole.CHROME,
+                clearGlass = true
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        tint = if (canExportAll) adaptedSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Export All",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = if (canExportAll) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
         LiquidGlassSurface(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(enabled = canExportAll, onClick = onExportAll),
-            shape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 24.dp, bottomEnd = 24.dp),
+                .clickable(onClick = onOpenAiPrompt),
+            shape = RoundedCornerShape(22.dp),
             role = GlassSurfaceRole.CHROME,
             clearGlass = true
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.FileUpload,
+                    imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
-                    tint = if (canExportAll) adaptedSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    tint = adaptedSecondary,
+                    modifier = Modifier.size(19.dp)
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Export All",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = if (canExportAll) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Template Prompt",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Copy a JSON/XML prompt for any AI, then paste here",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

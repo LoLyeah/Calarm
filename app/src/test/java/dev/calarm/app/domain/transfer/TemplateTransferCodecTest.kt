@@ -414,4 +414,112 @@ class TemplateTransferCodecTest {
             assertEquals(0.85f, importedLowDefault.vibrationProfile.tempoScale, 0.001f)
         }
     }
+
+    @Test
+    fun `ai response with prose and markdown json code fence parses cleanly`() {
+        val rawJson = TemplateTransferCodec.export(sampleTemplates(), TemplateTransferFormat.JSON)
+        val aiOutput = """
+            Sure! Here is your Calarm template pack:
+
+            ```json
+            $rawJson
+            ```
+
+            Let me know if you want to tweak any times!
+        """.trimIndent()
+
+        val parsed = TemplateTransferCodec.parse(aiOutput)
+        assertEquals(TemplateTransferFormat.JSON, parsed.format)
+        assertEquals(2, parsed.templates.size)
+        assertEquals("Exam & Study <Day>", parsed.templates[0].name)
+    }
+
+    @Test
+    fun `ai response with prose and markdown xml code fence parses cleanly`() {
+        val rawXml = TemplateTransferCodec.export(sampleTemplates(), TemplateTransferFormat.XML)
+        val aiOutput = """
+            Here is the XML template you asked for:
+
+            ```xml
+            $rawXml
+            ```
+
+            Just paste this into Calarm!
+        """.trimIndent()
+
+        val parsed = TemplateTransferCodec.parse(aiOutput)
+        assertEquals(TemplateTransferFormat.XML, parsed.format)
+        assertEquals(2, parsed.templates.size)
+        assertEquals("Workweek", parsed.templates[1].name)
+    }
+
+    @Test
+    fun `ai response with single json template object or bare array parses cleanly`() {
+        val singleTemplateJson = """
+            {
+              "name": "Morning Sprint",
+              "icon": "fitness",
+              "schedule": { "type": "DAILY", "intervalDays": 1 },
+              "items": [
+                {
+                  "title": "Run",
+                  "entryType": "ALARM",
+                  "time": "06:00",
+                  "priorityTier": "HIGH",
+                  "alertMode": "SOUND_AND_VIBRATE"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsedSingle = TemplateTransferCodec.parse(singleTemplateJson)
+        assertEquals(TemplateTransferFormat.JSON, parsedSingle.format)
+        assertEquals(1, parsedSingle.templates.size)
+        assertEquals("Morning Sprint", parsedSingle.templates[0].name)
+        assertEquals(PriorityTier.HIGH, parsedSingle.templates[0].items[0].priorityTier)
+
+        val arrayJson = """
+            [
+              {
+                "name": "Hydrate",
+                "isOverlay": true,
+                "schedule": { "type": "DAILY", "intervalDays": 1 },
+                "items": [
+                  {
+                    "title": "Water",
+                    "entryType": "REMINDER",
+                    "time": "10:00",
+                    "priorityTier": "LOW",
+                    "alertMode": "VIBRATE_ONLY"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val parsedArray = TemplateTransferCodec.parse(arrayJson)
+        assertEquals(1, parsedArray.templates.size)
+        assertTrue(parsedArray.templates[0].isOverlay)
+        assertEquals(PriorityTier.LOW, parsedArray.templates[0].items[0].priorityTier)
+    }
+
+    @Test
+    fun `ai response with bare xml template element without calarmExport wrapper parses cleanly`() {
+        val bareXml = """
+            Here you go:
+            <template name="Night Shift" icon="moon" accentColor="#8B6EFF">
+              <schedule type="WEEKLY" daysOfWeek="MON,TUE,WED" />
+              <item title="Prep" entryType="REMINDER" time="20:15" priorityTier="MEDIUM" alertMode="VIBRATE_ONLY" />
+            </template>
+            Hope that helps!
+        """.trimIndent()
+
+        val parsed = TemplateTransferCodec.parse(bareXml)
+        assertEquals(TemplateTransferFormat.XML, parsed.format)
+        assertEquals(1, parsed.templates.size)
+        assertEquals("Night Shift", parsed.templates[0].name)
+        assertEquals(20, parsed.templates[0].items[0].hour)
+        assertEquals(15, parsed.templates[0].items[0].minute)
+        assertEquals(PriorityTier.MEDIUM, parsed.templates[0].items[0].priorityTier)
+    }
 }
