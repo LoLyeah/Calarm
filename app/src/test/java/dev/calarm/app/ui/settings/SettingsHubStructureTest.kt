@@ -2,26 +2,105 @@ package dev.calarm.app.ui.settings
 
 import dev.calarm.app.domain.diagnostics.SystemHealthSnapshot
 import dev.calarm.app.domain.model.AlarmSoundTokens
+import dev.calarm.app.domain.model.PriorityTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsHubStructureTest {
 
     @Test
-    fun settingsGroupsCoverEveryCategoryExactlyOnce() {
-        val grouped = SETTINGS_GROUPS.flatMap { it.categories }
+    fun settingsHubUsesFourFocusedCategoriesCoveredBySearch() {
+        assertEquals(4, SettingsCategory.entries.size)
+        val catalog = buildSettingsSearchCatalog(enableSelfUpdate = true)
+        val coveredCategories = catalog.map { it.category }.toSet()
+        assertEquals(SettingsCategory.entries.toSet(), coveredCategories)
+        assertTrue(catalog.all { it.title.isNotBlank() && it.subtitle.isNotBlank() })
         assertEquals(
-            "Every SettingsCategory must appear in SETTINGS_GROUPS with no duplicates",
-            SettingsCategory.entries.size,
-            grouped.size
+            "Search entry IDs must be unique",
+            catalog.size,
+            catalog.map { it.id }.distinct().size
         )
+    }
+
+    @Test
+    fun searchCatalogHidesSelfUpdateEntryInPlayFlavor() {
+        val githubEntries = buildSettingsSearchCatalog(enableSelfUpdate = true)
+        val playEntries = buildSettingsSearchCatalog(enableSelfUpdate = false)
+
+        assertTrue(githubEntries.any { it.id == "app_updates" })
+        assertFalse(playEntries.any { it.id == "app_updates" })
+        assertTrue(searchSettingsEntries("github update", enableSelfUpdate = false).isEmpty())
+        assertTrue(searchSettingsEntries("update", enableSelfUpdate = true).any { it.id == "app_updates" })
+    }
+
+    @Test
+    fun searchMatchesSynonymsMultiWordQueriesAndDeepLinksCorrectly() {
+        assertTrue(searchSettingsEntries("   ").isEmpty())
+        assertTrue(searchSettingsEntries("zzzznotasetting").isEmpty())
+
+        val ringtoneHits = searchSettingsEntries("ringtone")
+        assertEquals("alarm_tones", ringtoneHits.first().id)
+        assertEquals(SettingsCategory.SOUND_AND_TIMING, ringtoneHits.first().category)
+
+        val dndHits = searchSettingsEntries("dnd")
+        assertEquals("dnd_volume_boost", dndHits.first().id)
+        assertEquals(SettingsCategory.ALERTS_AND_HAPTICS, dndHits.first().category)
+        assertEquals(PriorityTier.VERY_HIGH, dndHits.first().targetTier)
+        assertEquals(SettingsExpandSection.ANTI_IGNORE_ADVANCED, dndHits.first().expandSection)
+
+        val hapticHits = searchSettingsEntries("haptic rhythm")
+        assertEquals("vibration_studio", hapticHits.first().id)
+        assertEquals(SettingsExpandSection.VIBRATION_STUDIO, hapticHits.first().expandSection)
+
+        val amoledHits = searchSettingsEntries("amoled")
+        assertEquals("backdrop_theme", amoledHits.first().id)
+        assertEquals(SettingsCategory.APPEARANCE_AND_STATUS, amoledHits.first().category)
+
+        val islandHits = searchSettingsEntries("now bar", islandFeatureName = "Samsung Now Bar")
+        assertEquals("live_capsule", islandHits.first().id)
+        assertEquals("Samsung Now Bar", islandHits.first().title)
+        assertEquals(SettingsExpandSection.LIVE_CAPSULE, islandHits.first().expandSection)
+
+        val fadeHits = searchSettingsEntries("crescendo")
+        assertEquals("crescendo", fadeHits.first().id)
+        assertEquals(SettingsCategory.SOUND_AND_TIMING, fadeHits.first().category)
+        assertEquals(SettingsExpandSection.AUDIO_ADVANCED, fadeHits.first().expandSection)
+    }
+
+    @Test
+    fun attentionBannerOnlyAppearsWhenActionIsNeededAndRoutesAccurately() {
+        val pending = SystemHealthSnapshot()
+        assertNull(resolveAttentionBannerTarget(pending, isAlarmVolumeMuted = false))
+
+        val allHealthy = SystemHealthSnapshot(
+            overallPassedCount = 8,
+            overallApplicableCount = 8,
+            blockingCount = 0,
+            warningCount = 0,
+            evaluatedAtEpochMs = 1_700_000_000_000L
+        )
+        assertNull(resolveAttentionBannerTarget(allHealthy, isAlarmVolumeMuted = false))
+
+        val mutedOnly = allHealthy.copy(overallPassedCount = 7, warningCount = 1)
         assertEquals(
-            SettingsCategory.entries.toSet(),
-            grouped.toSet()
+            SettingsCategory.SOUND_AND_TIMING,
+            resolveAttentionBannerTarget(mutedOnly, isAlarmVolumeMuted = true)
         )
-        assertTrue(SETTINGS_GROUPS.all { it.label.isNotBlank() && it.categories.isNotEmpty() })
+
+        val blocking = allHealthy.copy(overallPassedCount = 6, blockingCount = 1, warningCount = 1)
+        assertEquals(
+            SettingsCategory.PERMISSIONS_AND_APP,
+            resolveAttentionBannerTarget(blocking, isAlarmVolumeMuted = true)
+        )
+
+        val warningOther = allHealthy.copy(overallPassedCount = 7, warningCount = 1)
+        assertEquals(
+            SettingsCategory.PERMISSIONS_AND_APP,
+            resolveAttentionBannerTarget(warningOther, isAlarmVolumeMuted = false)
+        )
     }
 
     @Test
