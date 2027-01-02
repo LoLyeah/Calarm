@@ -39,6 +39,26 @@ interface CalarmDao {
     @Query("UPDATE alarm_templates SET isEnabled = :enabled, updatedAtEpochMs = :updatedAt WHERE id = :id")
     suspend fun setTemplateEnabled(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE alarm_templates SET priority = :priority, updatedAtEpochMs = :updatedAt WHERE id = :id")
+    suspend fun updateTemplatePriority(id: String, priority: Int, updatedAt: Long = System.currentTimeMillis())
+
+    @Transaction
+    suspend fun updateTemplatePriorities(
+        orderedIds: List<String>,
+        updatedAt: Long = System.currentTimeMillis()
+    ) {
+        val total = orderedIds.size
+        orderedIds.forEachIndexed { index, id ->
+            updateTemplatePriority(id = id, priority = total - index, updatedAt = updatedAt)
+        }
+    }
+
+    @Query("SELECT * FROM template_items WHERE id = :itemId")
+    suspend fun getItemById(itemId: String): TemplateItemEntity?
+
+    @Query("SELECT * FROM template_items")
+    suspend fun getAllItems(): List<TemplateItemEntity>
+
     @Upsert
     suspend fun upsertItem(item: TemplateItemEntity)
 
@@ -85,6 +105,37 @@ interface CalarmDao {
         }
     }
 
+    @Query("SELECT * FROM priority_profiles ORDER BY sortOrder ASC, createdAtEpochMs ASC")
+    fun observeAllPriorityProfiles(): Flow<List<PriorityProfileEntity>>
+
+    @Query("SELECT * FROM priority_profiles ORDER BY sortOrder ASC, createdAtEpochMs ASC")
+    suspend fun getAllPriorityProfiles(): List<PriorityProfileEntity>
+
+    @Query("SELECT * FROM priority_profiles WHERE id = :id")
+    suspend fun getPriorityProfileById(id: String): PriorityProfileEntity?
+
+    @Upsert
+    suspend fun upsertPriorityProfile(entity: PriorityProfileEntity)
+
+    @Upsert
+    suspend fun upsertPriorityProfiles(entities: List<PriorityProfileEntity>)
+
+    @Query("DELETE FROM priority_profiles WHERE id = :id")
+    suspend fun deletePriorityProfile(id: String)
+
+    @Query("UPDATE priority_profiles SET sortOrder = :sortOrder, updatedAtEpochMs = :updatedAt WHERE id = :id")
+    suspend fun updatePriorityProfileSortOrder(id: String, sortOrder: Int, updatedAt: Long = System.currentTimeMillis())
+
+    @Transaction
+    suspend fun updatePriorityProfileOrder(
+        orderedIds: List<String>,
+        updatedAt: Long = System.currentTimeMillis()
+    ) {
+        orderedIds.forEachIndexed { index, id ->
+            updatePriorityProfileSortOrder(id = id, sortOrder = index, updatedAt = updatedAt)
+        }
+    }
+
     @Query("SELECT * FROM instance_overrides")
     fun observeAllOverrides(): Flow<List<InstanceOverrideEntity>>
 
@@ -100,6 +151,9 @@ interface CalarmDao {
     @Query("DELETE FROM instance_overrides WHERE templateItemId = :itemId AND targetDateIso = :dateIso")
     suspend fun deleteOverride(itemId: String, dateIso: String)
 
+    @Query("DELETE FROM instance_overrides WHERE templateItemId IN (:itemIds) AND targetDateIso >= :fromDateIso")
+    suspend fun deleteOverridesForItemsFromDate(itemIds: List<String>, fromDateIso: String)
+
     @Query("DELETE FROM instance_overrides WHERE targetDateIso < :cutoffIso")
     suspend fun purgeOldOverrides(cutoffIso: String)
 
@@ -109,6 +163,9 @@ interface CalarmDao {
     @Query("SELECT * FROM active_safety_nets ORDER BY lastTriggeredEpochMs DESC")
     suspend fun getAllSafetyNets(): List<SafetyNetEntity>
 
+    @Query("SELECT * FROM active_safety_nets WHERE templateItemId IN (:itemIds)")
+    suspend fun getSafetyNetsForItems(itemIds: List<String>): List<SafetyNetEntity>
+
     @Query("SELECT * FROM active_safety_nets WHERE instanceKey = :instanceKey")
     suspend fun getSafetyNetByKey(instanceKey: String): SafetyNetEntity?
 
@@ -117,6 +174,9 @@ interface CalarmDao {
 
     @Query("DELETE FROM active_safety_nets WHERE instanceKey = :instanceKey")
     suspend fun deleteSafetyNet(instanceKey: String)
+
+    @Query("DELETE FROM active_safety_nets WHERE templateItemId IN (:itemIds)")
+    suspend fun deleteSafetyNetsForItems(itemIds: List<String>)
 
     @Query("DELETE FROM active_safety_nets WHERE scheduledDateIso < :cutoffIso")
     suspend fun purgeOldSafetyNets(cutoffIso: String)

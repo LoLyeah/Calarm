@@ -326,7 +326,6 @@ class ScheduleResolverTest {
             )
         )
 
-        // Delay today's 23:30 by +60m -> tomorrow 00:30, so tomorrow's 00:15 must win!
         val midnightDelay = InstanceOverride(
             id = "late_$today",
             templateItemId = "late",
@@ -342,7 +341,6 @@ class ScheduleResolverTest {
         assertEquals(expectedMidnight?.instanceKey, actualMidnight?.instanceKey)
         assertEquals("early_$tomorrow", actualMidnight?.instanceKey)
 
-        // Override on dayAfter pulled forward to today 23:45 must still win over tomorrow 00:15!
         val pulledForward = InstanceOverride(
             id = "early_$dayAfter",
             templateItemId = "early",
@@ -356,5 +354,40 @@ class ScheduleResolverTest {
         val actualPulled = ScheduleResolver.findNextUpcoming(now, listOf(tpl), listOf(midnightDelay, pulledForward), 7, zone)
         assertEquals(expectedPulled?.instanceKey, actualPulled?.instanceKey)
         assertEquals("early_$dayAfter", actualPulled?.instanceKey)
+    }
+
+    @Test
+    fun `resolveEffectiveOnDate merges midnight-carryover delayed instance onto next day timeline`() {
+        val jan1 = LocalDate.of(2027, 1, 1)
+        val jan2 = LocalDate.of(2027, 1, 2)
+        val tpl = AlarmTemplate(
+            id = "tpl_night",
+            name = "Night Routine",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "late_meds", templateId = "tpl_night", title = "Night Meds", hour = 23, minute = 55, priorityTier = PriorityTier.VERY_HIGH),
+                TemplateItem(id = "morning", templateId = "tpl_night", title = "Morning", hour = 7, minute = 0, priorityTier = PriorityTier.HIGH)
+            )
+        )
+        val delayedIntoJan2 = InstanceOverride(
+            id = "late_meds_$jan1",
+            templateItemId = "late_meds",
+            targetDate = jan1,
+            overrideType = OverrideType.DELAYED,
+            delayMinutes = 30,
+            adjustedTriggerEpochMs = LocalDateTime.of(jan2, java.time.LocalTime.of(0, 25))
+                .atZone(zone).toInstant().toEpochMilli()
+        )
+
+        val jan2Effective = ScheduleResolver.resolveEffectiveOnDate(
+            date = jan2,
+            templates = listOf(tpl),
+            overrides = listOf(delayedIntoJan2),
+            zoneId = zone
+        )
+
+        assertTrue(jan2Effective.any { it.instanceKey == "late_meds_$jan1" && it.item.title == "Night Meds" })
+        assertEquals("late_meds_$jan1", jan2Effective.first().instanceKey)
+        assertEquals(LocalDateTime.of(jan2, java.time.LocalTime.of(0, 25)), jan2Effective.first().effectiveTime)
     }
 }

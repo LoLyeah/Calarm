@@ -31,6 +31,7 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
 android {
     namespace = "dev.calarm.app"
     compileSdk = 37
+    compileSdkMinor = 0
 
     defaultConfig {
         applicationId = "dev.calarm.app"
@@ -163,4 +164,5 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.sqlite.jdbc)
 }

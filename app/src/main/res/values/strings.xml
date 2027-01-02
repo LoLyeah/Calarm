@@ -19,4 +19,6 @@
     <string name="channel_pre_reminders_desc">Advance heads-up notifications before scheduled alerts</string>
     <string name="channel_live_capsule_name">Live Island &amp; Status Capsule</string>
     <string name="channel_live_capsule_desc">Promoted live countdown for Origin Island, Now Bar, Hyper Island, Live Alerts, and Android 16 Live Updates</string>
+    <string name="channel_fallback_audible_name">Emergency Alarm Fallback</string>
+    <string name="channel_fallback_audible_desc">Audible fallback alert when foreground alarm service is restricted</string>
 </resources>

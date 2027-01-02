@@ -1,14 +1,17 @@
 package dev.calarm.app.domain.policy
 
+import dev.calarm.app.domain.model.AlarmSoundTokens
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 
 object EffectiveAlertPolicyResolver {
@@ -19,10 +22,18 @@ object EffectiveAlertPolicyResolver {
 
     fun resolve(
         item: TemplateItem,
-        settings: PrioritySettings = PrioritySettings()
+        settings: PrioritySettings = PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): EffectiveAlertPolicy {
-        val tier = item.priorityTier
-        val profile = settings.profileFor(tier)
+        val linkedProfile = item.priorityProfileId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { priorityProfilesById[it] }
+        val tier = linkedProfile?.baseTier ?: item.priorityTier
+        val builtInFallback = priorityProfilesById[PriorityProfile.builtInIdFor(tier)]
+        val effectiveGroup = linkedProfile ?: builtInFallback
+        val profile = linkedProfile?.config?.copy(tier = tier)
+            ?: builtInFallback?.config?.copy(tier = tier)
+            ?: settings.profileFor(tier)
         val overrides: ItemPriorityOverrides? = if (item.useGlobalTierDefaults) null else item.overrides
 
         val rawPreReminders = overrides?.preReminders ?: profile.preReminders
@@ -32,15 +43,31 @@ object EffectiveAlertPolicyResolver {
         val snoozeMin = (overrides?.snoozeDurationMin ?: profile.snoozeDurationMin).coerceIn(1, 60)
         val maxSnooze = (overrides?.maxSnoozeCount ?: profile.maxSnoozeCount).coerceIn(0, 10)
 
-        val resolvedRingtoneUri = overrides?.ringtoneUri?.takeIf { it.isNotBlank() }
-            ?: item.ringtoneUri?.takeIf { it.isNotBlank() }
-            ?: profile.ringtoneUri?.takeIf { it.isNotBlank() }
-        val resolvedRingtoneTitle = when {
-            overrides?.ringtoneUri?.isNotBlank() == true -> overrides.ringtoneTitle?.takeIf { it.isNotBlank() }
-            item.ringtoneUri?.isNotBlank() == true -> item.ringtoneTitle?.takeIf { it.isNotBlank() }
-            profile.ringtoneUri?.isNotBlank() == true -> profile.ringtoneTitle?.takeIf { it.isNotBlank() }
-            else -> null
+        val resolvedRingtoneUri = if (item.useGlobalTierDefaults) {
+            profile.ringtoneUri?.takeIf { it.isNotBlank() }
+        } else {
+            overrides?.ringtoneUri?.takeIf { it.isNotBlank() }
+                ?: item.ringtoneUri?.takeIf { it.isNotBlank() }
+                ?: profile.ringtoneUri?.takeIf { it.isNotBlank() }
         }
+        val resolvedRingtoneTitle = if (item.useGlobalTierDefaults) {
+            if (profile.ringtoneUri?.isNotBlank() == true) {
+                profile.ringtoneTitle?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } else {
+            when {
+                overrides?.ringtoneUri?.isNotBlank() == true -> overrides.ringtoneTitle?.takeIf { it.isNotBlank() }
+                item.ringtoneUri?.isNotBlank() == true -> item.ringtoneTitle?.takeIf { it.isNotBlank() }
+                profile.ringtoneUri?.isNotBlank() == true -> profile.ringtoneTitle?.takeIf { it.isNotBlank() }
+                else -> null
+            }
+        }
+
+        val resolvedProfileId = effectiveGroup?.id ?: PriorityProfile.builtInIdFor(tier)
+        val resolvedProfileName = effectiveGroup?.name ?: tier.displayName
+        val resolvedProfileAccent = linkedProfile?.accentColorArgb ?: effectiveGroup?.accentColorArgb
 
         return when (tier) {
             PriorityTier.LOW -> {
@@ -68,7 +95,10 @@ object EffectiveAlertPolicyResolver {
                     preReminders = preReminders,
                     veryHighConfig = null,
                     safetyNetEnabled = false,
-                    ringCycleTimeoutMinutes = 0
+                    ringCycleTimeoutMinutes = 0,
+                    priorityProfileId = resolvedProfileId,
+                    priorityProfileName = resolvedProfileName,
+                    priorityProfileAccentArgb = resolvedProfileAccent
                 )
             }
 
@@ -97,7 +127,10 @@ object EffectiveAlertPolicyResolver {
                     preReminders = preReminders,
                     veryHighConfig = null,
                     safetyNetEnabled = false,
-                    ringCycleTimeoutMinutes = 15
+                    ringCycleTimeoutMinutes = 15,
+                    priorityProfileId = resolvedProfileId,
+                    priorityProfileName = resolvedProfileName,
+                    priorityProfileAccentArgb = resolvedProfileAccent
                 )
             }
 
@@ -132,7 +165,10 @@ object EffectiveAlertPolicyResolver {
                     preReminders = preReminders,
                     veryHighConfig = null,
                     safetyNetEnabled = false,
-                    ringCycleTimeoutMinutes = 15
+                    ringCycleTimeoutMinutes = 15,
+                    priorityProfileId = resolvedProfileId,
+                    priorityProfileName = resolvedProfileName,
+                    priorityProfileAccentArgb = resolvedProfileAccent
                 )
             }
 
@@ -164,10 +200,144 @@ object EffectiveAlertPolicyResolver {
                     preReminders = preReminders,
                     veryHighConfig = vhConfig,
                     safetyNetEnabled = vhConfig.safetyNetEnabled,
-                    ringCycleTimeoutMinutes = vhConfig.ringCycleTimeoutMinutes
+                    ringCycleTimeoutMinutes = vhConfig.ringCycleTimeoutMinutes,
+                    priorityProfileId = resolvedProfileId,
+                    priorityProfileName = resolvedProfileName,
+                    priorityProfileAccentArgb = resolvedProfileAccent
                 )
             }
         }
+    }
+
+    fun materializeOverrides(
+        sourceProfile: TierDefaultProfile,
+        existingOverrides: ItemPriorityOverrides?,
+        useExistingOverrides: Boolean,
+        itemLegacyRingtoneUri: String? = null,
+        itemLegacyRingtoneTitle: String? = null
+    ): ItemPriorityOverrides {
+        val activeOverrides = if (useExistingOverrides) existingOverrides else null
+        val tier = sourceProfile.tier
+        val allowLive = tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH
+        val preReminders = sanitizePreReminders(
+            config = activeOverrides?.preReminders ?: sourceProfile.preReminders,
+            allowLiveCountdown = allowLive
+        )
+        val alertMode = when (tier) {
+            PriorityTier.LOW, PriorityTier.MEDIUM -> AlertMode.VIBRATE_ONLY
+            PriorityTier.HIGH -> activeOverrides?.alertMode ?: sourceProfile.alertMode
+            PriorityTier.VERY_HIGH -> AlertMode.SOUND_AND_VIBRATE
+        }
+        val playsAudio = tier == PriorityTier.VERY_HIGH ||
+            (tier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY)
+        val rawRingtoneUri = if (useExistingOverrides) {
+            activeOverrides?.ringtoneUri?.takeIf { it.isNotBlank() }
+                ?: itemLegacyRingtoneUri?.takeIf { it.isNotBlank() }
+                ?: sourceProfile.ringtoneUri?.takeIf { it.isNotBlank() }
+        } else {
+            sourceProfile.ringtoneUri?.takeIf { it.isNotBlank() }
+        }
+        val rawRingtoneTitle = if (useExistingOverrides) {
+            when {
+                activeOverrides?.ringtoneUri?.isNotBlank() == true ->
+                    activeOverrides.ringtoneTitle?.takeIf { it.isNotBlank() }
+                itemLegacyRingtoneUri?.isNotBlank() == true ->
+                    itemLegacyRingtoneTitle?.takeIf { it.isNotBlank() }
+                sourceProfile.ringtoneUri?.isNotBlank() == true ->
+                    sourceProfile.ringtoneTitle?.takeIf { it.isNotBlank() }
+                else -> null
+            }
+        } else {
+            if (sourceProfile.ringtoneUri?.isNotBlank() == true) {
+                sourceProfile.ringtoneTitle?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+        val snapshotRingtoneUri = if (playsAudio) {
+            rawRingtoneUri ?: AlarmSoundTokens.SYSTEM_DEFAULT_URI
+        } else {
+            null
+        }
+        val snapshotRingtoneTitle = if (playsAudio) {
+            rawRingtoneTitle ?: AlarmSoundTokens.SYSTEM_DEFAULT_TITLE
+        } else {
+            null
+        }
+        return ItemPriorityOverrides(
+            preReminders = preReminders,
+            alertMode = alertMode,
+            vibrationPattern = activeOverrides?.vibrationPattern ?: sourceProfile.vibrationPattern,
+            vibrationProfile = (activeOverrides?.vibrationProfile ?: sourceProfile.vibrationProfile).sanitized(),
+            ringtoneUri = snapshotRingtoneUri,
+            ringtoneTitle = snapshotRingtoneTitle,
+            crescendoEnabled = activeOverrides?.crescendoEnabled ?: sourceProfile.crescendoEnabled,
+            allowSnooze = activeOverrides?.allowSnooze ?: sourceProfile.allowSnooze,
+            snoozeDurationMin = (activeOverrides?.snoozeDurationMin ?: sourceProfile.snoozeDurationMin).coerceIn(1, 60),
+            maxSnoozeCount = (activeOverrides?.maxSnoozeCount ?: sourceProfile.maxSnoozeCount).coerceIn(0, 10),
+            highDismissChallenge = activeOverrides?.highDismissChallenge ?: sourceProfile.highDismissChallenge,
+            veryHighConfig = if (tier == PriorityTier.VERY_HIGH) {
+                sanitizeVeryHighConfig(activeOverrides?.veryHighConfig ?: sourceProfile.veryHighConfig)
+            } else {
+                null
+            }
+        )
+    }
+
+    fun mergeOverridesIntoProfile(
+        baseTier: PriorityTier,
+        baseProfile: TierDefaultProfile,
+        overrides: ItemPriorityOverrides
+    ): TierDefaultProfile {
+        val allowLive = baseTier == PriorityTier.HIGH || baseTier == PriorityTier.VERY_HIGH
+        val preReminders = sanitizePreReminders(
+            config = overrides.preReminders ?: baseProfile.preReminders,
+            allowLiveCountdown = allowLive
+        )
+        val alertMode = when (baseTier) {
+            PriorityTier.LOW, PriorityTier.MEDIUM -> AlertMode.VIBRATE_ONLY
+            PriorityTier.HIGH -> overrides.alertMode ?: baseProfile.alertMode
+            PriorityTier.VERY_HIGH -> AlertMode.SOUND_AND_VIBRATE
+        }
+        val playsAudio = baseTier == PriorityTier.VERY_HIGH ||
+            (baseTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY)
+        val mergedRingtoneUri = if (playsAudio) {
+            overrides.ringtoneUri?.takeIf { it.isNotBlank() }
+                ?: baseProfile.ringtoneUri?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val mergedRingtoneTitle = if (playsAudio && mergedRingtoneUri != null) {
+            when {
+                overrides.ringtoneUri?.isNotBlank() == true -> overrides.ringtoneTitle?.takeIf { it.isNotBlank() }
+                else -> baseProfile.ringtoneTitle?.takeIf { it.isNotBlank() }
+            }
+        } else {
+            null
+        }
+        return TierDefaultProfile(
+            tier = baseTier,
+            preReminders = preReminders,
+            alertMode = alertMode,
+            vibrationPattern = overrides.vibrationPattern ?: baseProfile.vibrationPattern,
+            vibrationProfile = (overrides.vibrationProfile ?: baseProfile.vibrationProfile).sanitized(),
+            ringtoneUri = mergedRingtoneUri,
+            ringtoneTitle = mergedRingtoneTitle,
+            crescendoEnabled = when (baseTier) {
+                PriorityTier.HIGH -> (overrides.crescendoEnabled ?: baseProfile.crescendoEnabled) && playsAudio
+                PriorityTier.VERY_HIGH -> true
+                else -> false
+            },
+            allowSnooze = overrides.allowSnooze ?: baseProfile.allowSnooze,
+            snoozeDurationMin = (overrides.snoozeDurationMin ?: baseProfile.snoozeDurationMin).coerceIn(1, 60),
+            maxSnoozeCount = (overrides.maxSnoozeCount ?: baseProfile.maxSnoozeCount).coerceIn(0, 10),
+            highDismissChallenge = when (baseTier) {
+                PriorityTier.HIGH -> overrides.highDismissChallenge ?: baseProfile.highDismissChallenge
+                PriorityTier.VERY_HIGH -> DismissChallenge.SLIDE
+                else -> DismissChallenge.NONE
+            },
+            veryHighConfig = sanitizeVeryHighConfig(overrides.veryHighConfig ?: baseProfile.veryHighConfig)
+        )
     }
 
     fun sanitizePreReminders(
@@ -216,12 +386,14 @@ object EffectiveAlertPolicyResolver {
 
     fun syncLegacyFields(
         item: TemplateItem,
-        settings: PrioritySettings = PrioritySettings()
+        settings: PrioritySettings = PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): TemplateItem {
-        val policy = resolve(item, settings)
+        val policy = resolve(item, settings, priorityProfilesById)
         val legacyEntryType = if (policy.tier == PriorityTier.LOW) EntryType.REMINDER else EntryType.ALARM
         val legacyPreNotify = policy.preReminders.leadMinutes.firstOrNull() ?: 0
         return item.copy(
+            priorityTier = policy.tier,
             entryType = legacyEntryType,
             alertMode = policy.alertMode,
             vibrationPattern = policy.vibrationPattern,

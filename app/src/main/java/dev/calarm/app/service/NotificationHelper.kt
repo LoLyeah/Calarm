@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.MainActivity
@@ -27,6 +29,8 @@ class NotificationHelper @Inject constructor(
         const val CHANNEL_TIER_HIGH = ReliabilityDiagnosticsPolicy.CHANNEL_TIER_HIGH
         const val CHANNEL_TIER_VERY_HIGH = ReliabilityDiagnosticsPolicy.CHANNEL_TIER_VERY_HIGH
         const val CHANNEL_PRE_REMINDERS = ReliabilityDiagnosticsPolicy.CHANNEL_PRE_REMINDERS
+        const val CHANNEL_FALLBACK_AUDIBLE = "calarm_fallback_audible"
+        const val EXTRA_FROM_FALLBACK_NOTIFICATION = "calarm_from_fallback_notification"
 
         const val CHANNEL_ALARMS = CHANNEL_TIER_HIGH
         const val CHANNEL_REMINDERS = CHANNEL_TIER_LOW
@@ -112,9 +116,38 @@ class NotificationHelper @Inject constructor(
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
+        val fallbackAlarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val fallbackAudioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val fallbackAudibleChannel = NotificationChannel(
+            CHANNEL_FALLBACK_AUDIBLE,
+            context.getString(R.string.channel_fallback_audible_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.channel_fallback_audible_desc)
+            setSound(fallbackAlarmSound, fallbackAudioAttrs)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 400L, 250L, 400L, 250L, 600L)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            if (dndAccessGranted) {
+                setBypassDnd(true)
+            }
+        }
+
         runCatching {
             manager.createNotificationChannels(
-                listOf(lowChannel, mediumChannel, highChannel, veryHighChannel, preReminderChannel)
+                listOf(
+                    lowChannel,
+                    mediumChannel,
+                    highChannel,
+                    veryHighChannel,
+                    preReminderChannel,
+                    fallbackAudibleChannel
+                )
             )
         }
     }
@@ -133,10 +166,16 @@ class NotificationHelper @Inject constructor(
 
     fun buildRingingNotification(
         payload: AlarmTriggerPayload,
-        activeState: ActiveAlertState? = null
+        activeState: ActiveAlertState? = null,
+        channelOverride: String? = null,
+        fromFallback: Boolean = false
     ): Notification {
         val policy = payload.resolvedPolicy
-        val fullScreenPending = buildRingingActivityPendingIntent(payload)
+        val fullScreenPending = buildRingingActivityPendingIntent(
+            payload = payload,
+            salt = if (fromFallback) 17 else 0,
+            fromFallback = fromFallback
+        )
 
         val snoozePending = actionBroadcast(
             action = AlarmReceiver.ACTION_SNOOZE,
@@ -148,7 +187,7 @@ class NotificationHelper @Inject constructor(
         val subtitle = buildString {
             append(payload.templateName.ifBlank { "Calarm" })
             append(" • ")
-            append(policy.tier.displayName)
+            append(policy.priorityProfileName?.takeIf { it.isNotBlank() } ?: policy.tier.displayName)
             if (policy.tier == PriorityTier.MEDIUM) {
                 append(" • Persistent Vibration")
             } else if (payload.isSafetyNetRetrigger) {
@@ -157,13 +196,16 @@ class NotificationHelper @Inject constructor(
             if (activeState != null && activeState.escalationStage > 0) {
                 append(" • Stage ${activeState.escalationStage + 1}")
             }
+            if (activeState != null && activeState.queuedAlertCount > 0) {
+                append(" • +${activeState.queuedAlertCount} queued")
+            }
             if (payload.note.isNotBlank()) {
                 append(" • ")
                 append(payload.note)
             }
         }
 
-        val builder = NotificationCompat.Builder(context, channelIdFor(policy.tier))
+        val builder = NotificationCompat.Builder(context, channelOverride ?: channelIdFor(policy.tier))
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(payload.title)
             .setContentText(subtitle)
@@ -242,7 +284,11 @@ class NotificationHelper @Inject constructor(
 
     fun postFallbackRingingNotification(payload: AlarmTriggerPayload) {
         ensureChannels()
-        val notification = buildRingingNotification(payload)
+        val notification = buildRingingNotification(
+            payload = payload,
+            channelOverride = CHANNEL_FALLBACK_AUDIBLE,
+            fromFallback = true
+        )
         manager.notify(payload.requestCode, notification)
     }
 
@@ -309,7 +355,8 @@ class NotificationHelper @Inject constructor(
         val skip = actionBroadcast(AlarmReceiver.ACTION_SKIP, payload, salt = 33)
 
         val leadLabel = if (leadMinutes > 0) "In ${leadMinutes}m" else "Upcoming"
-        val tierLabel = payload.priorityTier.displayName
+        val tierLabel = payload.priorityProfileName?.takeIf { it.isNotBlank() }
+            ?: payload.priorityTier.displayName
         val notification = NotificationCompat.Builder(context, CHANNEL_PRE_REMINDERS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("$leadLabel ($tierLabel): ${payload.title}")
@@ -385,13 +432,18 @@ class NotificationHelper @Inject constructor(
         manager.notify(missedCriticalNotificationId(payload.instanceKey), notification)
     }
 
-    fun postSecondaryQueuedAlertNotification(payload: AlarmTriggerPayload) {
+    fun postSecondaryQueuedAlertNotification(
+        payload: AlarmTriggerPayload,
+        queuePosition: Int = 1
+    ) {
         ensureChannels()
         val openVerifyPending = buildRingingActivityPendingIntent(payload, salt = 51)
+        val groupLabel = payload.priorityProfileName?.takeIf { it.isNotBlank() }
+            ?: payload.priorityTier.displayName
         val notification = NotificationCompat.Builder(context, channelIdFor(payload.priorityTier))
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("${payload.priorityTier.displayName} Alert: ${payload.title}")
-            .setContentText("${payload.templateName.ifBlank { "Calarm" }} • Triggered during a higher-priority alert")
+            .setContentTitle("$groupLabel Alert Queued: ${payload.title}")
+            .setContentText("${payload.templateName.ifBlank { "Calarm" }} • Queued #$queuePosition — rings automatically next")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -400,6 +452,10 @@ class NotificationHelper @Inject constructor(
             .build()
 
         manager.notify(secondaryAlertNotificationId(payload.instanceKey), notification)
+    }
+
+    fun cancelSecondaryQueuedAlertNotification(instanceKey: String) {
+        manager.cancel(secondaryAlertNotificationId(instanceKey))
     }
 
     fun cancelSafetyNetPendingNotification(instanceKey: String) {
@@ -425,13 +481,17 @@ class NotificationHelper @Inject constructor(
 
     private fun buildRingingActivityPendingIntent(
         payload: AlarmTriggerPayload,
-        salt: Int = 0
+        salt: Int = 0,
+        fromFallback: Boolean = false
     ): PendingIntent {
         val intent = Intent(context, AlarmRingingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_NO_USER_ACTION or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
             payload.writeToIntent(this)
+            if (fromFallback) {
+                putExtra(EXTRA_FROM_FALLBACK_NOTIFICATION, true)
+            }
         }
         return PendingIntent.getActivity(
             context,

@@ -103,6 +103,18 @@ data class SystemHealthSnapshot(
         checks.firstOrNull { it.id == id }
 }
 
+object NotificationPermissionRouter {
+    fun shouldLaunchRuntimePrompt(
+        sdkInt: Int,
+        permissionGranted: Boolean,
+        shouldShowRationale: Boolean,
+        hasRequestedBefore: Boolean
+    ): Boolean {
+        if (sdkInt < 33 || permissionGranted) return false
+        return !hasRequestedBefore || shouldShowRationale
+    }
+}
+
 object ReliabilityDiagnosticsPolicy {
 
     const val CHANNEL_TIER_LOW = "calarm_tier_low_v2"

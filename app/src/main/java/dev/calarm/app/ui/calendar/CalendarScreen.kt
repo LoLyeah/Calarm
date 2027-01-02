@@ -394,30 +394,22 @@ private fun CalendarMonthGridCard(
                     cells.chunked(7)
                 }
 
-                val monthDotColors = remember(targetMonth, state.templates, semanticColors) {
-                    val totalDays = targetMonth.lengthOfMonth()
-                    buildMap(totalDays) {
-                        for (d in 1..totalDays) {
-                            val date = targetMonth.atDay(d)
-                            val activeOnDay = ScheduleResolver.templatesActiveOn(date, state.templates)
-                            if (activeOnDay.isNotEmpty()) {
-                                val topTiers = activeOnDay
-                                    .asSequence()
-                                    .flatMap { it.items.asSequence() }
-                                    .filter { it.isEnabled }
-                                    .map { it.priorityTier }
-                                    .distinct()
-                                    .sortedByDescending { it.rank }
-                                    .take(3)
-                                    .toList()
-                                put(
-                                    date,
-                                    if (topTiers.isNotEmpty()) {
-                                        topTiers.map { tier -> semanticColors.forTier(tier).accent }
-                                    } else {
-                                        activeOnDay.take(3).map { tpl -> Color(tpl.accentColorArgb) }
-                                    }
-                                )
+                val monthDotColors = remember(targetMonth, state.selectedCalendarMonth, state.calendarMonthDotMap, state.templates, state.priorityProfiles, semanticColors) {
+                    val dotMap = if (targetMonth == state.selectedCalendarMonth) {
+                        state.calendarMonthDotMap
+                    } else {
+                        ScheduleResolver.buildMonthDotMap(
+                            month = targetMonth,
+                            templates = state.templates,
+                            priorityProfilesById = state.priorityProfiles.associateBy { it.id }
+                        )
+                    }
+                    dotMap.mapValues { (_, dots) ->
+                        dots.map { dot ->
+                            when {
+                                dot.profileAccentColorArgb != null -> Color(dot.profileAccentColorArgb)
+                                dot.tier != null -> semanticColors.forTier(dot.tier).accent
+                                else -> Color(dot.fallbackColorArgb)
                             }
                         }
                     }

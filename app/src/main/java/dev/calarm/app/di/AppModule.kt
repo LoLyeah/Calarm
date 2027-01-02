@@ -2,6 +2,8 @@ package dev.calarm.app.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -24,7 +26,18 @@ object AppModule {
             CalarmDatabase::class.java,
             "calarm.db"
         )
-            .addMigrations(CalarmMigrations.MIGRATION_1_2)
+            .addMigrations(
+                CalarmMigrations.MIGRATION_1_2,
+                CalarmMigrations.MIGRATION_2_3
+            )
+            .addCallback(
+                object : RoomDatabase.Callback() {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        super.onCreate(db)
+                        CalarmMigrations.seedBuiltInPriorityProfiles(db)
+                    }
+                }
+            )
             .build()
 
     @Provides

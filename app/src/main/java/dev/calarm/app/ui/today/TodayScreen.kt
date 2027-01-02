@@ -104,6 +104,7 @@ import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
+import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.CountdownPill
 import dev.calarm.app.ui.components.DelaySplitButton
@@ -211,23 +212,23 @@ fun TodayScreen(
         state.now.toLocalDate().format(TODAY_DATE_FMT)
     }
 
-    val upcomingToday = remember(state.todayInstances, state.now) {
+    val upcomingToday = remember(state.todayInstances, state.nowEpochMs) {
         state.todayInstances.filter { inst ->
-            inst.item.isEnabled && !inst.isCompleted && !inst.isSkipped && !inst.effectiveTime.isBefore(state.now)
+            inst.item.isEnabled && !inst.isCompleted && !inst.isSkipped && state.isUpcoming(inst)
         }
     }
     val heroInstance = upcomingToday.firstOrNull()
-    val laterTodayAll = remember(state.todayInstances, state.now, heroInstance) {
+    val laterTodayAll = remember(state.todayInstances, state.nowEpochMs, heroInstance) {
         state.todayInstances.filter { inst ->
             inst.instanceKey != heroInstance?.instanceKey &&
                 !inst.isCompleted &&
                 !inst.isSkipped &&
-                !inst.effectiveTime.isBefore(state.now)
+                state.isUpcoming(inst)
         }
     }
-    val completedAndPast = remember(state.todayInstances, state.now) {
+    val completedAndPast = remember(state.todayInstances, state.nowEpochMs) {
         state.todayInstances.filter { inst ->
-            inst.isCompleted || inst.isSkipped || inst.effectiveTime.isBefore(state.now)
+            inst.isCompleted || inst.isSkipped || !state.isUpcoming(inst)
         }
     }
 
@@ -601,9 +602,16 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
                         val matchingInstance = state.todayInstances.firstOrNull {
                             it.instanceKey == safetyNet.instanceKey
                         }
+                        val snapshotTitle = remember(safetyNet.payloadSnapshotJson) {
+                            AlarmTriggerPayload.fromJson(safetyNet.payloadSnapshotJson)
+                                ?.title
+                                ?.takeIf { it.isNotBlank() }
+                        }
                         SafetyNetPendingCard(
                             safetyNet = safetyNet,
-                            title = matchingInstance?.item?.title ?: "Critical Alert Pending Confirmation",
+                            title = matchingInstance?.item?.title
+                                ?: snapshotTitle
+                                ?: "Critical Alert Pending Confirmation",
                             onOpenVerification = { onOpenSafetyNetVerification(safetyNet) }
                         )
                     }
@@ -656,7 +664,7 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
 
                     HeroUpcomingCard(
                         instance = heroInstance,
-                        now = state.now,
+                        nowEpochMs = state.nowEpochMs,
                         formattedEffective = state.formatTime(heroInstance.effectiveTime),
                         formattedOriginal = state.formatTime(heroInstance.originalTime),
                         heroClockSp = heroClockSp,
@@ -1119,7 +1127,7 @@ private fun SafetyNetPendingCard(
 @Composable
 private fun HeroUpcomingCard(
     instance: ResolvedAlarmInstance,
-    now: LocalDateTime,
+    nowEpochMs: Long,
     formattedEffective: String,
     formattedOriginal: String,
     heroClockSp: Float,
@@ -1136,7 +1144,7 @@ private fun HeroUpcomingCard(
     val tierColors = semanticColors.forTier(tier)
     val accent = Color(instance.template.accentColorArgb)
 
-    val minsLeft = Duration.between(now, instance.effectiveTime).toMinutes().coerceIn(0, 720)
+    val minsLeft = ((instance.effectiveEpochMs - nowEpochMs) / 60_000L).coerceIn(0L, 720L)
     val progress = 1f - (minsLeft / 720f)
     val preSummary = formatPreReminderSummary(
         leadMinutes = instance.effectivePolicy.preReminders.leadMinutes,

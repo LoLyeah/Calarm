@@ -774,19 +774,22 @@ fun InlinePermissionGuardrail(
                     color = onContainerColor.copy(alpha = 0.88f)
                 )
             }
-            FilledTonalButton(
-                onClick = { onFixCheck(primaryIssue) },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = accentColor,
-                    contentColor = accentColor.accessibleInkColor()
-                ),
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Text(
-                    text = primaryIssue.actionLabel ?: "Fix Now",
-                    style = MaterialTheme.typography.labelMediumEmphasized
-                )
+            val actionLabel = primaryIssue.actionLabel
+            if (actionLabel != null) {
+                FilledTonalButton(
+                    onClick = { onFixCheck(primaryIssue) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = accentColor,
+                        contentColor = accentColor.accessibleInkColor()
+                    ),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMediumEmphasized
+                    )
+                }
             }
         }
     }

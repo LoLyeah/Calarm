@@ -46,7 +46,30 @@ object SafetyNetStateMachine {
         incomingTier: PriorityTier
     ): Boolean {
         if (activeTier == null) return true
-        return incomingTier.rank >= activeTier.rank
+        return incomingTier.rank > activeTier.rank
+    }
+
+    data class DirectBootRetriggerPlan(
+        val nextAttempt: Int,
+        val retriggerEpochMs: Long
+    )
+
+    fun planDirectBootTimeoutRetrigger(
+        tier: PriorityTier,
+        config: VeryHighEscalationConfig?,
+        currentAttempt: Int,
+        nowEpochMs: Long
+    ): DirectBootRetriggerPlan? {
+        if (tier != PriorityTier.VERY_HIGH || config == null) return null
+        val sanitized = EffectiveAlertPolicyResolver.sanitizeVeryHighConfig(config)
+        if (!sanitized.safetyNetEnabled) return null
+        if (sanitized.safetyNetMaxRetriggers > 0 && currentAttempt >= sanitized.safetyNetMaxRetriggers) {
+            return null
+        }
+        return DirectBootRetriggerPlan(
+            nextAttempt = currentAttempt + 1,
+            retriggerEpochMs = nowEpochMs + sanitized.safetyNetIntervalMinutes * 60_000L
+        )
     }
 
     fun onMainTrigger(

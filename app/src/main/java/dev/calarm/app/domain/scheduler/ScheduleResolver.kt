@@ -1,8 +1,10 @@
 package dev.calarm.app.domain.scheduler
 
 import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.CalendarDayDot
 import dev.calarm.app.domain.model.InstanceOverride
 import dev.calarm.app.domain.model.OverrideType
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.ScheduleType
@@ -10,19 +12,10 @@ import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
-/**
- * Pure Kotlin scheduling engine that resolves active templates for any date or date range.
- *
- * Conflict Resolution Rules:
- * 1. Specific-date matches (including manual templates pinned to that date) have highest precedence (tier 3).
- * 2. Weekly matches have precedence tier 2.
- * 3. Daily matches have precedence tier 1.
- * 4. For non-overlay templates, only the highest matching tier runs (ties broken by template.priority).
- * 5. Overlay templates (isOverlay = true) always stack on top of the winning primary template(s) when matched.
- */
 object ScheduleResolver {
 
     fun templatesActiveOn(
@@ -59,7 +52,8 @@ object ScheduleResolver {
         overrides: List<InstanceOverride>,
         zoneId: ZoneId = ZoneId.systemDefault(),
         prioritySettings: PrioritySettings = PrioritySettings(),
-        includeDisabled: Boolean = false
+        includeDisabled: Boolean = false,
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): List<ResolvedAlarmInstance> {
         val activeTemplates = templatesActiveOn(date, templates)
         val overrideByItem = overrides
@@ -89,7 +83,11 @@ object ScheduleResolver {
 
                         val effectiveLdt = effectiveZdt.toLocalDateTime()
                         val effectiveEpochMs = effectiveZdt.toInstant().toEpochMilli()
-                        val effectivePolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
+                        val effectivePolicy = EffectiveAlertPolicyResolver.resolve(
+                            item = item,
+                            settings = prioritySettings,
+                            priorityProfilesById = priorityProfilesById
+                        )
 
                         ResolvedAlarmInstance(
                             template = template,
@@ -111,13 +109,53 @@ object ScheduleResolver {
             .sortedBy { it.effectiveEpochMs }
     }
 
+    fun resolveEffectiveOnDate(
+        date: LocalDate,
+        templates: List<AlarmTemplate>,
+        overrides: List<InstanceOverride>,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        prioritySettings: PrioritySettings = PrioritySettings(),
+        includeDisabled: Boolean = false,
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
+    ): List<ResolvedAlarmInstance> {
+        val sameDay = resolveForDate(
+            date = date,
+            templates = templates,
+            overrides = overrides,
+            zoneId = zoneId,
+            prioritySettings = prioritySettings,
+            includeDisabled = includeDisabled,
+            priorityProfilesById = priorityProfilesById
+        )
+        val previousDay = date.minusDays(1)
+        val carryover = resolveForDate(
+            date = previousDay,
+            templates = templates,
+            overrides = overrides,
+            zoneId = zoneId,
+            prioritySettings = prioritySettings,
+            includeDisabled = includeDisabled,
+            priorityProfilesById = priorityProfilesById
+        ).filter { inst ->
+            (inst.isDelayed || inst.isSnoozed) &&
+                !inst.isSkipped &&
+                !inst.isCompleted &&
+                inst.effectiveTime.toLocalDate() == date
+        }
+        if (carryover.isEmpty()) return sameDay
+        return (carryover + sameDay)
+            .distinctBy { it.instanceKey }
+            .sortedBy { it.effectiveEpochMs }
+    }
+
     fun resolveUpcoming(
         now: LocalDateTime,
         templates: List<AlarmTemplate>,
         overrides: List<InstanceOverride>,
         daysAhead: Int = 14,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        prioritySettings: PrioritySettings = PrioritySettings()
+        prioritySettings: PrioritySettings = PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): List<ResolvedAlarmInstance> {
         val nowEpochMs = now.atZone(zoneId).toInstant().toEpochMilli()
         val startDate = now.toLocalDate().minusDays(1)
@@ -132,7 +170,8 @@ object ScheduleResolver {
                 overrides = overridesByDate[date].orEmpty(),
                 zoneId = zoneId,
                 prioritySettings = prioritySettings,
-                includeDisabled = false
+                includeDisabled = false,
+                priorityProfilesById = priorityProfilesById
             )
             results += resolved.filter {
                 it.item.isEnabled && !it.isSkipped && !it.isCompleted && it.effectiveEpochMs > nowEpochMs
@@ -147,7 +186,8 @@ object ScheduleResolver {
         overrides: List<InstanceOverride>,
         daysAhead: Int = 30,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        prioritySettings: PrioritySettings = PrioritySettings()
+        prioritySettings: PrioritySettings = PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): ResolvedAlarmInstance? {
         val nowEpochMs = now.atZone(zoneId).toInstant().toEpochMilli()
         val startDate = now.toLocalDate().minusDays(1)
@@ -180,7 +220,8 @@ object ScheduleResolver {
                 overrides = overridesByDate[date].orEmpty(),
                 zoneId = zoneId,
                 prioritySettings = prioritySettings,
-                includeDisabled = false
+                includeDisabled = false,
+                priorityProfilesById = priorityProfilesById
             )
             for (inst in resolved) {
                 if (inst.item.isEnabled && !inst.isSkipped && !inst.isCompleted && inst.effectiveEpochMs > nowEpochMs) {
@@ -191,6 +232,59 @@ object ScheduleResolver {
             }
         }
         return earliest
+    }
+
+    fun buildMonthDotMap(
+        month: YearMonth,
+        templates: List<AlarmTemplate>,
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
+    ): Map<LocalDate, List<CalendarDayDot>> {
+        val totalDays = month.lengthOfMonth()
+        return buildMap(totalDays) {
+            for (day in 1..totalDays) {
+                val date = month.atDay(day)
+                val activeOnDay = templatesActiveOn(date, templates)
+                if (activeOnDay.isEmpty()) continue
+
+                val enabledItems = activeOnDay
+                    .asSequence()
+                    .flatMap { it.items.asSequence() }
+                    .filter { it.isEnabled }
+                    .toList()
+
+                if (enabledItems.isNotEmpty()) {
+                    val dots = enabledItems
+                        .asSequence()
+                        .map { item ->
+                            val linkedProfile = item.priorityProfileId?.let { priorityProfilesById[it] }
+                            val effectiveTier = linkedProfile?.baseTier ?: item.priorityTier
+                            val customAccent = linkedProfile?.takeIf { !it.isBuiltIn }?.accentColorArgb
+                            Triple(effectiveTier.rank, linkedProfile?.id ?: effectiveTier.name, CalendarDayDot(
+                                tier = effectiveTier,
+                                profileAccentColorArgb = customAccent,
+                                fallbackColorArgb = PriorityProfile.defaultAccentFor(effectiveTier)
+                            ))
+                        }
+                        .distinctBy { it.second }
+                        .sortedByDescending { it.first }
+                        .take(3)
+                        .map { it.third }
+                        .toList()
+                    put(date, dots)
+                } else {
+                    put(
+                        date,
+                        activeOnDay.take(3).map { tpl ->
+                            CalendarDayDot(
+                                tier = null,
+                                profileAccentColorArgb = null,
+                                fallbackColorArgb = tpl.accentColorArgb
+                            )
+                        }
+                    )
+                }
+            }
+        }
     }
 
     fun buildDelayOverrides(

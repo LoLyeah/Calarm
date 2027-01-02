@@ -41,7 +41,9 @@ class CalarmApp : Application() {
         appScope.launch {
             runCatching { audioController.get().recoverStrandedStreamVolume() }
             if (isUnlocked) {
+                runCatching { repository.get().ensureBuiltInPriorityProfiles() }
                 runCatching { repository.get().ensureStarterTemplates(reschedule = false) }
+                runCatching { repository.get().reconcileRestoredArtifacts() }
                 runCatching { repository.get().rescheduleAll(forceReRegisterAll = true) }
             }
         }

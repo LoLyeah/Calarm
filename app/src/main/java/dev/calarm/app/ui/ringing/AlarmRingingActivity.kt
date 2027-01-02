@@ -80,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,6 +110,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.Lazy
@@ -125,6 +127,7 @@ import dev.calarm.app.domain.policy.SafetyNetStateMachine
 import dev.calarm.app.service.AlarmReceiver
 import dev.calarm.app.service.AlarmRingingService
 import dev.calarm.app.service.AlarmTriggerPayload
+import dev.calarm.app.service.NotificationHelper
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSurface
@@ -229,6 +232,7 @@ class AlarmRingingActivity : ComponentActivity() {
             return
         }
         currentPayload = initialPayload
+        startServiceIfOpenedFromFallback(intent, initialPayload)
         val isUserUnlocked = getSystemService(UserManager::class.java)?.isUserUnlocked != false
 
         setContent {
@@ -239,16 +243,19 @@ class AlarmRingingActivity : ComponentActivity() {
             val livePayload by AlarmRingingService.activeAlarm.collectAsStateWithLifecycle()
             val activeState by AlarmRingingService.activeAlertState.collectAsStateWithLifecycle()
             var sawLiveService by remember { mutableStateOf(livePayload != null) }
-            var isCompleting by remember { mutableStateOf(false) }
+            var completingInstanceKey by remember { mutableStateOf<String?>(null) }
             var isNightstandBarDark by remember { mutableStateOf(false) }
 
-            LaunchedEffect(livePayload) {
+            LaunchedEffect(livePayload?.instanceKey) {
                 if (livePayload != null) {
                     sawLiveService = true
+                    if (completingInstanceKey != null && livePayload?.instanceKey != completingInstanceKey) {
+                        completingInstanceKey = null
+                    }
                 }
             }
-            LaunchedEffect(sawLiveService, livePayload, isCompleting) {
-                if (sawLiveService && livePayload == null && !isCompleting) {
+            LaunchedEffect(sawLiveService, livePayload, completingInstanceKey) {
+                if (sawLiveService && livePayload == null && completingInstanceKey == null) {
                     finish()
                 }
             }
@@ -265,7 +272,7 @@ class AlarmRingingActivity : ComponentActivity() {
             BackHandler(enabled = tier == PriorityTier.VERY_HIGH) { }
 
             val hazeState = rememberHazeState()
-            val accent = Color(payload.accentColorArgb)
+            val accent = Color(payload.priorityProfileAccentArgb ?: payload.accentColorArgb)
             CalarmTheme(
                 accentColor = accent,
                 blurQuality = prefs.blurQuality,
@@ -284,35 +291,47 @@ class AlarmRingingActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = useLightBars
                 }
 
-                AlarmRingingScreen(
-                    payload = payload,
-                    activeState = activeState,
-                    policy = resolvedPolicy,
-                    prefs = prefs,
-                    onNightstandDimChanged = { isNightstandBarDark = it },
-                    onCommitDismiss = { confirmationAction ->
-                        isCompleting = true
-                        AlarmRingingService.setGestureVibrationDucking(false)
-                        AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)
-                        if (tier == PriorityTier.VERY_HIGH) {
-                            sendActionBroadcast(
-                                action = AlarmReceiver.ACTION_CONFIRM_VERY_HIGH,
-                                payload = payload,
-                                confirmationAction = confirmationAction
-                            )
-                        } else {
-                            sendActionBroadcast(AlarmReceiver.ACTION_DISMISS, payload)
+                key(payload.instanceKey) {
+                    AlarmRingingScreen(
+                        payload = payload,
+                        activeState = activeState,
+                        policy = resolvedPolicy,
+                        prefs = prefs,
+                        onNightstandDimChanged = { isNightstandBarDark = it },
+                        onCommitDismiss = { confirmationAction ->
+                            completingInstanceKey = payload.instanceKey
+                            AlarmRingingService.setGestureVibrationDucking(false)
+                            AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)
+                            if (tier == PriorityTier.VERY_HIGH) {
+                                sendActionBroadcast(
+                                    action = AlarmReceiver.ACTION_CONFIRM_VERY_HIGH,
+                                    payload = payload,
+                                    confirmationAction = confirmationAction
+                                )
+                            } else {
+                                sendActionBroadcast(AlarmReceiver.ACTION_DISMISS, payload)
+                            }
+                        },
+                        onSnooze = { minutes ->
+                            completingInstanceKey = payload.instanceKey
+                            AlarmRingingService.setGestureVibrationDucking(false)
+                            AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)
+                            sendActionBroadcast(AlarmReceiver.ACTION_SNOOZE, payload, minutes)
+                            if (AlarmRingingService.activeAlarm.value == null) {
+                                finish()
+                            } else {
+                                completingInstanceKey = null
+                            }
+                        },
+                        onFinishAfterBeat = {
+                            if (AlarmRingingService.activeAlarm.value == null) {
+                                finish()
+                            } else {
+                                completingInstanceKey = null
+                            }
                         }
-                    },
-                    onSnooze = { minutes ->
-                        isCompleting = true
-                        AlarmRingingService.setGestureVibrationDucking(false)
-                        AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)
-                        sendActionBroadcast(AlarmReceiver.ACTION_SNOOZE, payload, minutes)
-                        finish()
-                    },
-                    onFinishAfterBeat = { finish() }
-                )
+                    )
+                }
             }
         }
     }
@@ -322,6 +341,20 @@ class AlarmRingingActivity : ComponentActivity() {
         setIntent(intent)
         AlarmTriggerPayload.fromIntent(intent)?.let { incoming ->
             currentPayload = incoming
+            startServiceIfOpenedFromFallback(intent, incoming)
+        }
+    }
+
+    private fun startServiceIfOpenedFromFallback(intent: Intent?, payload: AlarmTriggerPayload) {
+        val fromFallback = intent?.getBooleanExtra(NotificationHelper.EXTRA_FROM_FALLBACK_NOTIFICATION, false) == true
+        if (!fromFallback) return
+        if (AlarmRingingService.activeAlarm.value != null) return
+        if (!payload.resolvedPolicy.usesForegroundService) return
+        val serviceIntent = Intent(this, AlarmRingingService::class.java).apply {
+            payload.writeToIntent(this)
+        }
+        runCatching {
+            ContextCompat.startForegroundService(this, serviceIntent)
         }
     }
 
@@ -679,6 +712,27 @@ private fun AlarmRingingScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = subtleInk
                                 )
+                            }
+
+                            val queuedCount = activeState?.queuedAlertCount ?: 0
+                            if (queuedCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(foregroundTierColors.container.copy(alpha = 0.85f))
+                                        .border(1.dp, foregroundTierColors.border, RoundedCornerShape(50))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (queuedCount == 1) {
+                                            "1 more alert queued"
+                                        } else {
+                                            "$queuedCount more alerts queued"
+                                        },
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        color = foregroundTierColors.onContainer
+                                    )
+                                }
                             }
                         }
                     }

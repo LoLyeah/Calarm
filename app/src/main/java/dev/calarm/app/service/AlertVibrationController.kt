@@ -42,6 +42,7 @@ class AlertVibrationController @Inject constructor(
     private var watchdogJob: Job? = null
     private var repeatEffectJob: Job? = null
     private var duckAutoResumeJob: Job? = null
+    private var screenOffReassertJob: Job? = null
     private var screenOffReceiver: BroadcastReceiver? = null
     private var usesNativeRepeat: Boolean = true
 
@@ -152,6 +153,8 @@ class AlertVibrationController @Inject constructor(
         repeatEffectJob = null
         duckAutoResumeJob?.cancel()
         duckAutoResumeJob = null
+        screenOffReassertJob?.cancel()
+        screenOffReassertJob = null
         activeScope = null
         usesNativeRepeat = true
         unregisterScreenOffWatchdog()
@@ -392,7 +395,8 @@ class AlertVibrationController @Inject constructor(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_SCREEN_OFF) return
-                scope.launch {
+                screenOffReassertJob?.cancel()
+                screenOffReassertJob = scope.launch {
                     delay(SCREEN_OFF_REASSERT_DELAY_MS)
                     if (isVibrating && !isDuckedForGesture) {
                         applyCurrentVibration()

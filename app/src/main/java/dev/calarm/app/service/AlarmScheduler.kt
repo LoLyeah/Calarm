@@ -64,6 +64,9 @@ data class AlarmTriggerPayload(
     val snoozeCountUsed: Int,
     val dismissChallenge: DismissChallenge,
     val priorityTier: PriorityTier = PriorityTier.HIGH,
+    val priorityProfileId: String? = null,
+    val priorityProfileName: String? = null,
+    val priorityProfileAccentArgb: Long? = null,
     val effectivePolicy: EffectiveAlertPolicy? = null,
     val targetTriggerEpochMs: Long = 0L,
     val preReminderLeadMinutes: Int = 0,
@@ -126,6 +129,9 @@ data class AlarmTriggerPayload(
         intent.putExtra(KEY_SNOOZE_USED, snoozeCountUsed)
         intent.putExtra(KEY_DISMISS_CHALLENGE, dismissChallenge.name)
         intent.putExtra(KEY_PRIORITY_TIER, priorityTier.name)
+        priorityProfileId?.let { intent.putExtra(KEY_PRIORITY_PROFILE_ID, it) }
+        priorityProfileName?.let { intent.putExtra(KEY_PRIORITY_PROFILE_NAME, it) }
+        priorityProfileAccentArgb?.let { intent.putExtra(KEY_PRIORITY_PROFILE_ACCENT, it) }
         effectivePolicy?.let { policy ->
             intent.putExtra(
                 KEY_POLICY_JSON,
@@ -158,6 +164,9 @@ data class AlarmTriggerPayload(
         private const val KEY_SNOOZE_USED = "calarm_snooze_used"
         private const val KEY_DISMISS_CHALLENGE = "calarm_challenge"
         private const val KEY_PRIORITY_TIER = "calarm_priority_tier"
+        private const val KEY_PRIORITY_PROFILE_ID = "calarm_priority_profile_id"
+        private const val KEY_PRIORITY_PROFILE_NAME = "calarm_priority_profile_name"
+        private const val KEY_PRIORITY_PROFILE_ACCENT = "calarm_priority_profile_accent"
         private const val KEY_POLICY_JSON = "calarm_policy_json"
         private const val KEY_TARGET_EPOCH_MS = "calarm_target_epoch_ms"
         private const val KEY_PRE_LEAD_MIN = "calarm_pre_lead_min"
@@ -199,6 +208,9 @@ data class AlarmTriggerPayload(
                 snoozeCountUsed = instance.snoozeCountUsed,
                 dismissChallenge = policy.highDismissChallenge,
                 priorityTier = policy.tier,
+                priorityProfileId = policy.priorityProfileId,
+                priorityProfileName = policy.priorityProfileName,
+                priorityProfileAccentArgb = policy.priorityProfileAccentArgb,
                 effectivePolicy = policy,
                 targetTriggerEpochMs = instance.effectiveEpochMs,
                 preReminderLeadMinutes = preReminderLeadMinutes,
@@ -249,6 +261,9 @@ data class AlarmTriggerPayload(
                 snoozeCountUsed = 0,
                 dismissChallenge = policy.highDismissChallenge,
                 priorityTier = tier,
+                priorityProfileId = policy.priorityProfileId,
+                priorityProfileName = policy.priorityProfileName,
+                priorityProfileAccentArgb = policy.priorityProfileAccentArgb,
                 effectivePolicy = policy,
                 targetTriggerEpochMs = System.currentTimeMillis()
             )
@@ -297,6 +312,13 @@ data class AlarmTriggerPayload(
                     ?.let { runCatching { DismissChallenge.valueOf(it) }.getOrNull() }
                     ?: DismissChallenge.SLIDE,
                 priorityTier = parsedTier,
+                priorityProfileId = intent.getStringExtra(KEY_PRIORITY_PROFILE_ID) ?: parsedPolicy?.priorityProfileId,
+                priorityProfileName = intent.getStringExtra(KEY_PRIORITY_PROFILE_NAME) ?: parsedPolicy?.priorityProfileName,
+                priorityProfileAccentArgb = if (intent.hasExtra(KEY_PRIORITY_PROFILE_ACCENT)) {
+                    intent.getLongExtra(KEY_PRIORITY_PROFILE_ACCENT, 0xFF6B8AFFL)
+                } else {
+                    parsedPolicy?.priorityProfileAccentArgb
+                },
                 effectivePolicy = parsedPolicy,
                 targetTriggerEpochMs = intent.getLongExtra(KEY_TARGET_EPOCH_MS, 0L),
                 preReminderLeadMinutes = intent.getIntExtra(KEY_PRE_LEAD_MIN, 0),

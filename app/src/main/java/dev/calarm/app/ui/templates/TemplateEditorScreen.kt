@@ -103,6 +103,7 @@ import dev.calarm.app.ui.components.AlarmSoundSelectorRow
 import dev.calarm.app.ui.components.CompactTimeSelector
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
+import dev.calarm.app.ui.components.LocalAlarmSoundManager
 import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.LiquidGlassSurface
@@ -169,6 +170,9 @@ fun TemplateEditorScreen(
     var scheduleType by remember(initialTemplate) {
         mutableStateOf(initialTemplate?.scheduleType ?: ScheduleType.WEEKLY)
     }
+    var anchorDate by remember(initialTemplate) {
+        mutableStateOf(initialTemplate?.anchorDate ?: LocalDate.now())
+    }
     var daysOfWeek by remember(initialTemplate) { mutableStateOf(initialDays) }
     var intervalDays by remember(initialTemplate) { mutableIntStateOf(initialTemplate?.intervalDays ?: 1) }
     val initialSpecificDates: Set<LocalDate> = remember(initialTemplate) {
@@ -207,7 +211,7 @@ fun TemplateEditorScreen(
         scheduleType = scheduleType,
         daysOfWeek = daysOfWeek,
         intervalDays = intervalDays,
-        anchorDate = initialTemplate?.anchorDate ?: LocalDate.now(),
+        anchorDate = anchorDate,
         specificDates = specificDates,
         isOverlay = isOverlay,
         priority = initialTemplate?.priority ?: 1,
@@ -344,7 +348,12 @@ fun TemplateEditorScreen(
                         iconName = iconName,
                         onIconChange = { iconName = it },
                         scheduleType = scheduleType,
-                        onScheduleTypeChange = { scheduleType = it },
+                        onScheduleTypeChange = { nextType ->
+                            if (scheduleType != ScheduleType.DAILY && nextType == ScheduleType.DAILY) {
+                                anchorDate = LocalDate.now()
+                            }
+                            scheduleType = nextType
+                        },
                         intervalDays = intervalDays,
                         onIntervalDaysChange = { intervalDays = it },
                         daysOfWeek = daysOfWeek,
@@ -408,7 +417,12 @@ fun TemplateEditorScreen(
                         iconName = iconName,
                         onIconChange = { iconName = it },
                         scheduleType = scheduleType,
-                        onScheduleTypeChange = { scheduleType = it },
+                        onScheduleTypeChange = { nextType ->
+                            if (scheduleType != ScheduleType.DAILY && nextType == ScheduleType.DAILY) {
+                                anchorDate = LocalDate.now()
+                            }
+                            scheduleType = nextType
+                        },
                         intervalDays = intervalDays,
                         onIntervalDaysChange = { intervalDays = it },
                         daysOfWeek = daysOfWeek,
@@ -1136,6 +1150,13 @@ private fun TemplateItemEditorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semanticColors = LocalCalarmColors.current
+    val soundManager = LocalAlarmSoundManager.current
+
+    DisposableEffect(soundManager) {
+        onDispose {
+            soundManager?.stopPreview()
+        }
+    }
 
     val initialPolicy = remember(item, prioritySettings) {
         EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
@@ -1184,6 +1205,7 @@ private fun TemplateItemEditorSheet(
     var crescendo by remember(item) { mutableStateOf(initialPolicy.crescendoEnabled) }
     var allowSnooze by remember(item) { mutableStateOf(initialPolicy.allowSnooze) }
     var snoozeMin by remember(item) { mutableIntStateOf(initialPolicy.snoozeDurationMin) }
+    var maxSnoozeCount by remember(item) { mutableIntStateOf(initialPolicy.maxSnoozeCount) }
     var dismissChallenge by remember(item) { mutableStateOf(initialPolicy.highDismissChallenge) }
     var veryHighDismissalOverride by remember(item) {
         mutableStateOf(item.overrides?.veryHighConfig?.dismissalMode)
@@ -1284,9 +1306,12 @@ private fun TemplateItemEditorSheet(
                                 alertMode = nextProfile.alertMode
                                 vibrationPattern = nextProfile.vibrationPattern
                                 vibrationProfile = nextProfile.vibrationProfile
+                                ringtoneUri = null
+                                ringtoneTitle = null
                                 crescendo = nextProfile.crescendoEnabled
                                 allowSnooze = nextProfile.allowSnooze
                                 snoozeMin = nextProfile.snoozeDurationMin
+                                maxSnoozeCount = nextProfile.maxSnoozeCount
                                 dismissChallenge = nextProfile.highDismissChallenge
                                 veryHighDismissalOverride = null
                             }
@@ -1588,11 +1613,15 @@ private fun TemplateItemEditorSheet(
             ) {
                 Button(
                     onClick = {
+                        val existingPre = item.overrides?.preReminders
                         val preOverride = if (hasCustomPreReminders) {
                             PreReminderConfig(
                                 leadMinutes = preMinutes,
                                 enableLiveCountdown = liveCountdownEnabled,
-                                liveCountdownLeadMinutes = activeProfile.preReminders.liveCountdownLeadMinutes
+                                liveCountdownLeadMinutes = existingPre?.liveCountdownLeadMinutes
+                                    ?: activeProfile.preReminders.liveCountdownLeadMinutes,
+                                subtleVibrate = existingPre?.subtleVibrate
+                                    ?: activeProfile.preReminders.subtleVibrate
                             )
                         } else {
                             null
@@ -1632,7 +1661,11 @@ private fun TemplateItemEditorSheet(
                         } else {
                             null
                         }
-                        val preservedMaxSnooze = item.overrides?.maxSnoozeCount
+                        val customMaxSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze && maxSnoozeCount != activeProfile.maxSnoozeCount) {
+                            maxSnoozeCount
+                        } else {
+                            null
+                        }
                         val customChallenge = if (
                             priorityTier == PriorityTier.HIGH &&
                             dismissChallenge != activeProfile.highDismissChallenge
@@ -1668,7 +1701,7 @@ private fun TemplateItemEditorSheet(
                             customCresc != null ||
                             customAllowSnooze != null ||
                             customSnooze != null ||
-                            preservedMaxSnooze != null ||
+                            customMaxSnooze != null ||
                             customChallenge != null ||
                             customVhConfig != null
 
@@ -1683,7 +1716,7 @@ private fun TemplateItemEditorSheet(
                                 crescendoEnabled = customCresc,
                                 allowSnooze = customAllowSnooze,
                                 snoozeDurationMin = customSnooze,
-                                maxSnoozeCount = preservedMaxSnooze,
+                                maxSnoozeCount = customMaxSnooze,
                                 highDismissChallenge = customChallenge,
                                 veryHighConfig = customVhConfig
                             )

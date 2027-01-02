@@ -164,6 +164,28 @@ object LiveIslandFormatter {
         else -> "! 1h+"
     }
 
+    const val STALE_PRE_TRIGGER_GRACE_MS = 5_000L
+
+    fun isStalePreTrigger(
+        targetTriggerEpochMs: Long,
+        nowEpochMs: Long,
+        graceMs: Long = STALE_PRE_TRIGGER_GRACE_MS
+    ): Boolean = targetTriggerEpochMs <= nowEpochMs + graceMs
+
+    fun selectUpcomingCandidateForLiveIsland(
+        upcoming: List<ResolvedAlarmInstance>,
+        nowEpochMs: Long
+    ): ResolvedAlarmInstance? {
+        val activePriorityCountdown = upcoming.firstOrNull { inst ->
+            val pre = inst.effectivePolicy.preReminders
+            val remainingMs = inst.effectiveEpochMs - nowEpochMs
+            pre.enableLiveCountdown &&
+                remainingMs > 0L &&
+                remainingMs <= pre.liveCountdownLeadMinutes.coerceAtLeast(1).toLong() * 60_000L
+        }
+        return activePriorityCountdown ?: upcoming.firstOrNull()
+    }
+
     fun shouldShowUpcoming(
         window: LiveIslandWindow,
         enabled: Boolean,
