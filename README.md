@@ -17,10 +17,11 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/today.jpg" alt="Today's Flow Timeline" width="215" />
-  <img src="docs/screenshots/templates.jpg" alt="Day Templates & JSON/XML Import/Export" width="215" />
-  <img src="docs/screenshots/calendar.jpg" alt="Template Calendar & Date Pinning" width="215" />
-  <img src="docs/screenshots/ringing.jpg" alt="Full-Screen Liquid Glass Ringing Screen" width="215" />
+  <img src="docs/screenshots/today.jpg" alt="Today's Flow Timeline & 4-Tier Priority Cards" width="172" />
+  <img src="docs/screenshots/templates.jpg" alt="Day Templates, AI Prompt & JSON/XML Import/Export" width="172" />
+  <img src="docs/screenshots/calendar.jpg" alt="Template Calendar & Date Pinning" width="172" />
+  <img src="docs/screenshots/ringing.jpg" alt="Full-Screen Liquid Glass Very High Anti-Ignore Ringing Screen" width="172" />
+  <img src="docs/screenshots/settings.jpg" alt="4-Category Settings Hub with Live Search & Next Up Bar" width="172" />
 </p>
 
 ## Key Features
