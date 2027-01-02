@@ -1,5 +1,7 @@
 package dev.calarm.app.data.repository
 
+import dev.calarm.app.data.local.toEntity
+import dev.calarm.app.data.prefs.UserPreferences
 import dev.calarm.app.domain.model.AlarmSoundTokens
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.DeleteProfileMode
@@ -14,6 +16,7 @@ import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import dev.calarm.app.domain.policy.PriorityProfileLifecycleRules
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -309,5 +312,149 @@ class PriorityProfileLifecycleTest {
         repo.updateTemplatePriorityOrder(listOf("b", "a"))
         val active = ScheduleResolver.templatesActiveOn(fixedDate, repo.getAllTemplates())
         assertEquals(listOf("b"), active.map { it.id })
+    }
+
+    @Test
+    fun `rescheduleAll syncs v2 DataStore PrioritySettings into migrated built-in profiles before scheduling`() = runTest {
+        val dao = FakeCalarmDao()
+        val scheduler = FakeSchedulerPort()
+        val customV2High = PrioritySettings().high.copy(
+            snoozeDurationMin = 22,
+            allowSnooze = false,
+            vibrationPattern = VibrationPattern.SOS,
+            ringtoneUri = AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI,
+            ringtoneTitle = AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_TITLE
+        )
+        val prefs = FakePrefsPort(
+            initial = UserPreferences(
+                hasSyncedPriorityProfilesV3 = false,
+                prioritySettings = PrioritySettings(high = customV2High)
+            )
+        )
+
+        dao.upsertPriorityProfiles(
+            PriorityProfile.builtInDefaults(PrioritySettings(), fixedEpochMs).map { it.toEntity() }
+        )
+        val legacyTemplate = AlarmTemplate(
+            id = "tpl_v2",
+            name = "Morning",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(
+                    id = "item_v2",
+                    templateId = "tpl_v2",
+                    title = "Wake",
+                    hour = 7,
+                    minute = 30,
+                    priorityTier = PriorityTier.HIGH,
+                    priorityProfileId = null,
+                    useGlobalTierDefaults = true
+                )
+            )
+        )
+        dao.upsertTemplate(legacyTemplate.toEntity())
+        dao.upsertItems(legacyTemplate.items.map { it.toEntity() })
+
+        val repo = buildRepository(dao = dao, prefs = prefs, scheduler = scheduler)
+        repo.rescheduleAll(forceReRegisterAll = true)
+
+        assertTrue(prefs.state.value.hasSyncedPriorityProfilesV3)
+        val syncedHigh = repo.getAllPriorityProfiles().first { it.id == PriorityProfile.BUILT_IN_HIGH_ID }
+        assertEquals(22, syncedHigh.config.snoozeDurationMin)
+        assertFalse(syncedHigh.config.allowSnooze)
+
+        val scheduledToday = scheduler.lastUpcoming.first { it.item.id == "item_v2" && it.scheduledDate == fixedDate }
+        assertEquals(22, scheduledToday.effectivePolicy.snoozeDurationMin)
+        assertFalse(scheduledToday.effectivePolicy.allowSnooze)
+        assertEquals(VibrationPattern.SOS, scheduledToday.effectivePolicy.vibrationPattern)
+        assertEquals(AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI, scheduledToday.effectivePolicy.ringtoneUri)
+    }
+
+    @Test
+    fun `editing custom group with applyToExistingLinked false detaches priorityProfileId protects from baseTier edits and updates linked counts`() = runTest {
+        val repo = buildRepository()
+        repo.ensureBuiltInPriorityProfiles()
+
+        val group = (repo.createPriorityProfile(
+            name = "Deep Focus",
+            baseTier = PriorityTier.HIGH,
+            accentColorArgb = 0xFF8B6EFFL,
+            config = PrioritySettings().high.copy(
+                snoozeDurationMin = 5,
+                allowSnooze = true,
+                vibrationPattern = VibrationPattern.HEARTBEAT
+            )
+        ) as PriorityProfileMutationResult.Success).profile
+
+        val existingItem = TemplateItem(
+            id = "item_frozen",
+            templateId = "tpl_focus",
+            title = "Morning Block",
+            hour = 9,
+            minute = 0,
+            priorityTier = PriorityTier.HIGH,
+            priorityProfileId = group.id,
+            useGlobalTierDefaults = true
+        )
+        repo.saveTemplate(
+            AlarmTemplate(
+                id = "tpl_focus",
+                name = "Focus",
+                scheduleType = ScheduleType.DAILY,
+                items = listOf(existingItem)
+            )
+        )
+
+        val beforeCounts = PriorityProfileLifecycleRules.countLinkedItemsByProfileId(
+            items = repo.getAllTemplates().flatMap { it.items },
+            profiles = repo.getAllPriorityProfiles()
+        )
+        assertEquals(1, beforeCounts[group.id])
+
+        val editedGroup = group.copy(
+            baseTier = PriorityTier.VERY_HIGH,
+            config = PrioritySettings().veryHigh.copy(
+                snoozeDurationMin = 20,
+                allowSnooze = false,
+                vibrationPattern = VibrationPattern.STEADY
+            )
+        )
+        val result = repo.updatePriorityProfile(editedGroup, applyToExistingLinked = false)
+        assertTrue(result is PriorityProfileMutationResult.Success)
+
+        val storedProfiles = repo.getAllPriorityProfiles()
+        val profilesById = storedProfiles.associateBy { it.id }
+        val storedOld = repo.getAllTemplates().single().items.single()
+        assertNull(storedOld.priorityProfileId)
+        assertFalse(storedOld.useGlobalTierDefaults)
+        assertEquals(PriorityTier.HIGH, storedOld.priorityTier)
+
+        val oldPolicy = EffectiveAlertPolicyResolver.resolve(storedOld, PrioritySettings(), profilesById)
+        assertEquals(PriorityTier.HIGH, oldPolicy.tier)
+        assertEquals(5, oldPolicy.snoozeDurationMin)
+        assertTrue(oldPolicy.allowSnooze)
+        assertEquals(VibrationPattern.HEARTBEAT, oldPolicy.vibrationPattern)
+
+        val afterCounts = PriorityProfileLifecycleRules.countLinkedItemsByProfileId(
+            items = repo.getAllTemplates().flatMap { it.items },
+            profiles = storedProfiles
+        )
+        assertEquals(0, afterCounts[group.id])
+
+        val newItem = TemplateItem(
+            id = "item_fresh",
+            templateId = "tpl_focus",
+            title = "Evening Block",
+            hour = 18,
+            minute = 0,
+            priorityTier = PriorityTier.VERY_HIGH,
+            priorityProfileId = group.id,
+            useGlobalTierDefaults = true
+        )
+        val newPolicy = EffectiveAlertPolicyResolver.resolve(newItem, PrioritySettings(), profilesById)
+        assertEquals(PriorityTier.VERY_HIGH, newPolicy.tier)
+        assertEquals(20, newPolicy.snoozeDurationMin)
+        assertFalse(newPolicy.allowSnooze)
+        assertEquals(VibrationPattern.STEADY, newPolicy.vibrationPattern)
     }
 }

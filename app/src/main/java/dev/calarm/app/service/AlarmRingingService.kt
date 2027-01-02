@@ -85,8 +85,11 @@ class AlarmRingingService : Service() {
         notificationHelper.ensureChannels()
 
         if (intent?.action == ACTION_STOP) {
-            synchronized(arbiterLock) {
+            val cleared = synchronized(arbiterLock) {
                 arbiter.clear()
+            }
+            cleared.queued.forEach { entry ->
+                notificationHelper.cancelSecondaryQueuedAlertNotification(entry.instanceKey)
             }
             ensureForegroundIfNeeded()
             stopEverythingAndSelf(refreshLiveIsland = false)
@@ -683,8 +686,11 @@ class AlarmRingingService : Service() {
         if (activeInstance === this) {
             activeInstance = null
         }
-        synchronized(arbiterLock) {
+        val cleared = synchronized(arbiterLock) {
             arbiter.clear()
+        }
+        cleared.queued.forEach { entry ->
+            notificationHelper.cancelSecondaryQueuedAlertNotification(entry.instanceKey)
         }
         cancelTrackedJobs()
         vibrationController.stop()

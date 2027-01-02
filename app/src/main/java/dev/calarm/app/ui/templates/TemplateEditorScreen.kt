@@ -1926,7 +1926,7 @@ private fun TemplateItemEditorSheet(
                     accentArgb,
                     activeProfile,
                     currentOverrides,
-                    item.id
+                    null
                 ) { created ->
                     selectedProfileId = created.id
                     applyProfileDefaults(created.config)

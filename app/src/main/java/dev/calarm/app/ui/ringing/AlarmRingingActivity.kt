@@ -254,9 +254,11 @@ class AlarmRingingActivity : ComponentActivity() {
             var isNightstandBarDark by remember { mutableStateOf(false) }
 
             LaunchedEffect(livePayload?.instanceKey) {
-                if (livePayload != null) {
+                val active = livePayload
+                if (active != null) {
+                    currentPayload = active
                     sawLiveService = true
-                    if (completingInstanceKey != null && livePayload?.instanceKey != completingInstanceKey) {
+                    if (completingInstanceKey != null && active.instanceKey != completingInstanceKey) {
                         completingInstanceKey = null
                     }
                 }
@@ -306,6 +308,7 @@ class AlarmRingingActivity : ComponentActivity() {
                         prefs = prefs,
                         onNightstandDimChanged = { isNightstandBarDark = it },
                         onCommitDismiss = { confirmationAction ->
+                            currentPayload = payload
                             completingInstanceKey = payload.instanceKey
                             AlarmRingingService.setGestureVibrationDucking(false)
                             AlarmRingingService.stopIfMatching(this@AlarmRingingActivity, payload.instanceKey)

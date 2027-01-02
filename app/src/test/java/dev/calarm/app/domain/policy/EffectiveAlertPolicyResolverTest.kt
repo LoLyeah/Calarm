@@ -477,4 +477,44 @@ class EffectiveAlertPolicyResolverTest {
         assertEquals("Exam Morning", resolvedLinked.priorityProfileName)
         assertEquals(0xFF8B6EFFL, resolvedLinked.priorityProfileAccentArgb)
     }
+
+    @Test
+    fun `fromProfilePreview resolves custom priority group settings name and accent instead of built-in defaults`() {
+        val defaults = PrioritySettings()
+        val customProfile = dev.calarm.app.domain.model.PriorityProfile(
+            id = "custom_quiet_high",
+            name = "Quiet Standup",
+            baseTier = PriorityTier.HIGH,
+            isBuiltIn = false,
+            sortOrder = 5,
+            accentColorArgb = 0xFF34D399L,
+            config = defaults.high.copy(
+                alertMode = AlertMode.VIBRATE_ONLY,
+                vibrationPattern = VibrationPattern.SOS,
+                snoozeDurationMin = 7,
+                allowSnooze = false,
+                highDismissChallenge = DismissChallenge.MATH
+            )
+        )
+
+        val payload = AlarmTriggerPayload.fromProfilePreview(
+            profile = customProfile,
+            prioritySettings = defaults,
+            formattedTime = "09:15",
+            fallbackAccentColorArgb = 0xFFFF0000L
+        )
+
+        assertEquals(PriorityTier.HIGH, payload.priorityTier)
+        assertEquals("custom_quiet_high", payload.priorityProfileId)
+        assertEquals("Quiet Standup", payload.priorityProfileName)
+        assertEquals(0xFF34D399L, payload.accentColorArgb)
+        assertEquals(0xFF34D399L, payload.priorityProfileAccentArgb)
+        assertEquals("Quiet Standup Preview", payload.title)
+        assertEquals(AlertMode.VIBRATE_ONLY, payload.alertMode)
+        assertEquals(VibrationPattern.SOS, payload.vibrationPattern)
+        assertEquals(7, payload.snoozeMinutes)
+        assertFalse(payload.resolvedPolicy.allowSnooze)
+        assertEquals(DismissChallenge.MATH, payload.dismissChallenge)
+        assertNull(payload.ringtoneUri)
+    }
 }

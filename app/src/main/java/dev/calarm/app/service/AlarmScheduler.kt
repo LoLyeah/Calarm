@@ -17,6 +17,7 @@ import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.LiveIslandWindow
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
@@ -246,6 +247,76 @@ data class AlarmTriggerPayload(
                 templateId = "preview",
                 templateName = "Calarm Preview",
                 accentColorArgb = accentColorArgb,
+                itemId = previewItem.id,
+                scheduledDateIso = LocalDate.now().toString(),
+                title = previewItem.title,
+                note = previewItem.note,
+                formattedTime = formattedTime,
+                entryType = if (tier == PriorityTier.LOW) EntryType.REMINDER else EntryType.ALARM,
+                alertMode = policy.alertMode,
+                vibrationPattern = policy.vibrationPattern,
+                ringtoneUri = policy.ringtoneUri,
+                crescendoEnabled = policy.crescendoEnabled,
+                snoozeMinutes = policy.snoozeDurationMin,
+                maxSnoozeCount = policy.maxSnoozeCount,
+                snoozeCountUsed = 0,
+                dismissChallenge = policy.highDismissChallenge,
+                priorityTier = tier,
+                priorityProfileId = policy.priorityProfileId,
+                priorityProfileName = policy.priorityProfileName,
+                priorityProfileAccentArgb = policy.priorityProfileAccentArgb,
+                effectivePolicy = policy,
+                targetTriggerEpochMs = System.currentTimeMillis()
+            )
+        }
+
+        fun fromProfilePreview(
+            profile: PriorityProfile,
+            prioritySettings: PrioritySettings,
+            formattedTime: String,
+            fallbackAccentColorArgb: Long = profile.accentColorArgb
+        ): AlarmTriggerPayload {
+            val tier = profile.baseTier
+            val previewItem = TemplateItem(
+                id = "preview_${profile.id}",
+                templateId = "preview",
+                title = if (profile.isBuiltIn) {
+                    "${tier.displayName} Priority Preview"
+                } else {
+                    "${profile.name} Preview"
+                },
+                note = when (tier) {
+                    PriorityTier.LOW -> "Standard quiet reminder notification"
+                    PriorityTier.MEDIUM -> "Persistent vibration until manually turned off"
+                    PriorityTier.HIGH -> "Full-screen alarm with looping audio & vibration"
+                    PriorityTier.VERY_HIGH -> "Escalating takeover with anti-ignore safety net"
+                },
+                hour = 7,
+                minute = 0,
+                priorityTier = tier,
+                priorityProfileId = profile.id,
+                useGlobalTierDefaults = true
+            )
+            val policy = EffectiveAlertPolicyResolver.resolve(
+                item = previewItem,
+                settings = prioritySettings,
+                priorityProfilesById = mapOf(profile.id to profile)
+            )
+            val accent = if (profile.isBuiltIn) {
+                PriorityProfile.ensureOpaqueColor(fallbackAccentColorArgb)
+            } else {
+                PriorityProfile.ensureOpaqueColor(profile.accentColorArgb)
+            }
+            val requestCode = if (profile.isBuiltIn) {
+                999900 + tier.rank
+            } else {
+                999910 + (profile.id.hashCode() and 0x0FFF)
+            }
+            return AlarmTriggerPayload(
+                requestCode = requestCode,
+                templateId = "preview",
+                templateName = "Calarm Preview",
+                accentColorArgb = accent,
                 itemId = previewItem.id,
                 scheduledDateIso = LocalDate.now().toString(),
                 title = previewItem.title,

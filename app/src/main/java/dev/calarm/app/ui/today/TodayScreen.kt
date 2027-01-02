@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.model.ActiveAlertState
 import dev.calarm.app.domain.model.AlertMode
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
@@ -1049,7 +1050,21 @@ private fun ActiveRingingNowCard(
     onDismissAlert: () -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
-    val tierColors = semanticColors.forTier(activeAlert.tier)
+    val resolvedProfileId = activeAlert.priorityProfileId ?: activeAlert.policy.priorityProfileId
+    val resolvedProfileAccent = activeAlert.priorityProfileAccentArgb ?: activeAlert.policy.priorityProfileAccentArgb
+    val resolvedProfileName = activeAlert.priorityProfileName ?: activeAlert.policy.priorityProfileName
+    val isCustomGroup = !resolvedProfileId.isNullOrBlank() &&
+        resolvedProfileId != PriorityProfile.builtInIdFor(activeAlert.tier)
+    val tierColors = semanticColors.forResolvedPolicy(
+        tier = activeAlert.tier,
+        profileId = resolvedProfileId,
+        profileAccentArgb = resolvedProfileAccent
+    )
+    val customGroupLabel = if (isCustomGroup) {
+        resolvedProfileName?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
     val canDismissInline = activeAlert.tier != PriorityTier.VERY_HIGH &&
         activeAlert.policy.allowDirectNotificationDismiss
 
@@ -1073,7 +1088,11 @@ private fun ActiveRingingNowCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PriorityBadge(tier = activeAlert.tier)
+                PriorityBadge(
+                    tier = activeAlert.tier,
+                    customLabel = customGroupLabel,
+                    customColors = if (isCustomGroup) tierColors else null
+                )
                 Text(
                     text = if (activeAlert.tier == PriorityTier.VERY_HIGH) {
                         "Stage ${activeAlert.escalationStage + 1} · ${activeAlert.elapsedSeconds}s"

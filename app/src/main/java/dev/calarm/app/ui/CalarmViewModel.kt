@@ -662,16 +662,24 @@ class CalarmViewModel @Inject constructor(
 
     fun triggerTierTestAlert(tier: PriorityTier) {
         val current = uiState.value
+        val builtInId = PriorityProfile.builtInIdFor(tier)
+        val builtInProfile = current.priorityProfiles.firstOrNull { it.id == builtInId }
+            ?: PriorityProfile.builtInDefaults(current.prioritySettings).first { it.id == builtInId }
+        triggerProfileTestAlert(builtInProfile)
+    }
+
+    fun triggerProfileTestAlert(profile: PriorityProfile) {
+        val current = uiState.value
         val formatter = if (current.preferences.use24HourClock) CalarmUiState.FMT_24H else CalarmUiState.FMT_12H
         val formattedTime = LocalTime.now().format(formatter)
-        val payload = AlarmTriggerPayload.fromTierPreview(
-            tier = tier,
-            accentColorArgb = current.activeAccentColorArgb,
+        val payload = AlarmTriggerPayload.fromProfilePreview(
+            profile = profile,
             prioritySettings = current.prioritySettings,
-            formattedTime = formattedTime
+            formattedTime = formattedTime,
+            fallbackAccentColorArgb = current.activeAccentColorArgb
         )
 
-        if (tier == PriorityTier.LOW) {
+        if (profile.baseTier == PriorityTier.LOW) {
             notificationHelper.postLowPriorityNotification(payload)
             val resolved = payload.resolvedPolicy
             if (resolved.alertMode != AlertMode.SOUND_ONLY) {
@@ -681,7 +689,8 @@ class CalarmViewModel @Inject constructor(
                     isAlarmUsage = false
                 )
             }
-            showMessage("Posted Low Priority test notification")
+            val label = if (profile.isBuiltIn) "Low Priority" else profile.name
+            showMessage("Posted $label test notification")
             return
         }
 

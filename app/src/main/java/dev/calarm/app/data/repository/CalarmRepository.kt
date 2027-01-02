@@ -195,6 +195,7 @@ class CalarmRepository internal constructor(
     )
 
     private val rescheduleMutex = Mutex()
+    private val builtInProfileSyncMutex = Mutex()
     private val rescheduleDirty = AtomicBoolean(false)
     private val pendingForceReRegister = AtomicBoolean(false)
 
@@ -240,46 +241,48 @@ class CalarmRepository internal constructor(
     }
 
     suspend fun ensureBuiltInPriorityProfiles() {
-        val prefs = prefsPort.preferences.first()
-        val existing = dao.getAllPriorityProfiles().map { it.toDomain() }
-        val existingById = existing.associateBy { it.id }
-        val nowMs = clockEpochMs()
+        builtInProfileSyncMutex.withLock {
+            val prefs = prefsPort.preferences.first()
+            val existing = dao.getAllPriorityProfiles().map { it.toDomain() }
+            val existingById = existing.associateBy { it.id }
+            val nowMs = clockEpochMs()
 
-        val missingBuiltIns = PriorityProfile.builtInDefaults(prefs.prioritySettings, nowMs)
-            .filter { it.id !in existingById }
-        if (missingBuiltIns.isNotEmpty()) {
-            dao.upsertPriorityProfiles(missingBuiltIns.map { it.toEntity() })
-        }
-
-        if (!prefs.hasSyncedPriorityProfilesV3) {
-            val refreshedById = dao.getAllPriorityProfiles()
-                .map { it.toDomain() }
-                .associateBy { it.id }
-            val syncedBuiltIns = PriorityTier.entries.map { tier ->
-                val id = PriorityProfile.builtInIdFor(tier)
-                val currentRow = refreshedById[id]
-                val dsProfile = prefs.prioritySettings.profileFor(tier)
-                if (currentRow != null) {
-                    currentRow.copy(
-                        config = PriorityProfileLifecycleRules.sanitizeTierConfig(dsProfile, tier),
-                        updatedAtEpochMs = nowMs
-                    )
-                } else {
-                    PriorityProfile(
-                        id = id,
-                        name = tier.displayName,
-                        baseTier = tier,
-                        isBuiltIn = true,
-                        sortOrder = tier.rank,
-                        accentColorArgb = PriorityProfile.defaultAccentFor(tier),
-                        config = PriorityProfileLifecycleRules.sanitizeTierConfig(dsProfile, tier),
-                        createdAtEpochMs = nowMs,
-                        updatedAtEpochMs = nowMs
-                    )
-                }
+            val missingBuiltIns = PriorityProfile.builtInDefaults(prefs.prioritySettings, nowMs)
+                .filter { it.id !in existingById }
+            if (missingBuiltIns.isNotEmpty()) {
+                dao.upsertPriorityProfiles(missingBuiltIns.map { it.toEntity() })
             }
-            dao.upsertPriorityProfiles(syncedBuiltIns.map { it.toEntity() })
-            prefsPort.markPriorityProfilesV3Synced()
+
+            if (!prefs.hasSyncedPriorityProfilesV3) {
+                val refreshedById = dao.getAllPriorityProfiles()
+                    .map { it.toDomain() }
+                    .associateBy { it.id }
+                val syncedBuiltIns = PriorityTier.entries.map { tier ->
+                    val id = PriorityProfile.builtInIdFor(tier)
+                    val currentRow = refreshedById[id]
+                    val dsProfile = prefs.prioritySettings.profileFor(tier)
+                    if (currentRow != null) {
+                        currentRow.copy(
+                            config = PriorityProfileLifecycleRules.sanitizeTierConfig(dsProfile, tier),
+                            updatedAtEpochMs = nowMs
+                        )
+                    } else {
+                        PriorityProfile(
+                            id = id,
+                            name = tier.displayName,
+                            baseTier = tier,
+                            isBuiltIn = true,
+                            sortOrder = tier.rank,
+                            accentColorArgb = PriorityProfile.defaultAccentFor(tier),
+                            config = PriorityProfileLifecycleRules.sanitizeTierConfig(dsProfile, tier),
+                            createdAtEpochMs = nowMs,
+                            updatedAtEpochMs = nowMs
+                        )
+                    }
+                }
+                dao.upsertPriorityProfiles(syncedBuiltIns.map { it.toEntity() })
+                prefsPort.markPriorityProfilesV3Synced()
+            }
         }
     }
 
@@ -477,6 +480,9 @@ class CalarmRepository internal constructor(
                 .map { it.toDomain() }
                 .filter { PriorityProfileLifecycleRules.isItemLinkedToProfile(it, previous) }
             if (linkedItems.isNotEmpty()) {
+                val profilesWithoutEdited = existingProfiles
+                    .filterNot { it.id == cleanProfile.id }
+                    .associateBy { it.id }
                 val snapshotted = linkedItems.map { item ->
                     val snapshotOverrides = EffectiveAlertPolicyResolver.materializeOverrides(
                         sourceProfile = previous.config,
@@ -486,12 +492,13 @@ class CalarmRepository internal constructor(
                         itemLegacyRingtoneTitle = item.ringtoneTitle
                     )
                     item.copy(
+                        priorityProfileId = null,
                         priorityTier = previous.baseTier,
                         useGlobalTierDefaults = false,
                         overrides = snapshotOverrides,
                         ringtoneUri = snapshotOverrides.ringtoneUri,
                         ringtoneTitle = snapshotOverrides.ringtoneTitle
-                    ).withSyncedLegacyFields(settings, updatedProfilesById)
+                    ).withSyncedLegacyFields(settings, profilesWithoutEdited)
                 }
                 dao.upsertItems(snapshotted.map { it.toEntity() })
             }
@@ -1169,6 +1176,8 @@ class CalarmRepository internal constructor(
     }
 
     private suspend fun executeRescheduleLocked(forceReRegisterAll: Boolean) {
+        ensureBuiltInPriorityProfiles()
+
         val cutoff = todayProvider().minusDays(2).toString()
         dao.purgeOldOverrides(cutoff)
         dao.purgeOldSafetyNets(cutoff)

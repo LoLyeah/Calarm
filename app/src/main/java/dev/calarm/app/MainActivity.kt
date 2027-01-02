@@ -756,7 +756,7 @@ private fun CalarmRootApp(
                                             onFixCheck = handleFixCheck,
                                             onRefreshHealth = viewModel::refreshSystemHealth,
                                             onUpdateTierDefault = { profile -> viewModel.updateTierDefault(profile) },
-                                            onPreviewTierAlert = viewModel::triggerTierTestAlert,
+                                            onPreviewPriorityProfile = viewModel::triggerProfileTestAlert,
                                             onPreviewVibration = handlePreviewVibration,
                                             onRecorderTap = handleRecorderTap,
                                             onSetLiveIslandWindow = viewModel::setLiveIslandWindow,
@@ -828,9 +828,6 @@ private fun CalarmRootApp(
                                                         onCreated(result.profile)
                                                     }
                                                 }
-                                            },
-                                            onRenamePriorityProfile = { profileId, newName ->
-                                                viewModel.renamePriorityProfile(profileId, newName)
                                             },
                                             onReorderPriorityProfiles = viewModel::reorderPriorityProfiles,
                                             onUpdatePriorityProfile = { profile, applyAll, silent ->

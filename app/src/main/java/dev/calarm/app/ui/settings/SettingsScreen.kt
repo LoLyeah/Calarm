@@ -193,7 +193,7 @@ fun SettingsScreen(
     onFixCheck: (DiagnosticCheck) -> Unit,
     onRefreshHealth: () -> Unit,
     onUpdateTierDefault: (TierDefaultProfile) -> Unit,
-    onPreviewTierAlert: (PriorityTier) -> Unit,
+    onPreviewPriorityProfile: (PriorityProfile) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (VariableVibrationProfile) -> Unit,
     onSetLiveIslandWindow: (LiveIslandWindow) -> Unit,
@@ -224,7 +224,6 @@ fun SettingsScreen(
     onShowMessage: (String) -> Unit = {},
     onCreatePriorityProfile: (name: String, baseTier: PriorityTier, accentColorArgb: Long?, onCreated: (PriorityProfile) -> Unit) -> Unit = { _, _, _, _ -> },
     onDuplicatePriorityProfile: (profileId: String, onCreated: (PriorityProfile) -> Unit) -> Unit = { _, _ -> },
-    onRenamePriorityProfile: (profileId: String, newName: String) -> Unit = { _, _ -> },
     onReorderPriorityProfiles: (orderedIds: List<String>) -> Unit = {},
     onUpdatePriorityProfile: (profile: PriorityProfile, applyToExistingLinked: Boolean, silent: Boolean) -> Unit = { _, _, _ -> },
     onDeletePriorityProfile: (profileId: String, mode: DeleteProfileMode) -> Unit = { _, _ -> },
@@ -451,9 +450,9 @@ fun SettingsScreen(
         }
     }
 
-    val previewTierWithCleanup: (PriorityTier) -> Unit = { tier ->
+    val previewProfileWithCleanup: (PriorityProfile) -> Unit = { profile ->
         stopAllPreviews()
-        onPreviewTierAlert(tier)
+        onPreviewPriorityProfile(profile)
     }
 
     val isSingleColumn = adaptive.isCompactPortrait || adaptive.contentWidthDp < 620
@@ -716,7 +715,7 @@ fun SettingsScreen(
                                 onRefreshHealth = onRefreshHealth,
                                 onUpdateTierDefault = onUpdateTierDefault,
                                 onUpdatePriorityProfile = onUpdatePriorityProfile,
-                                onPreviewTierAlert = previewTierWithCleanup,
+                                onPreviewPriorityProfile = previewProfileWithCleanup,
                                 onPreviewVibration = onPreviewVibration,
                                 onRecorderTap = onRecorderTap,
                                 onStopVibrationPreview = onStopVibrationPreview,
@@ -1081,7 +1080,7 @@ fun SettingsScreen(
                             onRefreshHealth = onRefreshHealth,
                             onUpdateTierDefault = onUpdateTierDefault,
                             onUpdatePriorityProfile = onUpdatePriorityProfile,
-                            onPreviewTierAlert = previewTierWithCleanup,
+                            onPreviewPriorityProfile = previewProfileWithCleanup,
                             onPreviewVibration = onPreviewVibration,
                             onRecorderTap = onRecorderTap,
                             onStopVibrationPreview = onStopVibrationPreview,
@@ -1140,13 +1139,10 @@ fun SettingsScreen(
             onDismiss = { editingGroupMeta = null },
             onConfirm = { updatedName, updatedAccent ->
                 editingGroupMeta = null
-                if (updatedName != target.name) {
-                    onRenamePriorityProfile(target.id, updatedName)
-                }
-                if (updatedAccent != target.accentColorArgb) {
+                if (updatedName != target.name || updatedAccent != target.accentColorArgb) {
                     onUpdatePriorityProfile(
                         target.copy(name = updatedName, accentColorArgb = updatedAccent),
-                        applyEditsToExistingLinked,
+                        true,
                         false
                     )
                 }
@@ -1793,7 +1789,7 @@ private fun LazyListScope.settingsDetailItems(
     onRefreshHealth: () -> Unit,
     onUpdateTierDefault: (TierDefaultProfile) -> Unit,
     onUpdatePriorityProfile: (PriorityProfile, Boolean, Boolean) -> Unit,
-    onPreviewTierAlert: (PriorityTier) -> Unit,
+    onPreviewPriorityProfile: (PriorityProfile) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopVibrationPreview: () -> Unit,
@@ -1853,7 +1849,7 @@ private fun LazyListScope.settingsDetailItems(
             antiIgnoreAdvancedExpanded = antiIgnoreAdvancedExpanded,
             onToggleAntiIgnoreAdvanced = onToggleAntiIgnoreAdvanced,
             onUpdatePriorityProfile = onUpdatePriorityProfile,
-            onPreviewTierAlert = onPreviewTierAlert,
+            onPreviewPriorityProfile = onPreviewPriorityProfile,
             onPreviewVibration = onPreviewVibration,
             onRecorderTap = onRecorderTap,
             onStopVibrationPreview = onStopVibrationPreview,
@@ -2059,7 +2055,7 @@ private fun LazyListScope.alertsAndHapticsDetailItems(
     antiIgnoreAdvancedExpanded: Boolean,
     onToggleAntiIgnoreAdvanced: () -> Unit,
     onUpdatePriorityProfile: (PriorityProfile, Boolean, Boolean) -> Unit,
-    onPreviewTierAlert: (PriorityTier) -> Unit,
+    onPreviewPriorityProfile: (PriorityProfile) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopVibrationPreview: () -> Unit,
@@ -2861,7 +2857,7 @@ private fun LazyListScope.alertsAndHapticsDetailItems(
     item(key = "priority_preview_cta") {
         val tierColors = LocalCalarmColors.current.forProfile(selectedProfile)
         Button(
-            onClick = { onPreviewTierAlert(selectedTier) },
+            onClick = { onPreviewPriorityProfile(selectedProfile) },
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 54.dp),
