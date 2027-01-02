@@ -1,4 +1,4 @@
-name: Signed Release APK
+name: Signed Release (GitHub APK & Play AAB)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.2.0). Defaults to v<versionName> from app/build.gradle.kts'
+        description: 'Release tag (e.g. v1.0.1). Defaults to v<versionName> from app/build.gradle.kts'
         required: false
         type: string
       prerelease:
@@ -63,26 +63,44 @@ jobs:
           chmod 600 "$KEYSTORE_FILE"
           echo "CALARM_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
+      - name: Run unit tests (GitHub & Play flavors)
+        run: ./gradlew testGithubDebugUnitTest testPlayDebugUnitTest
 
-      - name: Build signed Release APK
+      - name: Build signed GitHub APK and Play AAB
         env:
           CALARM_KEYSTORE_PASSWORD: ${{ secrets.CALARM_KEYSTORE_PASSWORD }}
           CALARM_KEY_ALIAS: ${{ secrets.CALARM_KEY_ALIAS }}
           CALARM_KEY_PASSWORD: ${{ secrets.CALARM_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleGithubRelease bundlePlayRelease
 
-      - name: Verify APK signature and stage assets
+      - name: Verify APK, AAB, and Play manifest compliance
         id: stage
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          APK_SRC="app/build/outputs/apk/github/release/app-github-release.apk"
+          AAB_SRC="app/build/outputs/bundle/playRelease/app-play-release.aab"
+          PLAY_MANIFEST="app/build/intermediates/merged_manifest/playRelease/processPlayReleaseMainManifest/AndroidManifest.xml"
+
           if [ ! -f "$APK_SRC" ]; then
-            echo "::error::Signed release APK not found at $APK_SRC (check signing configuration)."
+            echo "::error::Signed GitHub release APK not found at $APK_SRC"
             exit 1
           fi
+          if [ ! -f "$AAB_SRC" ]; then
+            echo "::error::Signed Play release AAB not found at $AAB_SRC"
+            exit 1
+          fi
+          if [ ! -f "$PLAY_MANIFEST" ]; then
+            echo "::error::Play release merged manifest not found at $PLAY_MANIFEST"
+            exit 1
+          fi
+
+          if grep -q "REQUEST_INSTALL_PACKAGES\|android.permission.INTERNET" "$PLAY_MANIFEST"; then
+            echo "::error::Forbidden permission found in Play release manifest!"
+            grep -n "REQUEST_INSTALL_PACKAGES\|android.permission.INTERNET" "$PLAY_MANIFEST"
+            exit 1
+          fi
+          echo "Verified Play release manifest has no INTERNET or REQUEST_INSTALL_PACKAGES."
 
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
@@ -94,8 +112,11 @@ jobs:
           fi
 
           BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
-          echo "Verifying APK with ${BUILD_TOOLS_DIR}/apksigner..."
+          echo "Verifying GitHub APK with ${BUILD_TOOLS_DIR}/apksigner..."
           "${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "$APK_SRC"
+
+          echo "Verifying Play AAB signature with jarsigner..."
+          jarsigner -verify "$AAB_SRC"
 
           PKG_NAME=$("${BUILD_TOOLS_DIR}/aapt2" dump badging "$APK_SRC" | sed -nE "s/^package: name='([^']+)'.*/\1/p" | head -n 1)
           echo "Verified packageName: ${PKG_NAME}"
@@ -105,15 +126,29 @@ jobs:
           fi
 
           OUT_DIR="${RUNNER_TEMP}/release-assets"
-          mkdir -p "$OUT_DIR"
+          PLAY_DIR="${RUNNER_TEMP}/play-assets"
+          mkdir -p "$OUT_DIR" "$PLAY_DIR"
+
           APK_NAME="calarm-${TAG}-release.apk"
           cp "$APK_SRC" "${OUT_DIR}/${APK_NAME}"
           (cd "$OUT_DIR" && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           cat "${OUT_DIR}/${APK_NAME}.sha256"
 
+          AAB_NAME="calarm-${TAG}-play-release.aab"
+          cp "$AAB_SRC" "${PLAY_DIR}/${AAB_NAME}"
+          (cd "$PLAY_DIR" && sha256sum "${AAB_NAME}" > "${AAB_NAME}.sha256")
+          cat "${PLAY_DIR}/${AAB_NAME}.sha256"
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "apk_path=${OUT_DIR}/${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "sha_path=${OUT_DIR}/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "play_dir=${PLAY_DIR}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Google Play AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: calarm-play-release-aab-${{ steps.stage.outputs.tag }}
+          path: ${{ steps.stage.outputs.play_dir }}/*
 
       - name: Publish GitHub Release
         env:

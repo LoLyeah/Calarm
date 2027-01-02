@@ -23,14 +23,28 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
+      - name: Run unit tests (GitHub & Play flavors)
+        run: ./gradlew testGithubDebugUnitTest testPlayDebugUnitTest
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Debug APKs (GitHub & Play flavors)
+        run: ./gradlew assembleGithubDebug assemblePlayDebug
 
-      - name: Upload Debug APK
+      - name: Verify Play flavor manifest compliance
+        run: |
+          MANIFEST="app/build/intermediates/merged_manifest/playDebug/processPlayDebugMainManifest/AndroidManifest.xml"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error::Play merged manifest not found at $MANIFEST"
+            exit 1
+          fi
+          if grep -q "REQUEST_INSTALL_PACKAGES\|android.permission.INTERNET" "$MANIFEST"; then
+            echo "::error::Forbidden permission found in Play flavor manifest!"
+            grep -n "REQUEST_INSTALL_PACKAGES\|android.permission.INTERNET" "$MANIFEST"
+            exit 1
+          fi
+          echo "Play flavor manifest verified: no INTERNET or REQUEST_INSTALL_PACKAGES."
+
+      - name: Upload GitHub Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: calarm-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: calarm-github-debug-apk
+          path: app/build/outputs/apk/github/debug/*.apk

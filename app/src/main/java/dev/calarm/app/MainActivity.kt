@@ -270,7 +270,9 @@ private fun CalarmRootApp(
 
     var pendingInstallApkPath by rememberSaveable { mutableStateOf<String?>(null) }
     var canRequestPackageInstalls by remember {
-        mutableStateOf(updateManager.canRequestPackageInstalls())
+        mutableStateOf(
+            if (BuildConfig.ENABLE_SELF_UPDATE) updateManager.canRequestPackageInstalls() else false
+        )
     }
     var canPostPromotedLiveUpdates by remember {
         mutableStateOf(liveIslandManager.canPostPromotedNotifications())
@@ -298,12 +300,14 @@ private fun CalarmRootApp(
     var pendingSafExport by remember { mutableStateOf<Pair<TemplateTransferFormat, String>?>(null) }
 
     val launchInstallerIfReady: (String) -> Unit = { apkPath ->
-        val file = File(apkPath)
-        if (!file.exists()) {
-            viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
-        } else {
-            runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
-                .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
+        if (BuildConfig.ENABLE_SELF_UPDATE) {
+            val file = File(apkPath)
+            if (!file.exists()) {
+                viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
+            } else {
+                runCatching { context.startActivity(updateManager.createInstallApkIntent(file)) }
+                    .onFailure { viewModel.showMessage("Could not launch installer: ${it.message}") }
+            }
         }
     }
 
@@ -363,6 +367,7 @@ private fun CalarmRootApp(
     val unknownSourcesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return@rememberLauncherForActivityResult
         val granted = updateManager.canRequestPackageInstalls()
         canRequestPackageInstalls = granted
         val pendingPath = pendingInstallApkPath
@@ -373,13 +378,15 @@ private fun CalarmRootApp(
     }
 
     LifecycleResumeEffect(pendingInstallApkPath) {
-        val granted = updateManager.canRequestPackageInstalls()
-        canRequestPackageInstalls = granted
         canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications()
-        val pendingPath = pendingInstallApkPath
-        if (pendingPath != null && granted) {
-            pendingInstallApkPath = null
-            launchInstallerIfReady(pendingPath)
+        if (BuildConfig.ENABLE_SELF_UPDATE) {
+            val granted = updateManager.canRequestPackageInstalls()
+            canRequestPackageInstalls = granted
+            val pendingPath = pendingInstallApkPath
+            if (pendingPath != null && granted) {
+                pendingInstallApkPath = null
+                launchInstallerIfReady(pendingPath)
+            }
         }
         onPauseOrDispose { }
     }
@@ -397,30 +404,32 @@ private fun CalarmRootApp(
     }
 
     val handleInstallApk: (String) -> Unit = { apkPath ->
-        val file = File(apkPath)
-        val granted = updateManager.canRequestPackageInstalls()
-        canRequestPackageInstalls = granted
-        if (!file.exists()) {
-            viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
-        } else if (granted) {
-            launchInstallerIfReady(apkPath)
-        } else {
-            pendingInstallApkPath = apkPath
-            viewModel.showMessage("Allow Calarm to install updates, then return")
-            runCatching {
-                unknownSourcesLauncher.launch(updateManager.createUnknownSourcesIntent(addNewTaskFlag = false))
-            }.onFailure {
+        if (BuildConfig.ENABLE_SELF_UPDATE) {
+            val file = File(apkPath)
+            val granted = updateManager.canRequestPackageInstalls()
+            canRequestPackageInstalls = granted
+            if (!file.exists()) {
+                viewModel.showMessage("Downloaded APK no longer exists. Please download again.")
+            } else if (granted) {
+                launchInstallerIfReady(apkPath)
+            } else {
+                pendingInstallApkPath = apkPath
+                viewModel.showMessage("Allow Calarm to install updates, then return")
                 runCatching {
-                    context.startActivity(updateManager.createUnknownSourcesIntent(addNewTaskFlag = true))
+                    unknownSourcesLauncher.launch(updateManager.createUnknownSourcesIntent(addNewTaskFlag = false))
                 }.onFailure {
-                    viewModel.showMessage("Open Settings -> Install unknown apps for Calarm")
+                    runCatching {
+                        context.startActivity(updateManager.createUnknownSourcesIntent(addNewTaskFlag = true))
+                    }.onFailure {
+                        viewModel.showMessage("Open Settings -> Install unknown apps for Calarm")
+                    }
                 }
             }
         }
     }
 
     LaunchedEffect(state.isLoaded) {
-        if (state.isLoaded) {
+        if (BuildConfig.ENABLE_SELF_UPDATE && state.isLoaded) {
             viewModel.maybeAutoCheckForUpdates()
         }
     }
@@ -1044,7 +1053,7 @@ private fun CalarmRootApp(
             )
         }
 
-        if (showUpdateDialog) {
+        if (BuildConfig.ENABLE_SELF_UPDATE && showUpdateDialog) {
             AppUpdateDialog(
                 updateState = updateState,
                 onDownload = viewModel::downloadUpdate,

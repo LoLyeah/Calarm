@@ -78,6 +78,11 @@ class AppUpdateManager @Inject constructor(
         currentVersion: String = BuildConfig.VERSION_NAME,
         isDebugBuild: Boolean = BuildConfig.DEBUG
     ): Result<UpdateCheckOutcome> = withContext(Dispatchers.IO) {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) {
+            return@withContext Result.failure(
+                UnsupportedOperationException("In-app updates are managed by Google Play.")
+            )
+        }
         runCatching {
             val latest = fetchLatestRelease(isDebugBuild)
             val isNewer = latest != null && AppVersionComparator.isNewer(
@@ -97,6 +102,9 @@ class AppUpdateManager @Inject constructor(
     }
 
     fun downloadApk(release: AppReleaseInfo): Flow<ApkDownloadEvent> = flow {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) {
+            throw UnsupportedOperationException("In-app APK downloads are disabled in Play builds.")
+        }
         val downloadUrl = release.apkDownloadUrl
             ?: throw IOException("This release does not attach an installable APK.")
         if (!UpdateUrlPolicy.isTrustedHttpsUrl(downloadUrl)) {
@@ -219,7 +227,11 @@ class AppUpdateManager @Inject constructor(
     }.flowOn(Dispatchers.IO)
 
     fun canRequestPackageInstalls(): Boolean =
-        runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        if (!BuildConfig.ENABLE_SELF_UPDATE) {
+            false
+        } else {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        }
 
     fun createUnknownSourcesIntent(addNewTaskFlag: Boolean = false): Intent =
         Intent(

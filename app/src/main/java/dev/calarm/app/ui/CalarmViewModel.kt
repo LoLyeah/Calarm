@@ -634,6 +634,7 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun maybeAutoCheckForUpdates() {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return
         if (hasAttemptedAutoCheck) return
         val prefs = uiState.value.preferences
         if (!prefs.autoCheckUpdates) return
@@ -646,6 +647,7 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun checkForUpdates(manual: Boolean = true) {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return
         val current = _updateState.value
         if (updateCheckJob?.isActive == true || current is AppUpdateState.Checking || current is AppUpdateState.Downloading) return
 
@@ -688,6 +690,7 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun downloadUpdate(release: AppReleaseInfo) {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return
         updateDownloadJob?.cancel()
         _showUpdateDialog.value = true
         _updateState.value = AppUpdateState.Downloading(
@@ -730,6 +733,7 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun retryUpdateDownload() {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return
         val current = _updateState.value
         val release = (current as? AppUpdateState.Error)?.release ?: return
         downloadUpdate(release)
@@ -749,6 +753,7 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun openUpdateDialog() {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return
         _showUpdateDialog.value = true
     }
 

@@ -68,21 +68,25 @@
 ## Building from Source
 Requirements: **JDK 17** and **Android SDK (API 37)**.
 
+Calarm defines two `distribution` product flavors:
+- **`github`** (default) — standalone APK build with the optional GitHub Releases update checker (`INTERNET`, `REQUEST_INSTALL_PACKAGES`).
+- **`play`** — 100% offline Google Play build (no `INTERNET`, no `REQUEST_INSTALL_PACKAGES`, in-app updater disabled).
+
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testGithubDebugUnitTest testPlayDebugUnitTest assembleGithubDebug
 ```
 
-Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+Debug APK output: `app/build/outputs/apk/github/debug/app-github-debug.apk`.
 
-### Signed Release Builds (Persistent Certificate)
-To guarantee smooth in-place upgrades across releases (instead of changing debug certificates), sign release APKs with a single persistent keystore:
+### Signed Release Builds (GitHub APK & Google Play AAB)
+To guarantee smooth in-place upgrades across releases (instead of changing debug certificates), sign release builds with a single persistent keystore:
 
 1. **Generate a release keystore once** (keep it private — never commit it to Git):
    ```bash
    keytool -genkeypair -v -keystore calarm-release.jks -alias calarm \
      -keyalg RSA -keysize 4096 -validity 10000
    ```
-2. **Local signed build**: create a gitignored `keystore.properties` in the repo root (or export `CALARM_KEYSTORE_PATH`, `CALARM_KEYSTORE_PASSWORD`, `CALARM_KEY_ALIAS`, `CALARM_KEY_PASSWORD`):
+2. **Local signed builds**: create a gitignored `keystore.properties` in the repo root (or export `CALARM_KEYSTORE_PATH`, `CALARM_KEYSTORE_PASSWORD`, `CALARM_KEY_ALIAS`, `CALARM_KEY_PASSWORD`):
    ```properties
    storeFile=calarm-release.jks
    storePassword=YOUR_STORE_PASSWORD
@@ -91,16 +95,19 @@ To guarantee smooth in-place upgrades across releases (instead of changing debug
    ```
    Then run:
    ```bash
-   ./gradlew assembleRelease
+   ./gradlew assembleGithubRelease bundlePlayRelease
    ```
-   Signed APK output: `app/build/outputs/apk/release/app-release.apk` (`dev.calarm.app`).
+   - Signed GitHub APK: `app/build/outputs/apk/github/release/app-github-release.apk` (`dev.calarm.app`)
+   - Signed Google Play AAB: `app/build/outputs/bundle/playRelease/app-play-release.aab` (`dev.calarm.app`)
 3. **GitHub Actions automated releases** ([release.yml](.github/workflows/release.yml)): add these 4 repository secrets under *Settings → Secrets and variables → Actions*:
    - `CALARM_RELEASE_KEYSTORE_BASE64` — `base64 -w 0 calarm-release.jks`
    - `CALARM_KEYSTORE_PASSWORD`
    - `CALARM_KEY_ALIAS`
    - `CALARM_KEY_PASSWORD`
 
-   Pushing a `v*` tag (or running the **Signed Release APK** workflow manually) runs unit tests, builds & verifies the signed `calarm-<tag>-release.apk` + `.sha256`, and attaches them to the GitHub Release.
+   Pushing a `v*` tag (or running the **Signed Release (GitHub APK & Play AAB)** workflow manually) runs unit tests on both flavors, verifies Play manifest compliance, publishes `calarm-<tag>-release.apk` + `.sha256` to GitHub Releases, and uploads `calarm-<tag>-play-release.aab` as a workflow artifact.
+
+See [docs/PLAY_STORE_PUBLISHING.md](docs/PLAY_STORE_PUBLISHING.md) for the complete Google Play submission checklist and [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for the privacy policy.
 
 ## License
 Calarm is free software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for full terms.
