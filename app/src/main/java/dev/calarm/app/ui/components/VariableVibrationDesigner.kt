@@ -35,31 +35,41 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -76,6 +86,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -531,7 +542,7 @@ fun VariableVibrationDesigner(
                     contentColor = onAccentColor
                 ),
                 modifier = Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .graphicsLayer {
                         scaleX = feelPulseScale
                         scaleY = feelPulseScale
@@ -639,7 +650,7 @@ fun VariableVibrationDesigner(
             onSelect = { studioTab = it },
             accentColor = accentColor,
             onAccentColor = onAccentColor,
-            minHeight = 44.dp,
+            minHeight = 48.dp,
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
         ) { tab, isSelected ->
             Text(
@@ -835,7 +846,7 @@ fun VariableVibrationDesigner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     if (showFineTuning || !cleanProfile.isDefault) {
@@ -1100,7 +1111,7 @@ fun VariableVibrationDesigner(
                                 },
                                 accentColor = accentColor,
                                 onAccentColor = onAccentColor,
-                                minHeight = 40.dp,
+                                minHeight = 48.dp,
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                             ) { mode, isSelected ->
                                 Text(
@@ -1361,7 +1372,7 @@ private fun TapRhythmStudioPane(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 46.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
@@ -1378,7 +1389,7 @@ private fun TapRhythmStudioPane(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 46.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.RestartAlt,
@@ -1392,6 +1403,15 @@ private fun TapRhythmStudioPane(
     }
 }
 
+private class CachedPulseBar(
+    val startX: Float,
+    val width: Float,
+    val height: Float,
+    val midX: Float,
+    val radius: Float,
+    val ampFraction: Float
+)
+
 @Composable
 private fun VibrationWaveformBar(
     timings: LongArray,
@@ -1404,156 +1424,381 @@ private fun VibrationWaveformBar(
     playheadFractionProvider: () -> Float?,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
-        if (size.width <= 0f || size.height <= 0f) return@Canvas
-
-        val centerY = size.height / 2f
-        val baselineHeight = 2.dp.toPx()
-        drawRoundRect(
-            color = idleColor,
-            topLeft = Offset(0f, centerY - baselineHeight / 2f),
-            size = Size(size.width, baselineHeight),
-            cornerRadius = CornerRadius(baselineHeight / 2f, baselineHeight / 2f)
-        )
-
-        val playheadX = playheadFractionProvider()?.let { it.coerceIn(0f, 1f) * size.width }
-
-        if (plannedEffect is PlannedHapticEffect.BasicEnvelopePlan && plannedEffect.controlPoints.isNotEmpty()) {
-            val pts = plannedEffect.controlPoints
-            val totalMs = pts.sumOf { it.durationMs }.coerceAtLeast(1L)
-            val maxHalfH = size.height * 0.44f
-            val topPath = Path().apply { moveTo(0f, centerY) }
-            val fillPath = Path().apply { moveTo(0f, centerY) }
-            val bottomPoints = mutableListOf<Offset>()
-            var elapsedMs = 0L
-
-            for (pt in pts) {
-                elapsedMs += pt.durationMs
-                val x = (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) * size.width
-                val h = (pt.intensity.coerceIn(0f, 1f) * maxHalfH)
-                topPath.lineTo(x, centerY - h)
-                fillPath.lineTo(x, centerY - h)
-                bottomPoints += Offset(x, centerY + h)
+    Box(
+        modifier = modifier.drawWithCache {
+            if (size.width <= 0f || size.height <= 0f) {
+                return@drawWithCache onDrawBehind { }
             }
-            for (i in bottomPoints.indices.reversed()) {
-                fillPath.lineTo(bottomPoints[i].x, bottomPoints[i].y)
-            }
-            fillPath.close()
 
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
+            val centerY = size.height / 2f
+            val baselineHeight = 2.dp.toPx()
+            val baselineCorner = CornerRadius(baselineHeight / 2f, baselineHeight / 2f)
+            val playheadOuterW = 14.dp.toPx()
+            val playheadInnerW = 6.dp.toPx()
+            val playheadBarW = 2.5.dp.toPx()
+            val playheadPadY = 2.dp.toPx()
+            val playheadBarH = (size.height - 4.dp.toPx()).coerceAtLeast(1f)
+            val playheadCorner = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+            val playheadDotR = 4.dp.toPx()
+            val playheadHitMargin = 8.dp.toPx()
+            val litPadX = 3.dp.toPx()
+            val litExtraRadius = 2.dp.toPx()
+
+            val envelopePlan = plannedEffect as? PlannedHapticEffect.BasicEnvelopePlan
+            val isEnvelope = envelopePlan != null && envelopePlan.controlPoints.isNotEmpty()
+
+            var cachedTopPath: Path? = null
+            var cachedBottomPath: Path? = null
+            var cachedFillPath: Path? = null
+            var cachedFillBrush: Brush? = null
+            var cachedEnvelopeStroke: Stroke? = null
+            var cachedPulseBars: List<CachedPulseBar> = emptyList()
+
+            if (isEnvelope && envelopePlan != null) {
+                val pts = envelopePlan.controlPoints
+                val totalMs = pts.sumOf { it.durationMs }.coerceAtLeast(1L)
+                val maxHalfH = size.height * 0.44f
+                val topPath = Path().apply { moveTo(0f, centerY) }
+                val fillPath = Path().apply { moveTo(0f, centerY) }
+                val bottomPath = Path().apply { moveTo(0f, centerY) }
+                val bottomX = FloatArray(pts.size)
+                val bottomY = FloatArray(pts.size)
+                var elapsedMs = 0L
+
+                for (idx in pts.indices) {
+                    val pt = pts[idx]
+                    elapsedMs += pt.durationMs
+                    val x = (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) * size.width
+                    val h = pt.intensity.coerceIn(0f, 1f) * maxHalfH
+                    topPath.lineTo(x, centerY - h)
+                    fillPath.lineTo(x, centerY - h)
+                    bottomX[idx] = x
+                    bottomY[idx] = centerY + h
+                    bottomPath.lineTo(x, centerY + h)
+                }
+                for (i in pts.lastIndex downTo 0) {
+                    fillPath.lineTo(bottomX[i], bottomY[i])
+                }
+                fillPath.close()
+
+                cachedTopPath = topPath
+                cachedBottomPath = bottomPath
+                cachedFillPath = fillPath
+                cachedFillBrush = Brush.verticalGradient(
                     colors = listOf(
                         accentColor.copy(alpha = 0.42f),
                         accentColor.copy(alpha = 0.16f),
                         accentColor.copy(alpha = 0.42f)
                     )
                 )
-            )
-            val strokePx = (1.6f + sharpness.coerceIn(0f, 1f) * 1.1f).dp.toPx()
-            drawPath(
-                path = topPath,
-                color = accentColor.copy(alpha = 0.92f),
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            val bottomPath = Path().apply {
-                moveTo(0f, centerY)
-                for (pt in bottomPoints) {
-                    lineTo(pt.x, pt.y)
+                val strokePx = (1.6f + sharpness.coerceIn(0f, 1f) * 1.1f).dp.toPx()
+                cachedEnvelopeStroke = Stroke(
+                    width = strokePx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            } else if (timings.size >= 2) {
+                val lastIdx = timings.lastIndex
+                val visibleCount = if (lastIdx % 2 == 0 && lastIdx >= 2) lastIdx else timings.size
+                val totalMs = VibrationStudioModel.visibleWaveformDurationMs(timings)
+                if (totalMs > 0L) {
+                    val isPrimitiveMode = plannedEffect is PlannedHapticEffect.PrimitiveCompositionPlan
+                    val minPulseW = (if (isPrimitiveMode) 4.dp else 5.dp).toPx()
+                    val maxBarH = size.height * 0.90f
+                    val minBarH = size.height * 0.24f
+                    val maxRadius = 8.dp.toPx()
+                    val cornerFactor = if (isPrimitiveMode) {
+                        1.0f - sharpness.coerceIn(0f, 1f) * 0.65f
+                    } else {
+                        1.0f
+                    }
+                    val bars = ArrayList<CachedPulseBar>(visibleCount / 2 + 1)
+                    var cursorX = 0f
+                    for (i in 1 until visibleCount) {
+                        val segMs = timings[i].coerceAtLeast(1L)
+                        val segW = (segMs.toFloat() / totalMs.toFloat()) * size.width
+                        if (i % 2 == 1) {
+                            val amp = amplitudes.getOrElse(i) { 180 }.coerceIn(0, 255)
+                            val ampFraction = (amp / 255f).coerceIn(0.15f, 1f)
+                            val barH = minBarH + (maxBarH - minBarH) * ampFraction
+                            val drawW = segW.coerceAtLeast(minPulseW).coerceAtMost(size.width - cursorX)
+                            if (drawW > 0f) {
+                                val radius = ((drawW / 2f) * cornerFactor)
+                                    .coerceAtMost(barH / 2f)
+                                    .coerceAtMost(maxRadius)
+                                bars.add(
+                                    CachedPulseBar(
+                                        startX = cursorX,
+                                        width = drawW,
+                                        height = barH,
+                                        midX = cursorX + drawW / 2f,
+                                        radius = radius,
+                                        ampFraction = ampFraction
+                                    )
+                                )
+                            }
+                        }
+                        cursorX += segW
+                    }
+                    cachedPulseBars = bars
                 }
             }
-            drawPath(
-                path = bottomPath,
-                color = accentColor.copy(alpha = 0.92f),
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        } else {
-            if (timings.size < 2) return@Canvas
-            val lastIdx = timings.lastIndex
-            val visibleCount = if (lastIdx % 2 == 0 && lastIdx >= 2) lastIdx else timings.size
-            val totalMs = VibrationStudioModel.visibleWaveformDurationMs(timings)
-            if (totalMs <= 0L) return@Canvas
 
-            val isPrimitiveMode = plannedEffect is PlannedHapticEffect.PrimitiveCompositionPlan
-            val minPulseW = (if (isPrimitiveMode) 4.dp else 5.dp).toPx()
-            val maxBarH = size.height * 0.90f
-            val minBarH = size.height * 0.24f
-            var cursorX = 0f
+            onDrawBehind {
+                drawRoundRect(
+                    color = idleColor,
+                    topLeft = Offset(0f, centerY - baselineHeight / 2f),
+                    size = Size(size.width, baselineHeight),
+                    cornerRadius = baselineCorner
+                )
 
-            for (i in 1 until visibleCount) {
-                val segMs = timings[i].coerceAtLeast(1L)
-                val segW = (segMs.toFloat() / totalMs.toFloat()) * size.width
-                val isActive = (i % 2 == 1)
-                if (isActive) {
-                    val amp = amplitudes.getOrElse(i) { 180 }.coerceIn(0, 255)
-                    val ampFraction = (amp / 255f).coerceIn(0.15f, 1f)
-                    val barH = minBarH + (maxBarH - minBarH) * ampFraction
-                    val drawW = segW.coerceAtLeast(minPulseW).coerceAtMost(size.width - cursorX)
-                    if (drawW > 0f) {
-                        val barMidX = cursorX + drawW / 2f
+                val playheadX = playheadFractionProvider()?.let { it.coerceIn(0f, 1f) * size.width }
+
+                if (cachedFillPath != null && cachedFillBrush != null && cachedTopPath != null && cachedBottomPath != null && cachedEnvelopeStroke != null) {
+                    drawPath(path = cachedFillPath, brush = cachedFillBrush)
+                    drawPath(path = cachedTopPath, color = accentColor.copy(alpha = 0.92f), style = cachedEnvelopeStroke)
+                    drawPath(path = cachedBottomPath, color = accentColor.copy(alpha = 0.92f), style = cachedEnvelopeStroke)
+                } else {
+                    for (bar in cachedPulseBars) {
                         val isLitByPlayhead = playheadX != null &&
-                            (playheadX in (cursorX - 8.dp.toPx())..(cursorX + drawW + 8.dp.toPx()))
-                        val effectiveH = if (isLitByPlayhead) (barH * 1.08f).coerceAtMost(size.height) else barH
-                        val cornerFactor = if (isPrimitiveMode) (1.0f - sharpness.coerceIn(0f, 1f) * 0.65f) else 1.0f
-                        val radius = ((drawW / 2f) * cornerFactor)
-                            .coerceAtMost(effectiveH / 2f)
-                            .coerceAtMost(8.dp.toPx())
+                            playheadX >= (bar.startX - playheadHitMargin) &&
+                            playheadX <= (bar.startX + bar.width + playheadHitMargin)
+                        val effectiveH = if (isLitByPlayhead) {
+                            (bar.height * 1.08f).coerceAtMost(size.height)
+                        } else {
+                            bar.height
+                        }
+                        val radius = bar.radius.coerceAtMost(effectiveH / 2f)
                         if (isLitByPlayhead) {
+                            val glowLeft = (bar.startX - litPadX).coerceAtLeast(0f)
+                            val glowWidth = (bar.width + litPadX * 2f).coerceAtMost(size.width - glowLeft)
                             drawRoundRect(
                                 color = playheadColor.copy(alpha = 0.28f),
-                                topLeft = Offset((cursorX - 3.dp.toPx()).coerceAtLeast(0f), centerY - effectiveH / 2f),
-                                size = Size((drawW + 6.dp.toPx()).coerceAtMost(size.width), effectiveH),
-                                cornerRadius = CornerRadius(radius + 2.dp.toPx(), radius + 2.dp.toPx())
+                                topLeft = Offset(glowLeft, centerY - effectiveH / 2f),
+                                size = Size(glowWidth, effectiveH),
+                                cornerRadius = CornerRadius(radius + litExtraRadius, radius + litExtraRadius)
                             )
                         }
-                        val barAlpha = if (isLitByPlayhead) {
-                            1f
-                        } else if (playheadX != null && barMidX > playheadX) {
-                            (0.32f + 0.40f * ampFraction).coerceIn(0.32f, 0.78f)
-                        } else {
-                            0.48f + 0.52f * ampFraction
+                        val barAlpha = when {
+                            isLitByPlayhead -> 1f
+                            playheadX != null && bar.midX > playheadX ->
+                                (0.32f + 0.40f * bar.ampFraction).coerceIn(0.32f, 0.78f)
+                            else -> 0.48f + 0.52f * bar.ampFraction
                         }
                         drawRoundRect(
                             color = accentColor.copy(alpha = barAlpha),
-                            topLeft = Offset(cursorX, centerY - effectiveH / 2f),
-                            size = Size(drawW, effectiveH),
+                            topLeft = Offset(bar.startX, centerY - effectiveH / 2f),
+                            size = Size(bar.width, effectiveH),
                             cornerRadius = CornerRadius(radius, radius)
                         )
                     }
                 }
-                cursorX += segW
+
+                if (playheadX != null) {
+                    val outerLeft = (playheadX - playheadOuterW / 2f).coerceAtLeast(0f)
+                    val outerW = playheadOuterW.coerceAtMost(size.width - outerLeft)
+                    drawRect(
+                        color = playheadColor.copy(alpha = 0.14f),
+                        topLeft = Offset(outerLeft, 0f),
+                        size = Size(outerW, size.height)
+                    )
+                    val innerLeft = (playheadX - playheadInnerW / 2f).coerceAtLeast(0f)
+                    val innerW = playheadInnerW.coerceAtMost(size.width - innerLeft)
+                    drawRect(
+                        color = playheadColor.copy(alpha = 0.24f),
+                        topLeft = Offset(innerLeft, 0f),
+                        size = Size(innerW, size.height)
+                    )
+                    drawRoundRect(
+                        color = playheadColor,
+                        topLeft = Offset(
+                            (playheadX - playheadBarW / 2f).coerceIn(0f, (size.width - playheadBarW).coerceAtLeast(0f)),
+                            playheadPadY
+                        ),
+                        size = Size(playheadBarW, playheadBarH),
+                        cornerRadius = playheadCorner
+                    )
+                    drawCircle(
+                        color = playheadColor,
+                        radius = playheadDotR,
+                        center = Offset(playheadX, centerY)
+                    )
+                }
             }
         }
+    )
+}
 
-        if (playheadX != null) {
-            val glowW = 14.dp.toPx()
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        playheadColor.copy(alpha = 0.36f),
-                        Color.Transparent
-                    ),
-                    startX = (playheadX - glowW / 2f).coerceAtLeast(0f),
-                    endX = (playheadX + glowW / 2f).coerceAtMost(size.width)
-                ),
-                topLeft = Offset((playheadX - glowW / 2f).coerceAtLeast(0f), 0f),
-                size = Size(glowW, size.height)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VibrationSelectorRow(
+    selectedPattern: VibrationPattern,
+    profile: VariableVibrationProfile,
+    accentColor: Color,
+    onAccentColor: Color,
+    onPatternSelected: (VibrationPattern) -> Unit,
+    onProfileChanged: (VariableVibrationProfile) -> Unit,
+    onPreviewPattern: (VibrationPattern, VariableVibrationProfile) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
+    onStopPreview: () -> Unit = {},
+    title: String = "Vibration pattern",
+    modifier: Modifier = Modifier
+) {
+    val semanticColors = LocalCalarmColors.current
+    val isLight = LocalIsLightTheme.current
+    val haptics = LocalHapticFeedback.current
+    val adaptedAccent = accentColor.adaptForTextOnSurface(isLight)
+    val cleanProfile = remember(profile) { profile.sanitized() }
+    val customTaps = remember(cleanProfile) { VibrationStudioModel.countActivePulses(cleanProfile) }
+    val summaryText = remember(selectedPattern, cleanProfile, customTaps) {
+        val pct = (cleanProfile.intensityScale * 100f).roundToInt()
+        if (cleanProfile.hasCustomRhythm) {
+            "Custom $customTaps-tap · $pct% · ${"%.1f".format(cleanProfile.tempoScale)}×"
+        } else {
+            "${selectedPattern.displayName} · $pct%"
+        }
+    }
+
+    var showStudioSheet by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+            .border(0.75.dp, semanticColors.hairlineBorder, RoundedCornerShape(18.dp))
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                showStudioSheet = true
+            }
+            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accentColor.copy(alpha = if (isLight) 0.14f else 0.22f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Vibration,
+                contentDescription = null,
+                tint = adaptedAccent,
+                modifier = Modifier.size(18.dp)
             )
-            drawRoundRect(
-                color = playheadColor,
-                topLeft = Offset(
-                    (playheadX - 1.25.dp.toPx()).coerceIn(0f, (size.width - 2.5.dp.toPx()).coerceAtLeast(0f)),
-                    2.dp.toPx()
-                ),
-                size = Size(2.5.dp.toPx(), (size.height - 4.dp.toPx()).coerceAtLeast(1f)),
-                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            drawCircle(
-                color = playheadColor,
-                radius = 4.dp.toPx(),
-                center = Offset(playheadX, centerY)
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+        }
+
+        IconButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onPreviewPattern(selectedPattern, cleanProfile)
+            },
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Preview $summaryText",
+                tint = adaptedAccent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+
+    if (showStudioSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                onStopPreview()
+                showStudioSheet = false
+            },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Vibration & Haptics Studio",
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    VariableVibrationDesigner(
+                        selectedPattern = selectedPattern,
+                        profile = cleanProfile,
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        onPatternSelected = onPatternSelected,
+                        onProfileChanged = onProfileChanged,
+                        onPreviewPattern = onPreviewPattern,
+                        onRecorderTap = onRecorderTap,
+                        onStopPreview = onStopPreview,
+                        title = title
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                HorizontalDivider(color = semanticColors.hairlineBorder)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onStopPreview()
+                            showStudioSheet = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = onAccentColor
+                        )
+                    ) {
+                        Text("Done", style = MaterialTheme.typography.titleMediumEmphasized)
+                    }
+                }
+            }
         }
     }
 }

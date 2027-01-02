@@ -28,18 +28,27 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CrisisAlert
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +59,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -77,6 +87,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,19 +100,42 @@ import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.diagnostics.DiagnosticCheckStatus
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import dev.calarm.app.domain.policy.PriorityProfileLifecycleRules
 import dev.calarm.app.ui.theme.CalarmHaptics
+import dev.calarm.app.ui.theme.LocalCalarmAdaptive
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
+import dev.calarm.app.ui.theme.PriorityColorSet
 import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.calarm.app.ui.theme.calarmDefaultSpatialSpec
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastSpatialSpec
+import dev.calarm.app.ui.theme.derivePriorityColorSet
+import dev.calarm.app.ui.theme.wcagContrastRatio
 import kotlinx.coroutines.delay
+
+internal enum class PrioritySelectorLayoutMode {
+    CONNECTED_SEGMENT_BAR,
+    SCROLLABLE_PILL_STRIP
+}
+
+internal fun resolvePrioritySelectorLayoutMode(
+    profileCount: Int,
+    isNarrowCompact: Boolean,
+    fontScale: Float
+): PrioritySelectorLayoutMode = if (
+    profileCount <= 4 && !isNarrowCompact && fontScale <= 1.15f
+) {
+    PrioritySelectorLayoutMode.CONNECTED_SEGMENT_BAR
+} else {
+    PrioritySelectorLayoutMode.SCROLLABLE_PILL_STRIP
+}
 
 fun priorityIcon(tier: PriorityTier): ImageVector = when (tier) {
     PriorityTier.LOW -> Icons.Rounded.NotificationsNone
@@ -151,9 +190,10 @@ fun PriorityShapeEmblem(
     iconSize: Dp = 12.dp,
     filled: Boolean = false,
     inverted: Boolean = false,
+    customColors: PriorityColorSet? = null,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalCalarmColors.current.forTier(tier)
+    val colors = customColors ?: LocalCalarmColors.current.forTier(tier)
     val shape = priorityShape(tier).toShape()
     val bgColor = when {
         inverted -> colors.onAccent.copy(alpha = 0.22f)
@@ -186,26 +226,29 @@ fun PriorityShapeEmblem(
 fun PriorityBadge(
     tier: PriorityTier,
     compact: Boolean = false,
+    customLabel: String? = null,
+    customColors: PriorityColorSet? = null,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalCalarmColors.current.forTier(tier)
+    val colors = customColors ?: LocalCalarmColors.current.forTier(tier)
     val shape = RoundedCornerShape(14.dp)
+    val displayLabel = customLabel?.trim()?.takeIf { it.isNotBlank() } ?: tier.displayName
 
     val containerColor = when (tier) {
-        PriorityTier.LOW -> Color.Transparent
+        PriorityTier.LOW -> colors.container
         PriorityTier.MEDIUM -> colors.container
         PriorityTier.HIGH -> colors.container
         PriorityTier.VERY_HIGH -> colors.accent
     }
     val contentColor = when (tier) {
-        PriorityTier.LOW -> colors.accent
+        PriorityTier.LOW -> colors.onContainer
         PriorityTier.MEDIUM -> colors.onContainer
         PriorityTier.HIGH -> colors.onContainer
         PriorityTier.VERY_HIGH -> colors.onAccent
     }
     val borderWidth = when (tier) {
         PriorityTier.LOW -> 1.dp
-        PriorityTier.MEDIUM -> 0.75.dp
+        PriorityTier.MEDIUM -> 1.dp
         PriorityTier.HIGH -> 1.25.dp
         PriorityTier.VERY_HIGH -> 0.dp
     }
@@ -233,16 +276,40 @@ fun PriorityBadge(
             size = if (compact) 16.dp else 18.dp,
             iconSize = if (compact) 10.dp else 11.dp,
             filled = tier == PriorityTier.HIGH,
-            inverted = tier == PriorityTier.VERY_HIGH
+            inverted = tier == PriorityTier.VERY_HIGH,
+            customColors = colors
         )
         Text(
-            text = tier.displayName,
+            text = displayLabel,
             style = if (compact) {
                 MaterialTheme.typography.labelSmallEmphasized
             } else {
                 MaterialTheme.typography.labelMediumEmphasized
             },
             color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun CustomModifiedBadge(
+    modifier: Modifier = Modifier
+) {
+    val semanticColors = LocalCalarmColors.current
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(semanticColors.statusWarningContainer)
+            .border(1.dp, semanticColors.statusWarning.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = "Custom",
+            style = MaterialTheme.typography.labelSmallEmphasized,
+            color = semanticColors.onStatusWarningContainer,
             maxLines = 1
         )
     }
@@ -251,10 +318,11 @@ fun PriorityBadge(
 @Composable
 fun PriorityAccentRail(
     tier: PriorityTier,
+    customColors: PriorityColorSet? = null,
     modifier: Modifier = Modifier
 ) {
     if (tier == PriorityTier.LOW) return
-    val colors = LocalCalarmColors.current.forTier(tier)
+    val colors = customColors ?: LocalCalarmColors.current.forTier(tier)
     val railWidth = when (tier) {
         PriorityTier.LOW -> 0.dp
         PriorityTier.MEDIUM -> 3.dp
@@ -292,100 +360,265 @@ fun PriorityTierSelector(
     veryHighDismissalMode: VeryHighDismissalMode? = null,
     modifier: Modifier = Modifier
 ) {
+    val builtIns = remember { PriorityProfile.builtInDefaults() }
+    PriorityProfileSelector(
+        profiles = builtIns,
+        selectedProfileId = PriorityProfile.builtInIdFor(selected),
+        selectedTier = selected,
+        onSelectProfile = { profile -> onSelect(profile.baseTier) },
+        showBehaviorSummary = showBehaviorSummary,
+        veryHighDismissalMode = veryHighDismissalMode,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun PriorityProfileSelector(
+    profiles: List<PriorityProfile>,
+    selectedProfileId: String?,
+    selectedTier: PriorityTier,
+    onSelectProfile: (PriorityProfile) -> Unit,
+    showBehaviorSummary: Boolean = true,
+    veryHighDismissalMode: VeryHighDismissalMode? = null,
+    onManageProfiles: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
-    val tiers = PriorityTier.entries
+    val adaptive = LocalCalarmAdaptive.current
+    val density = LocalDensity.current
     val spatialFloatSpec = calarmFastSpatialSpec<Float>()
+
+    val effectiveProfiles = remember(profiles) {
+        if (profiles.isEmpty()) PriorityProfile.builtInDefaults() else profiles
+    }
+    val selectedProfile = remember(effectiveProfiles, selectedProfileId, selectedTier) {
+        effectiveProfiles.firstOrNull { it.id == selectedProfileId }
+            ?: effectiveProfiles.firstOrNull { it.isBuiltIn && it.baseTier == selectedTier }
+            ?: effectiveProfiles.first()
+    }
+    val layoutMode = resolvePrioritySelectorLayoutMode(
+        profileCount = effectiveProfiles.size,
+        isNarrowCompact = adaptive.isNarrowCompact,
+        fontScale = density.fontScale
+    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            tiers.forEachIndexed { index, tier ->
-                val isSelected = tier == selected
-                val tierColors = semanticColors.forTier(tier)
-                val shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    tiers.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                }
-                val emblemScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reducedMotion) 1.12f else 1f,
-                    animationSpec = spatialFloatSpec,
-                    label = "tierEmblemScale"
-                )
-                val checkedContainer = if (tier == PriorityTier.VERY_HIGH) {
-                    tierColors.accent
-                } else {
-                    tierColors.container
-                }
-                val checkedContent = if (tier == PriorityTier.VERY_HIGH) {
-                    tierColors.onAccent
-                } else {
-                    tierColors.onContainer
-                }
-                val border = when {
-                    isSelected && tier == PriorityTier.VERY_HIGH -> null
-                    isSelected -> BorderStroke(1.25.dp, tierColors.border)
-                    else -> BorderStroke(0.75.dp, semanticColors.hairlineBorder)
-                }
-
-                ToggleButton(
-                    checked = isSelected,
-                    onCheckedChange = {
-                        if (!isSelected) {
-                            CalarmHaptics.selectionTick(
-                                context = context,
-                                highUrgency = tier == PriorityTier.VERY_HIGH
-                            )
-                            onSelect(tier)
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 58.dp),
-                    shapes = shapes,
-                    border = border,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                    colors = ToggleButtonDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        checkedContainerColor = checkedContainer,
-                        checkedContentColor = checkedContent
+        if (layoutMode == PrioritySelectorLayoutMode.CONNECTED_SEGMENT_BAR) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                effectiveProfiles.forEachIndexed { index, profile ->
+                    val isSelected = profile.id == selectedProfile.id
+                    val profileColors = semanticColors.forProfile(profile)
+                    val shapes = when (index) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        effectiveProfiles.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    }
+                    val emblemScaleState = animateFloatAsState(
+                        targetValue = if (isSelected && !reducedMotion) 1.12f else 1f,
+                        animationSpec = spatialFloatSpec,
+                        label = "profileEmblemScale"
                     )
+                    val isSolidSelected = profile.baseTier == PriorityTier.VERY_HIGH
+                    val checkedContainer = if (isSolidSelected) {
+                        profileColors.accent
+                    } else {
+                        profileColors.container
+                    }
+                    val checkedContent = if (isSolidSelected) {
+                        profileColors.onAccent
+                    } else {
+                        profileColors.onContainer
+                    }
+                    val border = when {
+                        isSelected && isSolidSelected -> null
+                        isSelected -> BorderStroke(1.25.dp, profileColors.border)
+                        else -> BorderStroke(0.75.dp, semanticColors.hairlineBorder)
+                    }
+
+                    ToggleButton(
+                        checked = isSelected,
+                        onCheckedChange = {
+                            if (!isSelected) {
+                                CalarmHaptics.selectionTick(
+                                    context = context,
+                                    highUrgency = profile.baseTier == PriorityTier.VERY_HIGH
+                                )
+                                onSelectProfile(profile)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 58.dp),
+                        shapes = shapes,
+                        border = border,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = checkedContainer,
+                            checkedContentColor = checkedContent
+                        )
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            PriorityShapeEmblem(
+                                tier = profile.baseTier,
+                                size = 22.dp,
+                                iconSize = 13.dp,
+                                filled = isSelected && !isSolidSelected,
+                                inverted = isSelected && isSolidSelected,
+                                customColors = profileColors,
+                                modifier = Modifier.graphicsLayer {
+                                    val s = emblemScaleState.value
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                            )
+                            Text(
+                                text = profile.name,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelSmallEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelSmall
+                                },
+                                color = if (isSelected) checkedContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            if (onManageProfiles != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    TextButton(
+                        onClick = onManageProfiles,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Manage priority groups", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                }
+            }
+        } else {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(effectiveProfiles, key = { it.id }) { profile ->
+                    val isSelected = profile.id == selectedProfile.id
+                    val profileColors = semanticColors.forProfile(profile)
+                    val isSolidSelected = profile.baseTier == PriorityTier.VERY_HIGH
+                    val bgColor = when {
+                        isSelected && isSolidSelected -> profileColors.accent
+                        isSelected -> profileColors.container
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                    }
+                    val fgColor = when {
+                        isSelected && isSolidSelected -> profileColors.onAccent
+                        isSelected -> profileColors.onContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    val borderColor = when {
+                        isSelected && isSolidSelected -> profileColors.accent
+                        isSelected -> profileColors.border
+                        else -> semanticColors.hairlineBorder
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(bgColor)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = borderColor,
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .semantics {
+                                role = Role.RadioButton
+                                selected = isSelected
+                            }
+                            .clickable {
+                                if (!isSelected) {
+                                    CalarmHaptics.selectionTick(
+                                        context = context,
+                                        highUrgency = profile.baseTier == PriorityTier.VERY_HIGH
+                                    )
+                                    onSelectProfile(profile)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         PriorityShapeEmblem(
-                            tier = tier,
+                            tier = profile.baseTier,
                             size = 22.dp,
                             iconSize = 13.dp,
-                            filled = isSelected && tier != PriorityTier.VERY_HIGH,
-                            inverted = isSelected && tier == PriorityTier.VERY_HIGH,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = emblemScale
-                                scaleY = emblemScale
-                            }
+                            filled = isSelected && !isSolidSelected,
+                            inverted = isSelected && isSolidSelected,
+                            customColors = profileColors
                         )
                         Text(
-                            text = if (tier == PriorityTier.VERY_HIGH) "Very High" else tier.displayName,
+                            text = profile.name,
                             style = if (isSelected) {
-                                MaterialTheme.typography.labelSmallEmphasized
+                                MaterialTheme.typography.labelLargeEmphasized
                             } else {
-                                MaterialTheme.typography.labelSmall
+                                MaterialTheme.typography.labelLarge
                             },
-                            color = if (isSelected) checkedContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = fgColor,
+                            maxLines = 1
                         )
+                    }
+                }
+
+                if (onManageProfiles != null) {
+                    item(key = "manage_groups_chip") {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                .border(1.dp, semanticColors.hairlineBorder, RoundedCornerShape(18.dp))
+                                .semantics { role = Role.Button }
+                                .clickable(onClick = onManageProfiles)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Manage",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -394,7 +627,7 @@ fun PriorityTierSelector(
         if (showBehaviorSummary) {
             val captionFadeSpec = calarmFastEffectsSpec<Float>()
             AnimatedContent(
-                targetState = selected,
+                targetState = selectedProfile,
                 transitionSpec = {
                     if (reducedMotion) {
                         EnterTransition.None togetherWith ExitTransition.None
@@ -403,33 +636,326 @@ fun PriorityTierSelector(
                     }
                 },
                 label = "priorityCaption"
-            ) { tier ->
-                val tierColors = semanticColors.forTier(tier)
+            ) { active ->
+                val activeColors = semanticColors.forProfile(active)
+                val summaryText = buildString {
+                    if (!active.isBuiltIn) {
+                        append("${active.name} (${active.baseTier.displayName}) · ")
+                    }
+                    append(
+                        priorityBehaviorSummary(
+                            tier = active.baseTier,
+                            veryHighDismissalMode = veryHighDismissalMode ?: active.config.veryHighConfig.dismissalMode
+                        )
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(tierColors.container.copy(alpha = 0.72f))
-                        .border(0.75.dp, tierColors.border.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .background(activeColors.container.copy(alpha = 0.80f))
+                        .border(1.dp, activeColors.border.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PriorityShapeEmblem(
-                        tier = tier,
+                        tier = active.baseTier,
                         size = 20.dp,
                         iconSize = 12.dp,
-                        filled = tier == PriorityTier.VERY_HIGH
+                        filled = active.baseTier == PriorityTier.VERY_HIGH,
+                        customColors = activeColors
                     )
                     Text(
-                        text = priorityBehaviorSummary(tier, veryHighDismissalMode),
+                        text = summaryText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tierColors.onContainer
+                        color = activeColors.onContainer
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+fun CustomOverridesActionBar(
+    profileName: String,
+    accentColors: PriorityColorSet,
+    onResetOverrides: () -> Unit,
+    onSaveAsGroup: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val semanticColors = LocalCalarmColors.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(semanticColors.statusWarningContainer.copy(alpha = 0.75f))
+            .border(1.dp, semanticColors.statusWarning.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Custom overrides active",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = semanticColors.onStatusWarningContainer
+                )
+                Text(
+                    text = "Modified from $profileName defaults",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semanticColors.onStatusWarningContainer
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TextButton(
+                onClick = onResetOverrides,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Restore,
+                    contentDescription = null,
+                    tint = semanticColors.onStatusWarningContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Reset",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = semanticColors.onStatusWarningContainer
+                )
+            }
+            FilledTonalButton(
+                onClick = onSaveAsGroup,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accentColors.accent,
+                    contentColor = accentColors.onAccent
+                ),
+                modifier = Modifier
+                    .weight(1.4f)
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BookmarkAdd,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Save as group",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SaveAsPriorityGroupDialog(
+    baseTier: PriorityTier,
+    existingProfiles: List<PriorityProfile>,
+    initialName: String = "",
+    initialAccentArgb: Long = PriorityProfile.defaultAccentFor(baseTier),
+    titleText: String = "Save as Priority Group",
+    confirmLabel: String = "Save Group",
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, accentColorArgb: Long) -> Unit
+) {
+    val semanticColors = LocalCalarmColors.current
+    var groupName by remember(initialName) { mutableStateOf(initialName) }
+    var selectedAccentArgb by remember(initialAccentArgb) {
+        mutableLongStateOf(PriorityProfile.ensureOpaqueColor(initialAccentArgb))
+    }
+
+    val validationError = remember(groupName, existingProfiles) {
+        if (groupName.isEmpty()) null else PriorityProfileLifecycleRules.validateName(groupName, existingProfiles)
+    }
+    val canSubmit = groupName.trim().isNotBlank() && validationError == null
+
+    val swatchOptions = remember {
+        (TemplateVisuals.accentSwatches + listOf(0xFF009688L, 0xFFFF69B4L, 0xFF767676L)).distinct()
+    }
+    val previewLight = remember(selectedAccentArgb) {
+        derivePriorityColorSet(Color(selectedAccentArgb), isLight = true, isAmoled = false)
+    }
+    val previewDark = remember(selectedAccentArgb) {
+        derivePriorityColorSet(Color(selectedAccentArgb), isLight = false, isAmoled = false)
+    }
+    val lightRatio = remember(previewLight) {
+        wcagContrastRatio(previewLight.onAccent, previewLight.accent)
+    }
+    val darkRatio = remember(previewDark) {
+        wcagContrastRatio(previewDark.onAccent, previewDark.accent)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = { Text(titleText, style = MaterialTheme.typography.headlineSmallEmphasized) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it.take(40) },
+                    label = { Text("Priority group name") },
+                    placeholder = { Text("e.g., Exam Morning, Medication") },
+                    singleLine = true,
+                    isError = validationError != null,
+                    supportingText = if (validationError != null) {
+                        { Text(validationError, color = semanticColors.statusDanger) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Accent color",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    swatchOptions.forEach { argb ->
+                        val isPicked = selectedAccentArgb == argb
+                        val swatchColor = Color(argb)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(
+                                    width = if (isPicked) 3.dp else 1.dp,
+                                    color = if (isPicked) MaterialTheme.colorScheme.onSurface else semanticColors.hairlineBorder,
+                                    shape = CircleShape
+                                )
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = isPicked
+                                    contentDescription = TemplateVisuals.swatchName(argb)
+                                }
+                                .clickable { selectedAccentArgb = argb },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isPicked) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = swatchColor.accessibleInkColor(),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFE7ECF5))
+                            .border(1.dp, previewLight.border, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(previewLight.accent)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = groupName.trim().ifBlank { baseTier.displayName },
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    color = previewLight.onAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "Light AA ${"%.1f".format(lightRatio)}:1",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF1E293B)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF1A202E))
+                            .border(1.dp, previewDark.border, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(previewDark.accent)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = groupName.trim().ifBlank { baseTier.displayName },
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    color = previewDark.onAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "Dark AA ${"%.1f".format(darkRatio)}:1",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE2E8F0)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(groupName.trim(), selectedAccentArgb) },
+                enabled = canSubmit,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(confirmLabel, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -444,9 +970,13 @@ fun PreReminderSelector(
     onLiveCountdownChange: (Boolean) -> Unit,
     onResetToDefault: () -> Unit,
     tier: PriorityTier = PriorityTier.HIGH,
+    customColors: PriorityColorSet? = null,
+    profileDisplayName: String = tier.displayName,
+    pastLeadMinutes: Set<Int> = emptySet(),
     modifier: Modifier = Modifier
 ) {
-    val tierColors = LocalCalarmColors.current.forTier(tier)
+    val tierColors = customColors ?: LocalCalarmColors.current.forTier(tier)
+    val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
     val presets = remember { listOf(5, 10, 15, 30, 60) }
     val normalizedSelected = remember(selectedMinutes) { selectedMinutes.distinct().sortedDescending() }
@@ -474,6 +1004,7 @@ fun PreReminderSelector(
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(tierColors.container)
                         .clickable(onClick = onResetToDefault)
@@ -483,7 +1014,7 @@ fun PreReminderSelector(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Restore,
-                        contentDescription = "Reset pre-reminders to tier default",
+                        contentDescription = null,
                         tint = tierColors.accent,
                         modifier = Modifier.size(14.dp)
                     )
@@ -496,9 +1027,9 @@ fun PreReminderSelector(
             } else {
                 Text(
                     text = if (defaultMinutes.isEmpty()) {
-                        "Default (${tier.displayName}: Off)"
+                        "Default ($profileDisplayName: Off)"
                     } else {
-                        "Default for ${tier.displayName}"
+                        "Default for $profileDisplayName"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -524,6 +1055,12 @@ fun PreReminderSelector(
 
             presets.forEach { mins ->
                 val isSelected = mins in normalizedSelected
+                val isPast = isSelected && mins in pastLeadMinutes
+                val labelText = if (isPast) {
+                    "${formatLeadMinutes(mins)} skipped (in past)"
+                } else {
+                    formatLeadMinutes(mins)
+                }
                 FilterChip(
                     selected = isSelected,
                     onClick = {
@@ -537,20 +1074,26 @@ fun PreReminderSelector(
                         }
                         onMinutesChange(updated)
                     },
-                    label = { Text(formatLeadMinutes(mins)) },
+                    label = { Text(labelText) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tierColors.container,
-                        selectedLabelColor = tierColors.onContainer
+                        selectedContainerColor = if (isPast) semanticColors.statusWarningContainer else tierColors.container,
+                        selectedLabelColor = if (isPast) semanticColors.onStatusWarningContainer else tierColors.onContainer
                     ),
                     modifier = Modifier.minimumInteractiveComponentSize()
                 )
             }
 
             customSelected.forEach { mins ->
+                val isPast = mins in pastLeadMinutes
+                val labelText = if (isPast) {
+                    "${formatLeadMinutes(mins)} skipped (in past)"
+                } else {
+                    formatLeadMinutes(mins)
+                }
                 FilterChip(
                     selected = true,
                     onClick = { onMinutesChange(normalizedSelected - mins) },
-                    label = { Text(formatLeadMinutes(mins)) },
+                    label = { Text(labelText) },
                     trailingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -559,9 +1102,9 @@ fun PreReminderSelector(
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tierColors.container,
-                        selectedLabelColor = tierColors.onContainer,
-                        selectedTrailingIconColor = tierColors.onContainer
+                        selectedContainerColor = if (isPast) semanticColors.statusWarningContainer else tierColors.container,
+                        selectedLabelColor = if (isPast) semanticColors.onStatusWarningContainer else tierColors.onContainer,
+                        selectedTrailingIconColor = if (isPast) semanticColors.onStatusWarningContainer else tierColors.onContainer
                     ),
                     modifier = Modifier.minimumInteractiveComponentSize()
                 )
@@ -613,7 +1156,7 @@ fun PreReminderSelector(
                             val step = if (customMinutes > 15) 5 else 1
                             customMinutes = (customMinutes - step).coerceAtLeast(1)
                         },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = if (customMinutes > 15) "-5m" else "-1m",
@@ -633,7 +1176,7 @@ fun PreReminderSelector(
                             val step = if (customMinutes >= 15) 5 else 1
                             customMinutes = (customMinutes + step).coerceAtMost(180)
                         },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = if (customMinutes >= 15) "+5m" else "+1m",
@@ -657,7 +1200,7 @@ fun PreReminderSelector(
                         containerColor = tierColors.accent,
                         contentColor = tierColors.onAccent
                     ),
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Add", fontWeight = FontWeight.Bold)
                 }
@@ -668,10 +1211,15 @@ fun PreReminderSelector(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                    .clickable { onLiveCountdownChange(!liveCountdownEnabled) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .toggleable(
+                        value = liveCountdownEnabled,
+                        role = Role.Switch,
+                        onValueChange = onLiveCountdownChange
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -690,7 +1238,7 @@ fun PreReminderSelector(
                 Spacer(Modifier.width(10.dp))
                 Switch(
                     checked = liveCountdownEnabled,
-                    onCheckedChange = onLiveCountdownChange,
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = tierColors.onAccent,
                         checkedTrackColor = tierColors.accent
@@ -783,7 +1331,7 @@ fun InlinePermissionGuardrail(
                         containerColor = accentColor,
                         contentColor = accentColor.accessibleInkColor()
                     ),
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(
                         text = actionLabel,
@@ -800,6 +1348,7 @@ fun InlinePermissionGuardrail(
 fun CountdownPill(
     targetEpochMs: Long,
     tier: PriorityTier,
+    customColors: PriorityColorSet? = null,
     modifier: Modifier = Modifier
 ) {
     var nowMs by remember(targetEpochMs) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -808,7 +1357,7 @@ fun CountdownPill(
         while (true) {
             val current = System.currentTimeMillis()
             nowMs = current
-            val remainingSec = ((targetEpochMs - current) / 1000L)
+            val remainingSec = (targetEpochMs - current) / 1000L
             if (remainingSec <= 0L) break
             delay(if (remainingSec <= 600L) 1_000L else 15_000L)
         }
@@ -837,13 +1386,13 @@ fun CountdownPill(
         }
     }
 
-    val tierColors = LocalCalarmColors.current.forTier(tier)
+    val tierColors = customColors ?: LocalCalarmColors.current.forTier(tier)
     val dotShape = priorityShape(tier).toShape()
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(tierColors.container)
-            .border(1.dp, tierColors.border.copy(alpha = 0.7f), RoundedCornerShape(50))
+            .border(1.dp, tierColors.border.copy(alpha = 0.78f), RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -938,7 +1487,7 @@ fun CompactTimeSelector(
 
             Row(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(accentColor.copy(alpha = if (isLight) 0.14f else 0.20f))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -984,7 +1533,7 @@ fun CompactTimeSelector(
                     onSelect = { useDial = it },
                     accentColor = accentColor,
                     onAccentColor = accentColor.accessibleInkColor(),
-                    minHeight = 44.dp
+                    minHeight = 48.dp
                 ) { isDialMode, isSelected ->
                     Icon(
                         imageVector = if (isDialMode) Icons.Rounded.AccessTime else Icons.Rounded.Keyboard,
@@ -1010,16 +1559,17 @@ fun CompactTimeSelector(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(-15 to "-15m", -5 to "-5m", 5 to "+5m", 15 to "+15m").forEach { (delta, label) ->
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
                                 .border(0.75.dp, semanticColors.hairlineBorder, RoundedCornerShape(14.dp))
+                                .semantics { role = Role.Button }
                                 .clickable { applyNudge(delta) },
                             contentAlignment = Alignment.Center
                         ) {

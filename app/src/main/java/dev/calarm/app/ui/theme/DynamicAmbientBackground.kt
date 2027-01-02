@@ -2,17 +2,19 @@ package dev.calarm.app.ui.theme
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,15 +63,16 @@ fun DynamicAmbientBackground(
 ) {
     val isLight = LocalIsLightTheme.current
     val blurQuality = LocalBlurQuality.current
+    val reducedMotion = LocalReducedMotion.current
     val surfaceColor = MaterialTheme.colorScheme.background
     val surfaceVariant = MaterialTheme.colorScheme.surfaceContainerLow
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
 
-    val animatedAccent by animateColorAsState(
+    val animatedAccentState = animateColorAsState(
         targetValue = accentColor,
-        animationSpec = calarmDefaultEffectsSpec(),
+        animationSpec = if (reducedMotion) snap() else calarmFastEffectsSpec(),
         label = "backdropAccent"
     )
 
@@ -99,7 +102,7 @@ fun DynamicAmbientBackground(
                     .background(baseBrush)
                     .ambientRefractionPools(
                         enabled = ambientEnabled,
-                        primaryGlow = lerp(Color(0xFFDCE6FF), animatedAccent, 0.25f),
+                        primaryGlowProvider = { lerp(Color(0xFFDCE6FF), animatedAccentState.value, 0.25f) },
                         secondaryGlow = Color(0xFFE4F4EE),
                         alphaScale = 0.24f
                     )
@@ -119,7 +122,7 @@ fun DynamicAmbientBackground(
                     .background(baseBrush)
                     .ambientRefractionPools(
                         enabled = ambientEnabled,
-                        primaryGlow = primaryColor,
+                        primaryGlowProvider = { primaryColor },
                         secondaryGlow = tertiaryColor,
                         alphaScale = (if (isLight) 0.15f else 0.20f) * intensity.coerceAtMost(1.25f)
                     )
@@ -142,7 +145,7 @@ fun DynamicAmbientBackground(
                     .background(baseBrush)
                     .ambientRefractionPools(
                         enabled = ambientEnabled,
-                        primaryGlow = animatedAccent,
+                        primaryGlowProvider = { animatedAccentState.value },
                         secondaryGlow = secondaryColor,
                         alphaScale = (if (isLight) 0.14f else 0.19f) * intensity.coerceAtMost(1.2f)
                     )
@@ -150,21 +153,15 @@ fun DynamicAmbientBackground(
         }
 
         BackgroundStyle.TEMPLATE_TONAL -> {
-            val baseBrush = remember(isLight, animatedAccent, intensity) {
-                val base = if (isLight) Color(0xFFF5F7FB) else Color(0xFF0C1018)
-                val top = lerp(base, animatedAccent, (if (isLight) 0.16f else 0.24f) * intensity.coerceAtMost(1.2f))
-                val mid = lerp(base, animatedAccent, (if (isLight) 0.06f else 0.10f) * intensity.coerceAtMost(1.2f))
-                Brush.verticalGradient(colors = listOf(top, mid, base))
-            }
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(baseBrush)
-                    .ambientRefractionPools(
-                        enabled = ambientEnabled,
-                        primaryGlow = animatedAccent,
+                    .templateTonalBackdrop(
+                        isLight = isLight,
+                        accentState = animatedAccentState,
                         secondaryGlow = secondaryColor,
-                        alphaScale = (if (isLight) 0.18f else 0.24f) * intensity.coerceAtMost(1.25f)
+                        intensity = intensity,
+                        ambientEnabled = ambientEnabled
                     )
             )
         }
@@ -246,38 +243,89 @@ private fun decodeSampledBitmap(path: String, maxDimension: Int): android.graphi
     )
 }
 
+private fun Modifier.templateTonalBackdrop(
+    isLight: Boolean,
+    accentState: State<Color>,
+    secondaryGlow: Color,
+    intensity: Float,
+    ambientEnabled: Boolean
+): Modifier {
+    val clampedIntensity = intensity.coerceAtMost(1.25f)
+    val baseColor = if (isLight) Color(0xFFF5F7FB) else Color(0xFF0C1018)
+    val topFraction = (if (isLight) 0.16f else 0.24f) * clampedIntensity
+    val midFraction = (if (isLight) 0.06f else 0.10f) * clampedIntensity
+    val poolAlpha = ((if (isLight) 0.18f else 0.24f) * clampedIntensity).coerceIn(0.05f, 0.30f)
+
+    return drawBehind {
+        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+        val accent = accentState.value
+        val top = lerp(baseColor, accent, topFraction)
+        val mid = lerp(baseColor, accent, midFraction)
+        drawRect(
+            brush = Brush.verticalGradient(colors = listOf(top, mid, baseColor))
+        )
+        if (ambientEnabled) {
+            val minDim = size.minDimension
+            val primaryCenter = Offset(x = size.width * 0.22f, y = size.height * 0.15f)
+            val primaryRadius = minDim * 0.85f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = poolAlpha), Color.Transparent),
+                    center = primaryCenter,
+                    radius = primaryRadius
+                ),
+                radius = primaryRadius,
+                center = primaryCenter
+            )
+            val secondaryCenter = Offset(x = size.width * 0.82f, y = size.height * 0.74f)
+            val secondaryRadius = minDim * 0.78f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow.copy(alpha = poolAlpha * 0.82f), Color.Transparent),
+                    center = secondaryCenter,
+                    radius = secondaryRadius
+                ),
+                radius = secondaryRadius,
+                center = secondaryCenter
+            )
+        }
+    }
+}
+
 private fun Modifier.ambientRefractionPools(
     enabled: Boolean,
-    primaryGlow: Color,
+    primaryGlowProvider: () -> Color,
     secondaryGlow: Color,
     alphaScale: Float
 ): Modifier {
     if (!enabled || alphaScale <= 0f) return this
     val clampedAlpha = alphaScale.coerceIn(0.05f, 0.30f)
-    return drawWithCache {
-        if (size.width <= 0f || size.height <= 0f) {
-            return@drawWithCache onDrawBehind { }
-        }
+    return drawBehind {
+        if (size.width <= 0f || size.height <= 0f) return@drawBehind
         val minDim = size.minDimension
         val primaryCenter = Offset(x = size.width * 0.22f, y = size.height * 0.15f)
         val primaryRadius = minDim * 0.85f
-        val primaryBrush = Brush.radialGradient(
-            colors = listOf(primaryGlow.copy(alpha = clampedAlpha), Color.Transparent),
-            center = primaryCenter,
-            radius = primaryRadius
+        val primaryGlow = primaryGlowProvider()
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(primaryGlow.copy(alpha = clampedAlpha), Color.Transparent),
+                center = primaryCenter,
+                radius = primaryRadius
+            ),
+            radius = primaryRadius,
+            center = primaryCenter
         )
 
         val secondaryCenter = Offset(x = size.width * 0.82f, y = size.height * 0.74f)
         val secondaryRadius = minDim * 0.78f
-        val secondaryBrush = Brush.radialGradient(
-            colors = listOf(secondaryGlow.copy(alpha = clampedAlpha * 0.82f), Color.Transparent),
-            center = secondaryCenter,
-            radius = secondaryRadius
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(secondaryGlow.copy(alpha = clampedAlpha * 0.82f), Color.Transparent),
+                center = secondaryCenter,
+                radius = secondaryRadius
+            ),
+            radius = secondaryRadius,
+            center = secondaryCenter
         )
-
-        onDrawBehind {
-            drawCircle(brush = primaryBrush, radius = primaryRadius, center = primaryCenter)
-            drawCircle(brush = secondaryBrush, radius = secondaryRadius, center = secondaryCenter)
-        }
     }
 }

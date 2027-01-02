@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -84,12 +85,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -100,8 +104,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -141,6 +147,7 @@ import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalHazeState
 import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
+import dev.calarm.app.ui.theme.PriorityColorSet
 import dev.calarm.app.ui.theme.alertClockHero
 import dev.calarm.app.ui.theme.calarmDefaultEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
@@ -434,7 +441,16 @@ private fun AlarmRingingScreen(
     val haptics = LocalHapticFeedback.current
 
     val tier = activeState?.tier ?: policy.tier
-    val tierColors = semanticColors.forTier(tier)
+    val activeProfileId = activeState?.priorityProfileId ?: payload.priorityProfileId ?: policy.priorityProfileId
+    val activeProfileName = activeState?.priorityProfileName ?: payload.priorityProfileName ?: policy.priorityProfileName
+    val activeProfileAccentArgb = activeState?.priorityProfileAccentArgb
+        ?: payload.priorityProfileAccentArgb
+        ?: policy.priorityProfileAccentArgb
+    val tierColors = semanticColors.forResolvedPolicy(
+        tier = tier,
+        profileId = activeProfileId,
+        profileAccentArgb = activeProfileAccentArgb
+    )
     val isVeryHigh = tier == PriorityTier.VERY_HIGH
 
     var selectedVeryHighIntent by rememberSaveable { mutableStateOf(SafetyNetStateMachine.ACTION_IM_ON_IT) }
@@ -469,6 +485,7 @@ private fun AlarmRingingScreen(
         animationSpec = calarmDefaultEffectsSpec(),
         label = "nightstandOledAlpha"
     )
+    val useNightstandPalette = nightstandOverlayAlpha >= 0.5f
 
     val canSnooze = policy.canSnooze(snoozeCountUsed)
 
@@ -497,16 +514,26 @@ private fun AlarmRingingScreen(
         }
     }
 
-    val clockInk = when {
-        isNightstandDim -> Color(0xFFE2D9CE)
+    val targetClockInk = when {
+        useNightstandPalette -> Color(0xFFE2D9CE)
         isVeryHigh -> semanticColors.takeoverOnCanvas
         else -> MaterialTheme.colorScheme.onBackground
     }
-    val subtleInk = when {
-        isNightstandDim -> Color(0xFF948B81)
+    val targetSubtleInk = when {
+        useNightstandPalette -> Color(0xFF948B81)
         isVeryHigh -> semanticColors.takeoverSubtleInk
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val clockInk by animateColorAsState(
+        targetValue = targetClockInk,
+        animationSpec = calarmDefaultEffectsSpec(),
+        label = "alertClockInk"
+    )
+    val subtleInk by animateColorAsState(
+        targetValue = targetSubtleInk,
+        animationSpec = calarmDefaultEffectsSpec(),
+        label = "alertSubtleInk"
+    )
 
     val completionFadeSpec = calarmFastEffectsSpec<Float>()
     val completionScaleSpec = calarmSlowSpatialSpec<Float>()
@@ -517,7 +544,11 @@ private fun AlarmRingingScreen(
             surfaceContainer = Color(0xFF14151B)
         )
     }
-    val nightstandTierColors = nightstandSemanticColors.forTier(tier)
+    val nightstandTierColors = nightstandSemanticColors.forResolvedPolicy(
+        tier = tier,
+        profileId = activeProfileId,
+        profileAccentArgb = activeProfileAccentArgb
+    )
     val nightstandColorScheme = remember(nightstandTierColors.accent, nightstandTierColors.onAccent) {
         darkColorScheme(
             primary = nightstandTierColors.accent,
@@ -540,7 +571,7 @@ private fun AlarmRingingScreen(
     val baseColorScheme = MaterialTheme.colorScheme
     val baseIsLight = LocalIsLightTheme.current
     val baseContentColor = LocalContentColor.current
-    val foregroundTierColors = if (isNightstandDim) nightstandTierColors else tierColors
+    val foregroundTierColors = if (useNightstandPalette) nightstandTierColors else tierColors
 
     Box(modifier = Modifier.fillMaxSize()) {
         DynamicAmbientBackground(
@@ -549,7 +580,7 @@ private fun AlarmRingingScreen(
             gradientPreset = prefs.gradientPreset,
             customWallpaperPath = prefs.customWallpaperPath,
             wallpaperDimAlpha = prefs.wallpaperDimAlpha,
-            minScrimAlpha = if (isVeryHigh) 0.68f else 0f,
+            minScrimAlpha = if (isVeryHigh) 0.68f else 0.56f,
             intensity = if (isVeryHigh) 1.2f else 1.0f,
             modifier = Modifier.hazeSource(hazeState)
         )
@@ -576,14 +607,14 @@ private fun AlarmRingingScreen(
         }
 
         MaterialTheme(
-            colorScheme = if (isNightstandDim) nightstandColorScheme else baseColorScheme,
+            colorScheme = if (useNightstandPalette) nightstandColorScheme else baseColorScheme,
             typography = MaterialTheme.typography,
             shapes = MaterialTheme.shapes
         ) {
             CompositionLocalProvider(
-                LocalIsLightTheme provides if (isNightstandDim) false else baseIsLight,
-                LocalCalarmColors provides if (isNightstandDim) nightstandSemanticColors else semanticColors,
-                LocalContentColor provides if (isNightstandDim) Color(0xFFE2D9CE) else baseContentColor
+                LocalIsLightTheme provides if (useNightstandPalette) false else baseIsLight,
+                LocalCalarmColors provides if (useNightstandPalette) nightstandSemanticColors else semanticColors,
+                LocalContentColor provides if (useNightstandPalette) Color(0xFFE2D9CE) else baseContentColor
             ) {
                 AnimatedContent(
                     targetState = completionMessage,
@@ -620,7 +651,9 @@ private fun AlarmRingingScreen(
                                 safetyNetAttempt = safetyNetAttempt,
                                 isRetrigger = isRetrigger,
                                 isServiceActive = activeState != null,
-                                nightstandDim = isNightstandDim,
+                                nightstandDim = useNightstandPalette,
+                                profileName = activeProfileName,
+                                tierColors = foregroundTierColors,
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
@@ -631,7 +664,9 @@ private fun AlarmRingingScreen(
                                 AlertContextBadge(
                                     tier = tier,
                                     templateName = payload.templateName,
-                                    nightstandDim = isNightstandDim
+                                    profileName = activeProfileName,
+                                    tierColors = foregroundTierColors,
+                                    nightstandDim = useNightstandPalette
                                 )
                             }
                         }
@@ -657,21 +692,48 @@ private fun AlarmRingingScreen(
                     ) {
                         AlertClockWithBeacon(
                             tier = tier,
+                            tierColors = foregroundTierColors,
                             escalationStage = escalationStage,
                             escalationProgress = escalationProgress,
                             isRetrigger = isRetrigger,
                             use24HourClock = prefs.use24HourClock,
                             clockInk = clockInk,
                             subtleInk = subtleInk,
-                            compact = isLandscape,
+                            compact = adaptive.isCompactLandscape,
                             narrow = adaptive.isNarrowCompact,
-                            nightstandDim = isNightstandDim
+                            nightstandDim = useNightstandPalette
                         )
+
+                        val haloColor = if (useNightstandPalette) {
+                            Color.Black
+                        } else if (isVeryHigh) {
+                            semanticColors.takeoverCanvas
+                        } else {
+                            MaterialTheme.colorScheme.background
+                        }
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp),
+                                .drawBehind {
+                                    if (!useNightstandPalette && prefs.backgroundStyle == BackgroundStyle.CUSTOM_WALLPAPER) {
+                                        val radius = size.maxDimension * 0.68f
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    haloColor.copy(alpha = 0.54f),
+                                                    haloColor.copy(alpha = 0.22f),
+                                                    Color.Transparent
+                                                ),
+                                                center = center,
+                                                radius = radius
+                                            ),
+                                            radius = radius,
+                                            center = center
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -679,7 +741,7 @@ private fun AlarmRingingScreen(
                                 text = payload.title,
                                 style = if (isVeryHigh) {
                                     MaterialTheme.typography.headlineMediumEmphasized.copy(
-                                        fontSize = if (isLandscape) 24.sp else 28.sp
+                                        fontSize = if (adaptive.isCompactLandscape) 24.sp else 28.sp
                                     )
                                 } else {
                                     MaterialTheme.typography.headlineMediumEmphasized
@@ -715,22 +777,40 @@ private fun AlarmRingingScreen(
                             }
 
                             val queuedCount = activeState?.queuedAlertCount ?: 0
+                            val nextQueuedTitle = activeState?.queuedAlerts?.firstOrNull()?.title
                             if (queuedCount > 0) {
+                                val queuedLabel = if (queuedCount == 1) {
+                                    "1 more alert queued"
+                                } else {
+                                    "$queuedCount more alerts queued"
+                                }
+                                val queuedA11y = if (!nextQueuedTitle.isNullOrBlank()) {
+                                    "$queuedLabel. Next up: $nextQueuedTitle"
+                                } else {
+                                    queuedLabel
+                                }
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .background(foregroundTierColors.container.copy(alpha = 0.85f))
+                                        .background(
+                                            if (useNightstandPalette) Color(0xFF1A1B22)
+                                            else foregroundTierColors.container
+                                        )
                                         .border(1.dp, foregroundTierColors.border, RoundedCornerShape(50))
-                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        .semantics(mergeDescendants = true) {
+                                            liveRegion = LiveRegionMode.Polite
+                                            contentDescription = queuedA11y
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        text = if (queuedCount == 1) {
-                                            "1 more alert queued"
-                                        } else {
-                                            "$queuedCount more alerts queued"
-                                        },
+                                        text = queuedLabel,
                                         style = MaterialTheme.typography.labelMediumEmphasized,
-                                        color = foregroundTierColors.onContainer
+                                        color = if (useNightstandPalette) {
+                                            Color(0xFFE2D9CE)
+                                        } else {
+                                            foregroundTierColors.onContainer
+                                        }
                                     )
                                 }
                             }
@@ -747,9 +827,10 @@ private fun AlarmRingingScreen(
                         if (canSnooze) {
                             SnoozePanel(
                                 tier = tier,
+                                tierColors = foregroundTierColors,
                                 policy = policy,
                                 snoozeCountUsed = snoozeCountUsed,
-                                nightstandDim = isNightstandDim,
+                                nightstandDim = useNightstandPalette,
                                 onSnooze = { mins ->
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onSnooze(mins)
@@ -1128,19 +1209,18 @@ private fun NightstandDimToggleButton(
 private fun AlertContextBadge(
     tier: PriorityTier,
     templateName: String,
+    profileName: String?,
+    tierColors: PriorityColorSet,
     nightstandDim: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val badgeAlpha = if (nightstandDim) 0.48f else 1f
     LiquidGlassSurface(
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .graphicsLayer { alpha = badgeAlpha },
+        modifier = modifier.heightIn(min = 42.dp),
         shape = RoundedCornerShape(50),
         role = if (nightstandDim) GlassSurfaceRole.CARD else GlassSurfaceRole.CHROME,
         tintColor = if (nightstandDim) Color(0xFF121216) else null,
-        tintAlpha = if (nightstandDim) 0.88f else 0.56f,
-        contentColor = if (nightstandDim) Color(0xFFBCB4AA) else null,
+        tintAlpha = if (nightstandDim) 0.92f else 0.56f,
+        contentColor = if (nightstandDim) Color(0xFFC6BEB4) else null,
         clearGlass = !nightstandDim
     ) {
         Row(
@@ -1148,7 +1228,12 @@ private fun AlertContextBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PriorityBadge(tier = tier, compact = true)
+            PriorityBadge(
+                tier = tier,
+                compact = true,
+                customLabel = profileName,
+                customColors = tierColors
+            )
             Text(
                 text = templateName.ifBlank { "Calarm" },
                 style = MaterialTheme.typography.labelLargeEmphasized,
@@ -1170,11 +1255,13 @@ private fun VeryHighTelemetryStrip(
     isRetrigger: Boolean,
     isServiceActive: Boolean,
     nightstandDim: Boolean,
+    profileName: String?,
+    tierColors: PriorityColorSet,
     modifier: Modifier = Modifier
 ) {
     val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
-    val vhColors = semanticColors.veryHigh
+    val vhColors = tierColors
     val elapsedFormatted = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
 
     val stageLabel = when {
@@ -1195,7 +1282,9 @@ private fun VeryHighTelemetryStrip(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = if (nightstandDim) 0.56f else 1f },
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+            },
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
@@ -1203,7 +1292,11 @@ private fun VeryHighTelemetryStrip(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PriorityBadge(tier = PriorityTier.VERY_HIGH)
+            PriorityBadge(
+                tier = PriorityTier.VERY_HIGH,
+                customLabel = profileName,
+                customColors = vhColors
+            )
 
             Box(
                 modifier = Modifier.weight(1f),
@@ -1261,6 +1354,7 @@ private fun VeryHighTelemetryStrip(
 @Composable
 private fun AlertClockWithBeacon(
     tier: PriorityTier,
+    tierColors: PriorityColorSet,
     escalationStage: Int,
     escalationProgress: Float,
     isRetrigger: Boolean,
@@ -1271,7 +1365,6 @@ private fun AlertClockWithBeacon(
     narrow: Boolean,
     nightstandDim: Boolean
 ) {
-    val tierColors = LocalCalarmColors.current.forTier(tier)
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
 
@@ -1604,25 +1697,30 @@ private fun VeryHighRadarBeacon(
     escalationStage: Int,
     modifier: Modifier = Modifier
 ) {
-    val cycleMs = when (escalationStage) {
-        0 -> 850
-        1 -> 680
-        else -> 600
+    val currentStage by rememberUpdatedState(escalationStage)
+    val phaseState = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        var lastFrameNs = 0L
+        while (true) {
+            withFrameNanos { frameNs ->
+                if (lastFrameNs != 0L) {
+                    val dtSec = ((frameNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    val cycleSec = when (currentStage) {
+                        0 -> 0.85f
+                        1 -> 0.68f
+                        else -> 0.60f
+                    }
+                    phaseState.floatValue = (phaseState.floatValue + dtSec / cycleSec) % 1f
+                }
+                lastFrameNs = frameNs
+            }
+        }
     }
-    val transition = rememberInfiniteTransition(label = "veryHighRadar")
-    val phaseA = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(cycleMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "radarA"
-    )
 
     Box(
         modifier = modifier.drawBehind {
-            val p1 = phaseA.value
+            val p1 = phaseState.floatValue
             val p2 = (p1 + 0.5f) % 1f
             val baseR = coreSize.toPx() / 2f + 10.dp.toPx()
             val maxR = (size.minDimension / 2f - 4.dp.toPx()).coerceAtLeast(baseR + 10.dp.toPx())
@@ -1647,12 +1745,12 @@ private fun VeryHighRadarBeacon(
 @Composable
 private fun SnoozePanel(
     tier: PriorityTier,
+    tierColors: PriorityColorSet,
     policy: EffectiveAlertPolicy,
     snoozeCountUsed: Int,
     nightstandDim: Boolean,
     onSnooze: (Int) -> Unit
 ) {
-    val tierColors = LocalCalarmColors.current.forTier(tier)
     val isVeryHigh = tier == PriorityTier.VERY_HIGH
     val isSafetyNetSnooze = isVeryHigh && policy.safetyNetEnabled
     val chips = remember(policy.snoozeDurationMin, isVeryHigh) {

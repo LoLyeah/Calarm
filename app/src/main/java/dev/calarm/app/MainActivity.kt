@@ -24,10 +24,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -83,6 +81,7 @@ import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.diagnostics.DiagnosticCheckId
 import dev.calarm.app.domain.diagnostics.NotificationPermissionRouter
 import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.PriorityProfileMutationResult
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
 import dev.calarm.app.domain.model.VariableVibrationProfile
@@ -581,7 +580,7 @@ private fun CalarmRootApp(
                 adaptive.formFactor == CalarmFormFactor.MEDIUM_TABLET -> 104.dp
                 else -> if (wideRailExpanded) 244.dp else 104.dp
             },
-            animationSpec = calarmDefaultSpatialSpec(),
+            animationSpec = calarmFastSpatialSpec(),
             label = "sideRailSpace"
         )
 
@@ -643,6 +642,7 @@ private fun CalarmRootApp(
                             TemplateEditorScreen(
                                 initialTemplate = activeEdit.second,
                                 prioritySettings = state.prioritySettings,
+                                priorityProfiles = state.priorityProfiles,
                                 systemHealth = state.systemHealth,
                                 use24HourClock = prefs.use24HourClock,
                                 formatHourMinute = state::formatHourMinute,
@@ -650,6 +650,20 @@ private fun CalarmRootApp(
                                 onPreviewVibration = handlePreviewVibration,
                                 onRecorderTap = handleRecorderTap,
                                 onStopPreviewVibration = viewModel::stopVibrationPreview,
+                                onSaveOverridesAsPriorityProfile = { name, baseTier, accentArgb, baseProfile, overrides, linkItemId, onCreated ->
+                                    viewModel.saveOverridesAsNewPriorityProfile(
+                                        name = name,
+                                        baseTier = baseTier,
+                                        accentColorArgb = accentArgb,
+                                        baseProfile = baseProfile,
+                                        overrides = overrides,
+                                        linkItemId = linkItemId
+                                    ) { result ->
+                                        if (result is PriorityProfileMutationResult.Success) {
+                                            onCreated(result.profile)
+                                        }
+                                    }
+                                },
                                 onAccentPreviewChange = { previewAccentArgb = it },
                                 onSave = { tpl ->
                                     previewAccentArgb = null
@@ -723,7 +737,8 @@ private fun CalarmRootApp(
                                             onExportTemplate = { exportSheetTemplates = listOf(it) },
                                             onExportAll = { exportSheetTemplates = state.templates },
                                             onOpenImport = { showImportSheet = true },
-                                            onOpenAiPrompt = { showAiPromptSheet = true }
+                                            onOpenAiPrompt = { showAiPromptSheet = true },
+                                            onReorderTemplates = viewModel::updateTemplatePriorityOrder
                                         )
 
                                         CalarmTab.CALENDAR -> CalendarScreen(
@@ -795,7 +810,41 @@ private fun CalarmRootApp(
                                                     viewModel.showMessage("Could not open system sound settings")
                                                 }
                                             },
-                                            onShowMessage = viewModel::showMessage
+                                            onShowMessage = viewModel::showMessage,
+                                            onCreatePriorityProfile = { name, baseTier, accentArgb, onCreated ->
+                                                viewModel.createPriorityProfile(
+                                                    name = name,
+                                                    baseTier = baseTier,
+                                                    accentColorArgb = accentArgb
+                                                ) { result ->
+                                                    if (result is PriorityProfileMutationResult.Success) {
+                                                        onCreated(result.profile)
+                                                    }
+                                                }
+                                            },
+                                            onDuplicatePriorityProfile = { profileId, onCreated ->
+                                                viewModel.duplicatePriorityProfile(profileId) { result ->
+                                                    if (result is PriorityProfileMutationResult.Success) {
+                                                        onCreated(result.profile)
+                                                    }
+                                                }
+                                            },
+                                            onRenamePriorityProfile = { profileId, newName ->
+                                                viewModel.renamePriorityProfile(profileId, newName)
+                                            },
+                                            onReorderPriorityProfiles = viewModel::reorderPriorityProfiles,
+                                            onUpdatePriorityProfile = { profile, applyAll, silent ->
+                                                viewModel.updatePriorityProfile(
+                                                    profile = profile,
+                                                    applyToExistingLinked = applyAll,
+                                                    silent = silent
+                                                )
+                                            },
+                                            onDeletePriorityProfile = { profileId, mode ->
+                                                viewModel.deletePriorityProfile(profileId, mode)
+                                            },
+                                            onResetBuiltInProfile = viewModel::resetBuiltInProfile,
+                                            onResetAllBuiltInProfiles = viewModel::resetAllBuiltInProfiles
                                         )
                                     }
                                 }
@@ -875,8 +924,8 @@ private fun CalarmRootApp(
 
                 AnimatedVisibility(
                     visible = !editingTemplate.first && (adaptive.isCompactPortrait || showNextUpBar),
-                    enter = if (reducedMotion) EnterTransition.None else slideInVertically { it } + fadeIn(calarmFastEffectsSpec()),
-                    exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it } + fadeOut(calarmFastEffectsSpec()),
+                    enter = if (reducedMotion) EnterTransition.None else slideInVertically(calarmFastSpatialSpec()) { it } + fadeIn(calarmFastEffectsSpec()),
+                    exit = if (reducedMotion) ExitTransition.None else slideOutVertically(calarmFastSpatialSpec()) { it } + fadeOut(calarmFastEffectsSpec()),
                     modifier = Modifier
                         .align(
                             if (adaptive.isCompactLandscape) Alignment.BottomEnd else Alignment.BottomCenter
@@ -899,14 +948,8 @@ private fun CalarmRootApp(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AnimatedVisibility(
                             visible = showNextUpBar,
-                            enter = if (reducedMotion) EnterTransition.None else expandVertically(
-                                animationSpec = calarmFastSpatialSpec(),
-                                expandFrom = Alignment.Bottom
-                            ) + slideInVertically(calarmFastSpatialSpec()) { it / 3 } + fadeIn(calarmFastEffectsSpec()),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
-                                animationSpec = calarmFastSpatialSpec(),
-                                shrinkTowards = Alignment.Bottom
-                            ) + slideOutVertically(calarmFastSpatialSpec()) { it / 3 } + fadeOut(calarmFastEffectsSpec())
+                            enter = if (reducedMotion) EnterTransition.None else slideInVertically(calarmFastSpatialSpec()) { it } + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else slideOutVertically(calarmFastSpatialSpec()) { it } + fadeOut(calarmFastEffectsSpec())
                         ) {
                             val next = state.nextUpcoming
                             if (next != null) {
@@ -981,7 +1024,20 @@ private fun CalarmRootApp(
                 onPreviewVibration = handlePreviewVibration,
                 onRecorderTap = handleRecorderTap,
                 onStopPreviewVibration = viewModel::stopVibrationPreview,
-                onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze, ringtoneUri, ringtoneTitle ->
+                onSaveOverridesAsPriorityProfile = { name, baseTier, accentArgb, baseProfile, overrides, onCreated ->
+                    viewModel.saveOverridesAsNewPriorityProfile(
+                        name = name,
+                        baseTier = baseTier,
+                        accentColorArgb = accentArgb,
+                        baseProfile = baseProfile,
+                        overrides = overrides
+                    ) { result ->
+                        if (result is PriorityProfileMutationResult.Success) {
+                            onCreated(result.profile)
+                        }
+                    }
+                },
+                onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze, ringtoneUri, ringtoneTitle, profileId ->
                     viewModel.createQuickSchedule(
                         title = title,
                         hour = h,
@@ -996,7 +1052,8 @@ private fun CalarmRootApp(
                         vibrationPattern = vib,
                         snoozeDurationMin = snooze,
                         ringtoneUri = ringtoneUri,
-                        ringtoneTitle = ringtoneTitle
+                        ringtoneTitle = ringtoneTitle,
+                        priorityProfileId = profileId
                     )
                 }
             )

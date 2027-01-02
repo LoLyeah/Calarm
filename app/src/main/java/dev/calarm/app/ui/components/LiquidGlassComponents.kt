@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -95,12 +96,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -587,34 +591,41 @@ fun FloatingGlassDock(
                         val interactionSource = remember { MutableInteractionSource() }
                         val isPressed by interactionSource.collectIsPressedAsState()
 
-                        val pressScale by animateFloatAsState(
+                        val pressScaleState = animateFloatAsState(
                             targetValue = if (isPressed && !reducedMotion) 0.94f else 1f,
                             animationSpec = spatialFloatSpec,
                             label = "navPressScale"
                         )
-                        val iconScale by animateFloatAsState(
+                        val iconScaleState = animateFloatAsState(
                             targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
                             animationSpec = spatialFloatSpec,
                             label = "navIconScale"
                         )
-                        val iconTint by animateColorAsState(
+                        val iconTintState = animateColorAsState(
                             targetValue = if (isSelected) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                             animationSpec = effectsColorSpec,
                             label = "navIconTint"
                         )
-                        val labelColor by animateColorAsState(
+                        val labelColorState = animateColorAsState(
                             targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             animationSpec = effectsColorSpec,
                             label = "navLabelColor"
                         )
+                        val iconPainter = rememberVectorPainter(tab.icon)
+                        val labelStyle = if (isSelected) {
+                            MaterialTheme.typography.labelSmallEmphasized
+                        } else {
+                            MaterialTheme.typography.labelSmall
+                        }
 
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(slotHeight)
                                 .graphicsLayer {
-                                    scaleX = pressScale
-                                    scaleY = pressScale
+                                    val s = pressScaleState.value
+                                    scaleX = s
+                                    scaleY = s
                                 }
                                 .clip(RoundedCornerShape(26.dp))
                                 .semantics {
@@ -634,26 +645,28 @@ fun FloatingGlassDock(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = null,
-                                tint = iconTint,
+                            Box(
                                 modifier = Modifier
                                     .size(if (isNarrow) 20.dp else 21.dp)
                                     .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
+                                        val s = iconScaleState.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .drawBehind {
+                                        with(iconPainter) {
+                                            draw(
+                                                size = size,
+                                                colorFilter = ColorFilter.tint(iconTintState.value)
+                                            )
+                                        }
                                     }
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(
+                            BasicText(
                                 text = tab.label,
-                                style = if (isSelected) {
-                                    MaterialTheme.typography.labelSmallEmphasized
-                                } else {
-                                    MaterialTheme.typography.labelSmall
-                                },
-                                color = labelColor,
+                                style = labelStyle,
+                                color = { labelColorState.value },
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -682,15 +695,10 @@ fun FloatingGlassDock(
             val action = onQuickAction ?: return@AnimatedVisibility
             val orbInteraction = remember { MutableInteractionSource() }
             val orbPressed by orbInteraction.collectIsPressedAsState()
-            val orbScale by animateFloatAsState(
+            val orbScaleState = animateFloatAsState(
                 targetValue = if (orbPressed && !reducedMotion) 0.92f else 1f,
                 animationSpec = spatialFloatSpec,
                 label = "orbPressScale"
-            )
-            val orbCorner by animateDpAsState(
-                targetValue = if (orbPressed) 18.dp else 28.dp,
-                animationSpec = spatialDpSpec,
-                label = "orbCorner"
             )
             val fabSize = if (isNarrow) 52.dp else 56.dp
 
@@ -698,8 +706,9 @@ fun FloatingGlassDock(
                 modifier = Modifier
                     .size(fabSize)
                     .graphicsLayer {
-                        scaleX = orbScale
-                        scaleY = orbScale
+                        val s = orbScaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
                     .clickable(
                         interactionSource = orbInteraction,
@@ -708,7 +717,7 @@ fun FloatingGlassDock(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         action()
                     },
-                shape = RoundedCornerShape(orbCorner),
+                shape = RoundedCornerShape(28.dp),
                 tintColor = accent,
                 tintAlpha = if (isLight) 0.94f else 0.88f,
                 borderAlpha = 0.44f,
@@ -754,7 +763,7 @@ fun CompactLandscapeSideDock(
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
-            .width(64.dp),
+            .width(68.dp),
         shape = RoundedCornerShape(28.dp),
         role = GlassSurfaceRole.CHROME,
         borderAlpha = 0.36f,
@@ -763,14 +772,14 @@ fun CompactLandscapeSideDock(
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp, horizontal = 8.dp),
+                .padding(vertical = 8.dp, horizontal = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (onQuickAction != null) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(accent)
                         .clickable {
@@ -792,7 +801,7 @@ fun CompactLandscapeSideDock(
                 val isSelected = tab == selectedTab
                 val interactionSource = remember { MutableInteractionSource() }
                 val isPressed by interactionSource.collectIsPressedAsState()
-                val pressScale by animateFloatAsState(
+                val pressScaleState = animateFloatAsState(
                     targetValue = if (isPressed && !reducedMotion) 0.92f else 1f,
                     animationSpec = spatialFloatSpec,
                     label = "compactSideDockPress"
@@ -823,10 +832,11 @@ fun CompactLandscapeSideDock(
 
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
+                            val s = pressScaleState.value
+                            scaleX = s
+                            scaleY = s
                         }
                         .clip(RoundedCornerShape(16.dp))
                         .background(pillBg)
@@ -1027,7 +1037,7 @@ fun CalarmWideNavigationRail(
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
     val railWidth by animateDpAsState(
         targetValue = if (expanded) 228.dp else 88.dp,
-        animationSpec = calarmDefaultSpatialSpec(),
+        animationSpec = calarmFastSpatialSpec(),
         label = "wideRailWidth"
     )
     val spatialFloatSpec = calarmFastSpatialSpec<Float>()
@@ -1121,7 +1131,7 @@ fun CalarmWideNavigationRail(
                 ) {
                     Icon(
                         imageVector = quickActionIcon,
-                        contentDescription = quickActionDescription,
+                        contentDescription = if (expanded) null else quickActionDescription,
                         tint = accent.accessibleInkColor(),
                         modifier = Modifier.size(22.dp)
                     )
@@ -1340,8 +1350,14 @@ fun NextUpMiniBar(
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
-    val tier = nextInstance.effectivePolicy.tier
-    val tierColors = LocalCalarmColors.current.forTier(tier)
+    val semanticColors = LocalCalarmColors.current
+    val policy = nextInstance.effectivePolicy
+    val tier = policy.tier
+    val tierColors = semanticColors.forResolvedPolicy(
+        tier = tier,
+        profileId = policy.priorityProfileId,
+        profileAccentArgb = policy.priorityProfileAccentArgb
+    )
     val accent = Color(nextInstance.template.accentColorArgb)
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
 
@@ -1399,7 +1415,12 @@ fun NextUpMiniBar(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (!compact) {
-                            PriorityBadge(tier = tier, compact = true)
+                            PriorityBadge(
+                                tier = tier,
+                                compact = true,
+                                customLabel = policy.priorityProfileName,
+                                customColors = tierColors
+                            )
                         }
                     }
                     Text(

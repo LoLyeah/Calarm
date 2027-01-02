@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -86,13 +87,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +113,7 @@ import dev.calarm.app.domain.model.SafetyNetState
 import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.CountdownPill
+import dev.calarm.app.ui.components.CustomModifiedBadge
 import dev.calarm.app.ui.components.DelaySplitButton
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
@@ -133,6 +140,29 @@ import java.time.format.DateTimeFormatter
 
 private val TODAY_DAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE")
 private val TODAY_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
+
+internal fun splitFormattedTimeParts(formatted: String): Pair<String, String?> {
+    val trimmed = formatted.trim()
+    val spaceIdx = trimmed.indexOf(' ')
+    if (spaceIdx <= 0 || spaceIdx >= trimmed.lastIndex) return trimmed to null
+    return trimmed.substring(0, spaceIdx) to trimmed.substring(spaceIdx + 1).trim()
+}
+
+internal fun resolveClampedHeroFontSp(baseSp: Float, fontScale: Float): Float {
+    if (!fontScale.isFinite() || fontScale <= 0f) return baseSp
+    return baseSp * (fontScale.coerceIn(0.85f, 1.15f) / fontScale)
+}
+
+internal fun resolveLaterTodayHeaderLabel(
+    allDisabled: Boolean,
+    filteredOnly: Boolean,
+    shownCount: Int,
+    totalCount: Int
+): String = when {
+    allDisabled -> "TURNED OFF ($totalCount)"
+    filteredOnly -> "LATER TODAY ($shownCount/$totalCount)"
+    else -> "LATER TODAY ($totalCount)"
+}
 
 internal enum class TodayPaneMode {
     SINGLE_COLUMN,
@@ -247,6 +277,12 @@ fun TodayScreen(
         laterTodayAll.size > 3 &&
             laterTodayAll.any { it.effectivePolicy.tier.rank >= PriorityTier.HIGH.rank } &&
             laterTodayAll.any { it.effectivePolicy.tier.rank < PriorityTier.HIGH.rank }
+    }
+
+    LaunchedEffect(showUrgencyFilter) {
+        if (!showUrgencyFilter && highPriorityFilterOnly) {
+            highPriorityFilterOnly = false
+        }
     }
 
     val todayPermissionIssues = remember(upcomingToday, state.systemHealth) {
@@ -536,13 +572,14 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
 
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .graphicsLayer {
                             scaleX = addScale
                             scaleY = addScale
                         }
                         .clip(RoundedCornerShape(16.dp))
                         .background(primary)
+                        .semantics { role = Role.Button }
                         .clickable(
                             interactionSource = addInteraction,
                             indication = null
@@ -586,7 +623,8 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
                     Text(
                         text = "ACTIVE NOW",
                         style = MaterialTheme.typography.labelMediumEmphasized,
-                        color = semanticColors.veryHigh.accent
+                        color = semanticColors.veryHigh.accent,
+                        modifier = Modifier.semantics { heading() }
                     )
 
                     if (activeAlertState != null) {
@@ -619,13 +657,6 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
             }
         }
 
-        if (showTemplatesInPrimary && state.todayTemplates.isNotEmpty()) {
-            todayActiveTemplatesItem(
-                state = state,
-                onOpenTemplate = onOpenTemplate
-            )
-        }
-
         if (state.todayInstances.isEmpty()) {
             item(key = "empty_day") {
                 EmptyDayCard(
@@ -645,6 +676,13 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
             }
         } else {
             item(key = "up_next_hero") {
+                val semanticColors = LocalCalarmColors.current
+                val heroPolicy = heroInstance.effectivePolicy
+                val heroColors = semanticColors.forResolvedPolicy(
+                    tier = heroPolicy.tier,
+                    profileId = heroPolicy.priorityProfileId,
+                    profileAccentArgb = heroPolicy.priorityProfileAccentArgb
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -654,11 +692,13 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
                         Text(
                             text = "UP NEXT",
                             style = MaterialTheme.typography.labelMediumEmphasized,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { heading() }
                         )
                         CountdownPill(
                             targetEpochMs = heroInstance.effectiveEpochMs,
-                            tier = heroInstance.effectivePolicy.tier
+                            tier = heroPolicy.tier,
+                            customColors = heroColors
                         )
                     }
 
@@ -678,6 +718,13 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
                     )
                 }
             }
+        }
+
+        if (showTemplatesInPrimary && state.todayTemplates.isNotEmpty()) {
+            todayActiveTemplatesItem(
+                state = state,
+                onOpenTemplate = onOpenTemplate
+            )
         }
     }
 }
@@ -755,19 +802,22 @@ private fun LazyListScope.todayLaterAndPastItems(
 ) {
     if (laterTodayAll.isNotEmpty()) {
         item(key = "later_header") {
+            val headerText = resolveLaterTodayHeaderLabel(
+                allDisabled = laterTodayAll.all { !it.item.isEnabled },
+                filteredOnly = highPriorityFilterOnly,
+                shownCount = laterTodayDisplayed.size,
+                totalCount = laterTodayAll.size
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (laterTodayAll.all { !it.item.isEnabled }) {
-                        "TURNED OFF (${laterTodayAll.size})"
-                    } else {
-                        "LATER TODAY (${laterTodayAll.size})"
-                    },
+                    text = headerText,
                     style = MaterialTheme.typography.labelMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { heading() }
                 )
 
                 if (showUrgencyFilter) {
@@ -775,9 +825,9 @@ private fun LazyListScope.todayLaterAndPastItems(
                         options = listOf(false, true),
                         selectedOption = highPriorityFilterOnly,
                         onSelect = onChangeHighPriorityFilter,
-                        minHeight = 40.dp,
+                        minHeight = 48.dp,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.width(152.dp)
+                        modifier = Modifier.width(156.dp)
                     ) { isHighOnly, isSelected ->
                         Text(
                             text = if (isHighOnly) "High+" else "All",
@@ -789,11 +839,50 @@ private fun LazyListScope.todayLaterAndPastItems(
                             maxLines = 1
                         )
                     }
+                } else if (highPriorityFilterOnly) {
+                    TextButton(
+                        onClick = { onChangeHighPriorityFilter(false) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Clear High+ filter", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                }
+            }
+        }
+
+        if (highPriorityFilterOnly && laterTodayDisplayed.isEmpty()) {
+            item(key = "later_filter_empty") {
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    role = GlassSurfaceRole.SUBTLE
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "No High+ alerts left",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FilledTonalButton(
+                            onClick = { onChangeHighPriorityFilter(false) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Show all (${laterTodayAll.size})", style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+                    }
                 }
             }
         }
 
         items(laterTodayDisplayed, key = { it.instanceKey }) { instance ->
+            val reducedMotion = LocalReducedMotion.current
             val expanded = expandedLaterKey == instance.instanceKey
             CompactLaterCard(
                 instance = instance,
@@ -809,7 +898,11 @@ private fun LazyListScope.todayLaterAndPastItems(
                 onSkip = { onSkipInstance(instance) },
                 onRestore = { onRestoreInstance(instance) },
                 onToggleEnabled = { enabled -> onToggleItemEnabled(instance.item.id, enabled) },
-                modifier = Modifier.animateItem()
+                modifier = if (reducedMotion) {
+                    Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
+                } else {
+                    Modifier.animateItem()
+                }
             )
         }
     }
@@ -834,7 +927,11 @@ private fun LazyListScope.todayLaterAndPastItems(
             )
 
             Column(
-                modifier = Modifier.animateItem(),
+                modifier = if (reducedMotion) {
+                    Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
+                } else {
+                    Modifier.animateItem()
+                },
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 LiquidGlassSurface(
@@ -1140,15 +1237,21 @@ private fun HeroUpcomingCard(
     onToggleEnabled: (Boolean) -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
-    val tier = instance.effectivePolicy.tier
-    val tierColors = semanticColors.forTier(tier)
+    val density = LocalDensity.current
+    val policy = instance.effectivePolicy
+    val tier = policy.tier
+    val tierColors = semanticColors.forResolvedPolicy(
+        tier = tier,
+        profileId = policy.priorityProfileId,
+        profileAccentArgb = policy.priorityProfileAccentArgb
+    )
     val accent = Color(instance.template.accentColorArgb)
 
     val minsLeft = ((instance.effectiveEpochMs - nowEpochMs) / 60_000L).coerceIn(0L, 720L)
     val progress = 1f - (minsLeft / 720f)
     val preSummary = formatPreReminderSummary(
-        leadMinutes = instance.effectivePolicy.preReminders.leadMinutes,
-        liveCountdown = instance.effectivePolicy.preReminders.enableLiveCountdown
+        leadMinutes = policy.preReminders.leadMinutes,
+        liveCountdown = policy.preReminders.enableLiveCountdown
     )
 
     val timeWeight = when (tier) {
@@ -1156,6 +1259,15 @@ private fun HeroUpcomingCard(
         PriorityTier.MEDIUM -> FontWeight.ExtraBold
         PriorityTier.HIGH -> FontWeight.Black
         PriorityTier.VERY_HIGH -> FontWeight.Black
+    }
+    val (clockDigits, amPmPart) = remember(formattedEffective) {
+        splitFormattedTimeParts(formattedEffective)
+    }
+    val clampedHeroSp = remember(heroClockSp, density.fontScale) {
+        resolveClampedHeroFontSp(heroClockSp, density.fontScale)
+    }
+    val clampedAmPmSp = remember(density.fontScale) {
+        resolveClampedHeroFontSp(18f, density.fontScale)
     }
 
     LiquidGlassSurface(
@@ -1171,7 +1283,7 @@ private fun HeroUpcomingCard(
                 .padding(horizontal = 16.dp, vertical = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PriorityAccentRail(tier = tier)
+            PriorityAccentRail(tier = tier, customColors = tierColors)
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -1185,21 +1297,49 @@ private fun HeroUpcomingCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = formattedEffective,
+                                text = clockDigits,
                                 style = MaterialTheme.typography.displayLargeEmphasized.copy(
-                                    fontSize = heroClockSp.sp,
-                                    lineHeight = (heroClockSp + 4f).sp,
+                                    fontSize = clampedHeroSp.sp,
+                                    lineHeight = (clampedHeroSp + 4f).sp,
                                     fontWeight = timeWeight
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
-                            PriorityBadge(tier = tier)
+                            if (amPmPart != null) {
+                                Text(
+                                    text = amPmPart,
+                                    style = MaterialTheme.typography.titleMediumEmphasized.copy(
+                                        fontSize = clampedAmPmSp.sp,
+                                        lineHeight = (clampedAmPmSp + 4f).sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(bottom = 7.dp)
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PriorityBadge(
+                                tier = tier,
+                                customLabel = policy.priorityProfileName,
+                                customColors = tierColors
+                            )
+                            if (!instance.item.useGlobalTierDefaults) {
+                                CustomModifiedBadge()
+                            }
                         }
 
                         if (instance.isDelayed || instance.isSnoozed) {
@@ -1241,6 +1381,9 @@ private fun HeroUpcomingCard(
                     Switch(
                         checked = instance.item.isEnabled,
                         onCheckedChange = onToggleEnabled,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Enable ${instance.item.title} alarm"
+                        },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = tierColors.onAccent,
                             checkedTrackColor = tierColors.accent
@@ -1278,11 +1421,10 @@ private fun HeroUpcomingCard(
                     trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
                 )
 
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     DelaySplitButton(
                         defaultMinutes = defaultDelayMin,
@@ -1291,12 +1433,15 @@ private fun HeroUpcomingCard(
                         onOpenAdvancedDelay = onOpenAdvancedDelay
                     )
 
+                    Spacer(Modifier.weight(1f))
+
                     if (instance.isDelayed || instance.isSnoozed) {
                         ActionPillButton(
                             label = "Reset",
                             icon = Icons.Rounded.Restore,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            compact = true,
                             onClick = onRestore
                         )
                     }
@@ -1304,8 +1449,9 @@ private fun HeroUpcomingCard(
                     ActionPillButton(
                         label = "Done",
                         icon = Icons.Rounded.Check,
-                        tint = semanticColors.statusSuccess,
+                        tint = semanticColors.onStatusSuccessContainer,
                         container = semanticColors.statusSuccessContainer,
+                        compact = true,
                         onClick = onDone
                     )
 
@@ -1314,6 +1460,7 @@ private fun HeroUpcomingCard(
                         icon = Icons.Rounded.SkipNext,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                        compact = true,
                         onClick = onSkip
                     )
                 }
@@ -1343,8 +1490,13 @@ private fun CompactLaterCard(
     val semanticColors = LocalCalarmColors.current
     val reducedMotion = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
-    val tier = instance.effectivePolicy.tier
-    val tierColors = semanticColors.forTier(tier)
+    val policy = instance.effectivePolicy
+    val tier = policy.tier
+    val tierColors = semanticColors.forResolvedPolicy(
+        tier = tier,
+        profileId = policy.priorityProfileId,
+        profileAccentArgb = policy.priorityProfileAccentArgb
+    )
     val accent = Color(instance.template.accentColorArgb)
     val isDisabled = !instance.item.isEnabled
     val chevronRotation by animateFloatAsState(
@@ -1354,8 +1506,8 @@ private fun CompactLaterCard(
     )
 
     val preSummary = formatPreReminderSummary(
-        leadMinutes = instance.effectivePolicy.preReminders.leadMinutes,
-        liveCountdown = instance.effectivePolicy.preReminders.enableLiveCountdown
+        leadMinutes = policy.preReminders.leadMinutes,
+        liveCountdown = policy.preReminders.enableLiveCountdown
     )
 
     val timeWeight = when (tier) {
@@ -1368,13 +1520,12 @@ private fun CompactLaterCard(
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (isDisabled) 0.56f else 1f)
             .clickable(enabled = !isDisabled) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleExpand()
             },
         shape = RoundedCornerShape(26.dp),
-        role = GlassSurfaceRole.CARD,
+        role = if (isDisabled) GlassSurfaceRole.SUBTLE else GlassSurfaceRole.CARD,
         accentRimColor = if (!isDisabled && (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH)) {
             tierColors.accent
         } else {
@@ -1388,7 +1539,9 @@ private fun CompactLaterCard(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PriorityAccentRail(tier = tier)
+            if (!isDisabled) {
+                PriorityAccentRail(tier = tier, customColors = tierColors)
+            }
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -1403,22 +1556,33 @@ private fun CompactLaterCard(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = formattedEffective,
-                                style = MaterialTheme.typography.headlineMediumEmphasized.copy(fontWeight = timeWeight),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.headlineMediumEmphasized.copy(
+                                    fontWeight = timeWeight,
+                                    textDecoration = if (isDisabled) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false
                             )
-                            PriorityBadge(tier = tier, compact = true)
+                            PriorityBadge(
+                                tier = tier,
+                                compact = true,
+                                customLabel = policy.priorityProfileName,
+                                customColors = tierColors
+                            )
+                            if (!instance.item.useGlobalTierDefaults) {
+                                CustomModifiedBadge()
+                            }
                             Text(
                                 text = if (isDisabled) "Off" else countdownLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1426,12 +1590,14 @@ private fun CompactLaterCard(
 
                         Text(
                             text = instance.item.title,
-                            style = if (tier.rank >= PriorityTier.HIGH.rank) {
+                            style = (if (tier.rank >= PriorityTier.HIGH.rank) {
                                 MaterialTheme.typography.titleMediumEmphasized
                             } else {
                                 MaterialTheme.typography.titleMedium
-                            },
-                            color = MaterialTheme.colorScheme.onSurface,
+                            }).copy(
+                                textDecoration = if (isDisabled) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1444,11 +1610,9 @@ private fun CompactLaterCard(
                                 text = buildString {
                                     append(instance.template.name)
                                     if (preSummary != "Off") append(" · Pre: $preSummary")
-                                    if (instance.isDelayed) append(" · +${instance.delayMinutes}m")
-                                    else if (instance.isSnoozed) append(" · Snoozed")
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -1474,6 +1638,9 @@ private fun CompactLaterCard(
                         Switch(
                             checked = instance.item.isEnabled,
                             onCheckedChange = onToggleEnabled,
+                            modifier = Modifier.semantics {
+                                contentDescription = "Enable ${instance.item.title} alarm"
+                            },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = tierColors.onAccent,
                                 checkedTrackColor = tierColors.accent
@@ -1531,7 +1698,7 @@ private fun CompactLaterCard(
                             ActionPillButton(
                                 label = "Done",
                                 icon = Icons.Rounded.Check,
-                                tint = semanticColors.statusSuccess,
+                                tint = semanticColors.onStatusSuccessContainer,
                                 container = semanticColors.statusSuccessContainer,
                                 onClick = onDone
                             )
@@ -1558,13 +1725,17 @@ private fun CompletedOrPastRow(
     onToggleEnabled: (Boolean) -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
-    val tierColors = semanticColors.forTier(instance.effectivePolicy.tier)
+    val policy = instance.effectivePolicy
+    val tierColors = semanticColors.forResolvedPolicy(
+        tier = policy.tier,
+        profileId = policy.priorityProfileId,
+        profileAccentArgb = policy.priorityProfileAccentArgb
+    )
     val isDisabled = !instance.item.isEnabled
+    val struckThrough = isDisabled || instance.isSkipped || instance.isCompleted
 
     LiquidGlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (isDisabled) 0.56f else 0.80f),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         role = GlassSurfaceRole.SUBTLE
     ) {
@@ -1578,7 +1749,7 @@ private fun CompletedOrPastRow(
             Text(
                 text = formattedTime,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    textDecoration = if (instance.isSkipped || instance.isCompleted) {
+                    textDecoration = if (struckThrough) {
                         TextDecoration.LineThrough
                     } else {
                         TextDecoration.None
@@ -1590,8 +1761,10 @@ private fun CompletedOrPastRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = instance.item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        textDecoration = if (struckThrough) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1611,6 +1784,9 @@ private fun CompletedOrPastRow(
                 Switch(
                     checked = false,
                     onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Enable ${instance.item.title} alarm"
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = tierColors.onAccent,
                         checkedTrackColor = tierColors.accent
@@ -1695,7 +1871,8 @@ private fun ActionPillButton(
     icon: ImageVector,
     tint: Color,
     container: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    compact: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -1703,22 +1880,31 @@ private fun ActionPillButton(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(container)
+            .semantics {
+                role = Role.Button
+                if (compact) {
+                    contentDescription = label
+                }
+            }
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 8.dp),
+            .padding(horizontal = if (compact) 10.dp else 11.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = tint,
             modifier = Modifier.size(16.dp)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMediumEmphasized,
-            color = tint
-        )
+        if (!compact) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMediumEmphasized,
+                color = tint,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1923,7 +2109,12 @@ fun DelayOptionsSheet(
     var selectedMinutes by remember { mutableIntStateOf(15) }
     var cascadeTemplate by remember { mutableStateOf(false) }
     val isLight = LocalIsLightTheme.current
-    val tierColors = LocalCalarmColors.current.forTier(instance.effectivePolicy.tier)
+    val policy = instance.effectivePolicy
+    val tierColors = LocalCalarmColors.current.forResolvedPolicy(
+        tier = policy.tier,
+        profileId = policy.priorityProfileId,
+        profileAccentArgb = policy.priorityProfileAccentArgb
+    )
     val accent = tierColors.accent
     val onAccent = accent.accessibleInkColor()
 
@@ -2021,10 +2212,15 @@ fun DelayOptionsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(tierColors.container.copy(alpha = 0.72f))
                     .border(1.dp, tierColors.border, RoundedCornerShape(22.dp))
-                    .clickable { cascadeTemplate = !cascadeTemplate }
+                    .toggleable(
+                        value = cascadeTemplate,
+                        role = Role.Switch,
+                        onValueChange = { cascadeTemplate = it }
+                    )
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2043,7 +2239,7 @@ fun DelayOptionsSheet(
                 Spacer(Modifier.width(12.dp))
                 Switch(
                     checked = cascadeTemplate,
-                    onCheckedChange = { cascadeTemplate = it },
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = onAccent,
                         checkedTrackColor = accent

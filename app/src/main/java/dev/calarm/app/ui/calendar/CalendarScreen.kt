@@ -4,8 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
@@ -52,24 +53,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.PriorityTier
-import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.ui.CalarmUiState
+import dev.calarm.app.ui.components.CustomModifiedBadge
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
 import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSurface
@@ -168,7 +173,12 @@ fun CalendarScreen(
                     .fillMaxSize()
                     .widthIn(max = 740.dp)
                     .statusBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance),
+                contentPadding = PaddingValues(
+                    start = if (adaptive.isNarrowCompact) 12.dp else 16.dp,
+                    end = if (adaptive.isNarrowCompact) 12.dp else 16.dp,
+                    top = 16.dp,
+                    bottom = bottomClearance
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item(key = "header") {
@@ -244,7 +254,8 @@ private fun CalendarMonthHeader(
                 style = MaterialTheme.typography.headlineLargeEmphasized,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
             )
         }
 
@@ -265,7 +276,8 @@ private fun CalendarMonthHeader(
             ) {
                 LiquidGlassSurface(
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
+                        .semantics { role = Role.Button }
                         .clickable {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onJumpToday()
@@ -274,12 +286,18 @@ private fun CalendarMonthHeader(
                     role = GlassSurfaceRole.HERO,
                     clearGlass = true
                 ) {
-                    Text(
-                        text = "Today",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                        color = adaptedPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Today",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            color = adaptedPrimary
+                        )
+                    }
                 }
             }
 
@@ -294,7 +312,7 @@ private fun CalendarMonthHeader(
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectMonth(month.minusMonths(1))
                         },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ChevronLeft,
@@ -307,7 +325,7 @@ private fun CalendarMonthHeader(
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectMonth(month.plusMonths(1))
                         },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
@@ -342,14 +360,26 @@ private fun CalendarMonthGridCard(
     val slideSpec = calarmFastSpatialSpec<IntOffset>()
     val fadeSpec = calarmFastEffectsSpec<Float>()
 
+    val resolvedDotColors = remember(state.calendarMonthDotMap, semanticColors) {
+        state.calendarMonthDotMap.mapValues { (_, dots) ->
+            dots.map { dot ->
+                when {
+                    dot.profileAccentColorArgb != null -> Color(dot.profileAccentColorArgb)
+                    dot.tier != null -> semanticColors.forTier(dot.tier).accent
+                    else -> Color(dot.fallbackColorArgb)
+                }
+            }
+        }
+    }
+
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         role = GlassSurfaceRole.CARD
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 8.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 6.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 DayOfWeek.entries.forEach { day ->
@@ -394,38 +424,17 @@ private fun CalendarMonthGridCard(
                     cells.chunked(7)
                 }
 
-                val monthDotColors = remember(targetMonth, state.selectedCalendarMonth, state.calendarMonthDotMap, state.templates, state.priorityProfiles, semanticColors) {
-                    val dotMap = if (targetMonth == state.selectedCalendarMonth) {
-                        state.calendarMonthDotMap
-                    } else {
-                        ScheduleResolver.buildMonthDotMap(
-                            month = targetMonth,
-                            templates = state.templates,
-                            priorityProfilesById = state.priorityProfiles.associateBy { it.id }
-                        )
-                    }
-                    dotMap.mapValues { (_, dots) ->
-                        dots.map { dot ->
-                            when {
-                                dot.profileAccentColorArgb != null -> Color(dot.profileAccentColorArgb)
-                                dot.tier != null -> semanticColors.forTier(dot.tier).accent
-                                else -> Color(dot.fallbackColorArgb)
-                            }
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp)) {
                     monthCells.forEach { week ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             week.forEach { cellDate ->
                                 if (cellDate == null) {
                                     Spacer(Modifier.weight(1f))
                                 } else {
-                                    val dayDotColors = monthDotColors[cellDate].orEmpty()
+                                    val dayDotColors = resolvedDotColors[cellDate].orEmpty()
                                     val isSelected = cellDate == selectedDate
                                     val isToday = cellDate == today
                                     val dateTextColor = when {
@@ -433,24 +442,41 @@ private fun CalendarMonthGridCard(
                                         isToday -> adaptedPrimary
                                         else -> MaterialTheme.colorScheme.onSurface
                                     }
+                                    val cellDescription = remember(cellDate, isToday, isSelected, dayDotColors.size) {
+                                        buildString {
+                                            append(cellDate.format(CAL_FULL_DATE_FMT))
+                                            if (isToday) append(", Today")
+                                            if (isSelected) append(", Selected")
+                                            if (dayDotColors.isEmpty()) {
+                                                append(", no scheduled templates")
+                                            } else {
+                                                append(", ${dayDotColors.size} active schedule${if (dayDotColors.size == 1) "" else "s"}")
+                                            }
+                                        }
+                                    }
 
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = if (compactLandscape) 42.dp else 48.dp)
-                                            .aspectRatio(if (compactLandscape) 1.22f else 0.95f)
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .heightIn(min = 48.dp)
+                                            .aspectRatio(if (compactLandscape) 1.15f else 0.96f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .semantics(mergeDescendants = true) {
+                                                role = Role.Button
+                                                selected = isSelected
+                                                contentDescription = cellDescription
+                                            }
                                             .clickable {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSelectDate(cellDate)
                                             }
-                                            .padding(vertical = 2.dp),
+                                            .padding(vertical = 3.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(if (compactLandscape) 28.dp else 32.dp)
+                                                .size(if (compactLandscape) 30.dp else 32.dp)
                                                 .then(
                                                     when {
                                                         isSelected -> Modifier
@@ -500,6 +526,7 @@ private fun CalendarMonthGridCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 private fun LazyListScope.selectedDaySections(
     state: CalarmUiState,
     selectedDate: LocalDate,
@@ -517,7 +544,8 @@ private fun LazyListScope.selectedDaySections(
                 Text(
                     text = selectedDate.format(CAL_FULL_DATE_FMT),
                     style = MaterialTheme.typography.titleLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = "Pin any template to override this date or schedule a one-time alert.",
@@ -611,7 +639,7 @@ private fun LazyListScope.selectedDaySections(
                             }
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
-                                contentDescription = if (isPinned) "Unpin template" else "Pin to date",
+                                contentDescription = null,
                                 tint = if (isPinned) adaptedAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -622,7 +650,43 @@ private fun LazyListScope.selectedDaySections(
         }
     }
 
-    if (state.selectedDateInstances.isNotEmpty()) {
+    if (state.selectedDateInstances.isEmpty()) {
+        item(key = "calendar_empty_day") {
+            val shortDate = remember(selectedDate) { selectedDate.format(CAL_SHORT_DATE_FMT) }
+            LiquidGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                role = GlassSurfaceRole.SUBTLE
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EventAvailable,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "No alerts scheduled for $shortDate",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Schedule a one-time alert above or pin a template to activate one for this day.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    } else {
         item(key = "preview_title") {
             val activeCount = state.selectedDateInstances.count {
                 it.item.isEnabled && !it.isSkipped && !it.isCompleted
@@ -630,26 +694,30 @@ private fun LazyListScope.selectedDaySections(
             Text(
                 text = "Scheduled ($activeCount)",
                 style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() }
             )
         }
         items(state.selectedDateInstances, key = { it.instanceKey }) { inst ->
             val semanticColors = LocalCalarmColors.current
             val isLight = LocalIsLightTheme.current
-            val tier = inst.effectivePolicy.tier
-            val tierColors = semanticColors.forTier(tier)
+            val policy = inst.effectivePolicy
+            val tier = policy.tier
+            val tierColors = semanticColors.forResolvedPolicy(
+                tier = tier,
+                profileId = policy.priorityProfileId,
+                profileAccentArgb = policy.priorityProfileAccentArgb
+            )
             val isInactive = !inst.item.isEnabled || inst.isSkipped || inst.isCompleted
             val preSummary = formatPreReminderSummary(
-                leadMinutes = inst.effectivePolicy.preReminders.leadMinutes,
-                liveCountdown = inst.effectivePolicy.preReminders.enableLiveCountdown
+                leadMinutes = policy.preReminders.leadMinutes,
+                liveCountdown = policy.preReminders.enableLiveCountdown
             )
 
             LiquidGlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (isInactive) 0.56f else 1f),
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                role = GlassSurfaceRole.CARD,
+                role = if (isInactive) GlassSurfaceRole.SUBTLE else GlassSurfaceRole.CARD,
                 accentRimColor = if (!isInactive && tier.rank >= PriorityTier.HIGH.rank) tierColors.accent else null
             ) {
                 Row(
@@ -661,26 +729,38 @@ private fun LazyListScope.selectedDaySections(
                 ) {
                     Text(
                         text = state.formatTime(inst.effectiveTime),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        color = tierColors.accent.adaptForTextOnSurface(isLight)
+                        style = MaterialTheme.typography.titleLargeEmphasized.copy(
+                            textDecoration = if (isInactive) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        color = if (isInactive) semanticColors.inkMuted else tierColors.accent.adaptForTextOnSurface(isLight)
                     )
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = inst.item.title,
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleMediumEmphasized.copy(
+                                    textDecoration = if (isInactive) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                color = if (isInactive) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            PriorityBadge(tier = tier, compact = true)
+                            PriorityBadge(
+                                tier = tier,
+                                compact = true,
+                                customLabel = policy.priorityProfileName,
+                                customColors = tierColors
+                            )
+                            if (!inst.item.useGlobalTierDefaults) {
+                                CustomModifiedBadge()
+                            }
                         }
                         Text(
                             text = buildString {
@@ -693,12 +773,12 @@ private fun LazyListScope.selectedDaySections(
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isInactive) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (inst.effectivePolicy.alertMode == AlertMode.VIBRATE_ONLY) {
+                    if (policy.alertMode == AlertMode.VIBRATE_ONLY) {
                         Icon(
                             imageVector = Icons.Rounded.Vibration,
                             contentDescription = "Vibrate only",

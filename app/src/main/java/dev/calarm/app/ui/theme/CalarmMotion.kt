@@ -13,8 +13,6 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.keyframes
@@ -30,26 +28,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
 object CalarmMotion {
-    val PrioritySlideSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.78f,
-        stiffness = 560f
-    )
-    val ToggleBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 620f
-    )
-    val CardExpandSpring: SpringSpec<IntSize> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 440f
-    )
-    val PressScaleSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.80f,
-        stiffness = 700f
-    )
     val DetentSpringBack: SpringSpec<Float> = spring(
         dampingRatio = 0.68f,
         stiffness = 480f
@@ -64,16 +45,6 @@ object CalarmMotion {
         0f at 280
     }
 
-    val EmphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.70f, 0.10f, 1.00f)
-    val EmphasizedAccelerate: Easing = CubicBezierEasing(0.30f, 0.00f, 0.80f, 0.15f)
-    val StandardEasing: Easing = CubicBezierEasing(0.20f, 0.00f, 0.00f, 1.00f)
-
-    const val INSTANT_MS = 0
-    const val MICRO_COLOR_MS = 160
-    const val TAB_FADE_MS = 180
-    const val SHEET_ENTER_MS = 280
-    const val SHEET_EXIT_MS = 200
-    const val CHECKMARK_DRAW_MS = 320
     const val COMPLETION_HOLD_MS = 420
     const val REDUCED_COMPLETION_HOLD_MS = 350
 }
