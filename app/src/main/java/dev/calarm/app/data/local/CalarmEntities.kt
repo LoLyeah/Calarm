@@ -15,6 +15,9 @@ import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.InstanceOverride
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.OverrideType
+import dev.calarm.app.domain.model.PriorityProfile
+import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PrioritySettingsCodec
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.SafetyNetPhase
 import dev.calarm.app.domain.model.SafetyNetState
@@ -52,6 +55,25 @@ data class AlarmTemplateEntity(
 )
 
 @Entity(
+    tableName = "priority_profiles",
+    indices = [
+        Index(value = ["sortOrder"], name = "index_priority_profiles_sortOrder"),
+        Index(value = ["baseTier"], name = "index_priority_profiles_baseTier")
+    ]
+)
+data class PriorityProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val baseTier: String,
+    val isBuiltIn: Boolean,
+    val sortOrder: Int,
+    val accentColorArgb: Long,
+    val configJson: String,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long
+)
+
+@Entity(
     tableName = "template_items",
     foreignKeys = [
         ForeignKey(
@@ -61,7 +83,10 @@ data class AlarmTemplateEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("templateId")]
+    indices = [
+        Index("templateId"),
+        Index(value = ["priorityProfileId"], name = "index_template_items_priorityProfileId")
+    ]
 )
 data class TemplateItemEntity(
     @PrimaryKey val id: String,
@@ -85,7 +110,8 @@ data class TemplateItemEntity(
     val priorityTier: String = PriorityTier.HIGH.name,
     @ColumnInfo(defaultValue = "1")
     val useGlobalTierDefaults: Boolean = true,
-    val overridesJson: String? = null
+    val overridesJson: String? = null,
+    val priorityProfileId: String? = null
 )
 
 @Entity(
@@ -218,6 +244,35 @@ fun AlarmTemplate.toEntity(): AlarmTemplateEntity = AlarmTemplateEntity(
     updatedAtEpochMs = updatedAtEpochMs
 )
 
+fun PriorityProfileEntity.toDomain(): PriorityProfile {
+    val tier = runCatching { PriorityTier.valueOf(baseTier) }.getOrDefault(PriorityTier.HIGH)
+    val fallback = PrioritySettings().profileFor(tier)
+    val decodedConfig = PrioritySettingsCodec.decodeTierProfileLenient(configJson, fallback)
+    return PriorityProfile(
+        id = id,
+        name = name.ifBlank { tier.displayName },
+        baseTier = tier,
+        isBuiltIn = isBuiltIn,
+        sortOrder = sortOrder,
+        accentColorArgb = PriorityProfile.ensureOpaqueColor(accentColorArgb),
+        config = decodedConfig,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs
+    )
+}
+
+fun PriorityProfile.toEntity(): PriorityProfileEntity = PriorityProfileEntity(
+    id = id,
+    name = name,
+    baseTier = baseTier.name,
+    isBuiltIn = isBuiltIn,
+    sortOrder = sortOrder,
+    accentColorArgb = PriorityProfile.ensureOpaqueColor(accentColorArgb),
+    configJson = PrioritySettingsCodec.encodeTierProfile(config.copy(tier = baseTier)),
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs
+)
+
 fun TemplateItemEntity.toDomain(): TemplateItem = TemplateItem(
     id = id,
     templateId = templateId,
@@ -237,6 +292,7 @@ fun TemplateItemEntity.toDomain(): TemplateItem = TemplateItem(
     dismissChallenge = runCatching { DismissChallenge.valueOf(dismissChallenge) }.getOrDefault(DismissChallenge.SLIDE),
     preNotifyMinutes = preNotifyMinutes,
     priorityTier = runCatching { PriorityTier.valueOf(priorityTier) }.getOrDefault(PriorityTier.HIGH),
+    priorityProfileId = priorityProfileId?.takeIf { it.isNotBlank() },
     useGlobalTierDefaults = useGlobalTierDefaults,
     overrides = overridesJson?.takeIf { it.isNotBlank() }?.let { raw ->
         runCatching { entityJson.decodeFromString(ItemPriorityOverrides.serializer(), raw) }.getOrNull()
@@ -263,18 +319,22 @@ fun TemplateItem.toEntity(): TemplateItemEntity = TemplateItemEntity(
     preNotifyMinutes = preNotifyMinutes,
     priorityTier = priorityTier.name,
     useGlobalTierDefaults = useGlobalTierDefaults,
-    overridesJson = overrides?.let { entityJson.encodeToString(ItemPriorityOverrides.serializer(), it) }
+    overridesJson = overrides?.let { entityJson.encodeToString(ItemPriorityOverrides.serializer(), it) },
+    priorityProfileId = priorityProfileId?.takeIf { it.isNotBlank() }
 )
 
-fun InstanceOverrideEntity.toDomain(): InstanceOverride = InstanceOverride(
-    id = id,
-    templateItemId = templateItemId,
-    targetDate = LocalDate.parse(targetDateIso),
-    overrideType = runCatching { OverrideType.valueOf(overrideType) }.getOrDefault(OverrideType.DELAYED),
-    adjustedTriggerEpochMs = adjustedTriggerEpochMs,
-    delayMinutes = delayMinutes,
-    snoozeCountUsed = snoozeCountUsed
-)
+fun InstanceOverrideEntity.toDomain(): InstanceOverride? {
+    val parsedDate = runCatching { LocalDate.parse(targetDateIso) }.getOrNull() ?: return null
+    return InstanceOverride(
+        id = id,
+        templateItemId = templateItemId,
+        targetDate = parsedDate,
+        overrideType = runCatching { OverrideType.valueOf(overrideType) }.getOrDefault(OverrideType.DELAYED),
+        adjustedTriggerEpochMs = adjustedTriggerEpochMs,
+        delayMinutes = delayMinutes,
+        snoozeCountUsed = snoozeCountUsed
+    )
+}
 
 fun InstanceOverride.toEntity(): InstanceOverrideEntity = InstanceOverrideEntity(
     id = id,

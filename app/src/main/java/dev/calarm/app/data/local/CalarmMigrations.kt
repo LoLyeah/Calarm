@@ -7,7 +7,9 @@ import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PrioritySettingsCodec
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
@@ -22,13 +24,17 @@ data class LegacyV1ItemRow(
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,
     val dismissChallenge: String,
-    val preNotifyMinutes: Int
+    val preNotifyMinutes: Int,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null
 )
 
 data class MigratedV2ItemFields(
     val priorityTier: PriorityTier,
     val useGlobalTierDefaults: Boolean,
-    val overridesJson: String?
+    val overridesJson: String?,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null
 )
 
 object LegacyItemMigrationMapper {
@@ -89,10 +95,23 @@ object LegacyItemMigrationMapper {
         } else {
             null
         }
+        val playsAudio = tier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY
+        val rawRingtoneUri = row.ringtoneUri?.trim()?.takeIf { it.isNotBlank() }
+        val customRingtoneUri = if (playsAudio && rawRingtoneUri != null && rawRingtoneUri != profile.ringtoneUri) {
+            rawRingtoneUri
+        } else {
+            null
+        }
+        val customRingtoneTitle = if (customRingtoneUri != null) {
+            row.ringtoneTitle?.trim()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
 
         val hasAnyOverride = customPreReminders != null ||
             customAlertMode != null ||
             customVibration != null ||
+            customRingtoneUri != null ||
             customCrescendo != null ||
             customSnooze != null ||
             customMaxSnooze != null ||
@@ -103,6 +122,8 @@ object LegacyItemMigrationMapper {
                 preReminders = customPreReminders,
                 alertMode = customAlertMode,
                 vibrationPattern = customVibration,
+                ringtoneUri = customRingtoneUri,
+                ringtoneTitle = customRingtoneTitle,
                 crescendoEnabled = customCrescendo,
                 snoozeDurationMin = customSnooze,
                 maxSnoozeCount = customMaxSnooze,
@@ -116,7 +137,9 @@ object LegacyItemMigrationMapper {
         return MigratedV2ItemFields(
             priorityTier = tier,
             useGlobalTierDefaults = !hasAnyOverride,
-            overridesJson = overridesJson
+            overridesJson = overridesJson,
+            ringtoneUri = if (hasAnyOverride) customRingtoneUri else null,
+            ringtoneTitle = if (hasAnyOverride) customRingtoneTitle else null
         )
     }
 }
@@ -166,6 +189,61 @@ object CalarmMigrations {
     const val SQL_CREATE_SCHEDULED_TRIGGER_INDEX_INSTANCE =
         "CREATE INDEX IF NOT EXISTS `index_scheduled_triggers_instanceKey` ON `scheduled_triggers` (`instanceKey`)"
 
+    const val SQL_CREATE_PRIORITY_PROFILES = """
+        CREATE TABLE IF NOT EXISTS `priority_profiles` (
+            `id` TEXT NOT NULL,
+            `name` TEXT NOT NULL,
+            `baseTier` TEXT NOT NULL,
+            `isBuiltIn` INTEGER NOT NULL,
+            `sortOrder` INTEGER NOT NULL,
+            `accentColorArgb` INTEGER NOT NULL,
+            `configJson` TEXT NOT NULL,
+            `createdAtEpochMs` INTEGER NOT NULL,
+            `updatedAtEpochMs` INTEGER NOT NULL,
+            PRIMARY KEY(`id`)
+        )
+    """
+
+    const val SQL_CREATE_PRIORITY_PROFILES_INDEX_SORT =
+        "CREATE INDEX IF NOT EXISTS `index_priority_profiles_sortOrder` ON `priority_profiles` (`sortOrder`)"
+
+    const val SQL_CREATE_PRIORITY_PROFILES_INDEX_TIER =
+        "CREATE INDEX IF NOT EXISTS `index_priority_profiles_baseTier` ON `priority_profiles` (`baseTier`)"
+
+    const val SQL_ALTER_TEMPLATE_ITEMS_ADD_PROFILE_ID =
+        "ALTER TABLE `template_items` ADD COLUMN `priorityProfileId` TEXT"
+
+    const val SQL_CREATE_TEMPLATE_ITEMS_INDEX_PROFILE_ID =
+        "CREATE INDEX IF NOT EXISTS `index_template_items_priorityProfileId` ON `template_items` (`priorityProfileId`)"
+
+    fun seedBuiltInPriorityProfiles(
+        db: SupportSQLiteDatabase,
+        settings: PrioritySettings = PrioritySettings(),
+        timestampEpochMs: Long = 0L
+    ) {
+        for (profile in PriorityProfile.builtInDefaults(settings, timestampEpochMs)) {
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO `priority_profiles` (
+                    `id`, `name`, `baseTier`, `isBuiltIn`, `sortOrder`,
+                    `accentColorArgb`, `configJson`, `createdAtEpochMs`, `updatedAtEpochMs`
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+                arrayOf<Any?>(
+                    profile.id,
+                    profile.name,
+                    profile.baseTier.name,
+                    if (profile.isBuiltIn) 1 else 0,
+                    profile.sortOrder,
+                    profile.accentColorArgb,
+                    PrioritySettingsCodec.encodeTierProfile(profile.config),
+                    profile.createdAtEpochMs,
+                    profile.updatedAtEpochMs
+                )
+            )
+        }
+    }
+
     val MIGRATION_1_2: Migration = object : Migration(1, 2) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `template_items` ADD COLUMN `priorityTier` TEXT NOT NULL DEFAULT 'HIGH'")
@@ -176,7 +254,8 @@ object CalarmMigrations {
             db.query(
                 """
                 SELECT id, entryType, alertMode, vibrationPattern, crescendoEnabled,
-                       snoozeDurationMin, maxSnoozeCount, dismissChallenge, preNotifyMinutes
+                       snoozeDurationMin, maxSnoozeCount, dismissChallenge, preNotifyMinutes,
+                       ringtoneUri, ringtoneTitle
                 FROM template_items
                 """.trimIndent()
             ).use { cursor ->
@@ -190,7 +269,9 @@ object CalarmMigrations {
                         snoozeDurationMin = cursor.getInt(5),
                         maxSnoozeCount = cursor.getInt(6),
                         dismissChallenge = cursor.getString(7),
-                        preNotifyMinutes = cursor.getInt(8)
+                        preNotifyMinutes = cursor.getInt(8),
+                        ringtoneUri = if (cursor.isNull(9)) null else cursor.getString(9),
+                        ringtoneTitle = if (cursor.isNull(10)) null else cursor.getString(10)
                     )
                     rowsToUpdate += row.id to LegacyItemMigrationMapper.mapV1Row(row)
                 }
@@ -198,11 +279,18 @@ object CalarmMigrations {
 
             for ((id, migrated) in rowsToUpdate) {
                 db.execSQL(
-                    "UPDATE `template_items` SET `priorityTier` = ?, `useGlobalTierDefaults` = ?, `overridesJson` = ? WHERE `id` = ?",
+                    """
+                    UPDATE `template_items`
+                    SET `priorityTier` = ?, `useGlobalTierDefaults` = ?, `overridesJson` = ?,
+                        `ringtoneUri` = ?, `ringtoneTitle` = ?
+                    WHERE `id` = ?
+                    """.trimIndent(),
                     arrayOf<Any?>(
                         migrated.priorityTier.name,
                         if (migrated.useGlobalTierDefaults) 1 else 0,
                         migrated.overridesJson,
+                        migrated.ringtoneUri,
+                        migrated.ringtoneTitle,
                         id
                     )
                 )
@@ -214,6 +302,17 @@ object CalarmMigrations {
             db.execSQL(SQL_CREATE_SCHEDULED_TRIGGERS)
             db.execSQL(SQL_CREATE_SCHEDULED_TRIGGER_INDEX_CODE)
             db.execSQL(SQL_CREATE_SCHEDULED_TRIGGER_INDEX_INSTANCE)
+        }
+    }
+
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(SQL_CREATE_PRIORITY_PROFILES)
+            db.execSQL(SQL_CREATE_PRIORITY_PROFILES_INDEX_SORT)
+            db.execSQL(SQL_CREATE_PRIORITY_PROFILES_INDEX_TIER)
+            db.execSQL(SQL_ALTER_TEMPLATE_ITEMS_ADD_PROFILE_ID)
+            db.execSQL(SQL_CREATE_TEMPLATE_ITEMS_INDEX_PROFILE_ID)
+            seedBuiltInPriorityProfiles(db)
         }
     }
 }

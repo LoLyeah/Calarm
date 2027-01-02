@@ -72,7 +72,11 @@ class TemplateTransferCodecTest {
                     snoozeDurationMin = 5,
                     preNotifyMinutes = 10,
                     priorityTier = PriorityTier.MEDIUM,
-                    useGlobalTierDefaults = true
+                    useGlobalTierDefaults = false,
+                    overrides = ItemPriorityOverrides(
+                        vibrationPattern = VibrationPattern.HEARTBEAT,
+                        snoozeDurationMin = 5
+                    )
                 )
             )
         ),
@@ -541,5 +545,50 @@ class TemplateTransferCodecTest {
         assertEquals(20, parsed.templates[0].items[0].hour)
         assertEquals(15, parsed.templates[0].items[0].minute)
         assertEquals(PriorityTier.MEDIUM, parsed.templates[0].items[0].priorityTier)
+    }
+
+    @Test
+    fun `export resolves current PrioritySettings instead of stale legacy item fields`() {
+        val staleItem = TemplateItem(
+            id = "stale_1",
+            templateId = "t_stale",
+            title = "Morning Alarm",
+            hour = 7,
+            minute = 0,
+            priorityTier = PriorityTier.HIGH,
+            useGlobalTierDefaults = true,
+            vibrationPattern = VibrationPattern.BREATHING,
+            snoozeDurationMin = 5,
+            dismissChallenge = DismissChallenge.NONE
+        )
+        val template = AlarmTemplate(
+            id = "t_stale",
+            name = "Stale Legacy",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(staleItem)
+        )
+        val updatedSettings = PrioritySettings().let { base ->
+            base.copy(
+                high = base.high.copy(
+                    vibrationPattern = VibrationPattern.HEARTBEAT,
+                    snoozeDurationMin = 15,
+                    highDismissChallenge = DismissChallenge.MATH
+                )
+            )
+        }
+
+        val exportedJson = TemplateTransferCodec.export(
+            templates = listOf(template),
+            format = TemplateTransferFormat.JSON,
+            priorityDefaults = updatedSettings,
+            resolvedPrioritySettings = updatedSettings
+        )
+        val parsed = TemplateTransferCodec.parse(exportedJson)
+        val importedItem = parsed.templates.single().items.single()
+
+        assertTrue(importedItem.useGlobalTierDefaults)
+        assertEquals(VibrationPattern.HEARTBEAT, importedItem.vibrationPattern)
+        assertEquals(15, importedItem.snoozeDurationMin)
+        assertEquals(DismissChallenge.MATH, importedItem.dismissChallenge)
     }
 }

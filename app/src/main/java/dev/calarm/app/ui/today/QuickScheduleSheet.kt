@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -56,9 +59,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,12 +67,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,19 +80,24 @@ import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.ui.CalarmUiState
 import dev.calarm.app.ui.components.AlarmSoundSelectorRow
 import dev.calarm.app.ui.components.CompactTimeSelector
+import dev.calarm.app.ui.components.CustomModifiedBadge
+import dev.calarm.app.ui.components.CustomOverridesActionBar
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityBadge
-import dev.calarm.app.ui.components.PriorityTierSelector
-import dev.calarm.app.ui.components.VariableVibrationDesigner
+import dev.calarm.app.ui.components.PriorityProfileSelector
+import dev.calarm.app.ui.components.SaveAsPriorityGroupDialog
+import dev.calarm.app.ui.components.VibrationSelectorRow
 import dev.calarm.app.ui.theme.LocalCalarmColors
 import dev.calarm.app.ui.theme.LocalIsLightTheme
 import dev.calarm.app.ui.theme.LocalReducedMotion
@@ -127,6 +133,14 @@ fun QuickScheduleSheet(
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopPreviewVibration: () -> Unit = {},
+    onSaveOverridesAsPriorityProfile: (
+        name: String,
+        baseTier: PriorityTier,
+        accentColorArgb: Long?,
+        baseProfile: TierDefaultProfile,
+        overrides: ItemPriorityOverrides,
+        onCreated: (PriorityProfile) -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onCreate: (
         title: String,
         hour: Int,
@@ -141,7 +155,8 @@ fun QuickScheduleSheet(
         vibrationPattern: VibrationPattern?,
         snoozeDurationMin: Int?,
         ringtoneUri: String?,
-        ringtoneTitle: String?
+        ringtoneTitle: String?,
+        priorityProfileId: String?
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -149,9 +164,8 @@ fun QuickScheduleSheet(
     val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val focusRequester = remember { FocusRequester() }
 
-    val today = remember { LocalDate.now() }
+    val today = state.now.toLocalDate()
     val defaultTrigger = remember(initialDate) {
         val nowPlus30 = LocalDateTime.now().plusMinutes(30)
         if (initialDate == today) {
@@ -161,14 +175,28 @@ fun QuickScheduleSheet(
         }
     }
 
+    val availableProfiles = remember(state.priorityProfiles, state.prioritySettings) {
+        if (state.priorityProfiles.isNotEmpty()) {
+            state.priorityProfiles
+        } else {
+            PriorityProfile.builtInDefaults(state.prioritySettings)
+        }
+    }
+
     var title by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var hour by remember { mutableIntStateOf(defaultTrigger.hour) }
     var minute by remember { mutableIntStateOf(defaultTrigger.minute) }
     var timeRevision by remember { mutableIntStateOf(0) }
 
-    var selectedTier by remember { mutableStateOf(PriorityTier.HIGH) }
-    val activeProfile = state.prioritySettings.profileFor(selectedTier)
+    var selectedProfileId by remember { mutableStateOf(PriorityProfile.BUILT_IN_HIGH_ID) }
+    val selectedProfile = remember(availableProfiles, selectedProfileId) {
+        availableProfiles.firstOrNull { it.id == selectedProfileId }
+            ?: availableProfiles.firstOrNull { it.id == PriorityProfile.BUILT_IN_HIGH_ID }
+            ?: availableProfiles.first()
+    }
+    val selectedTier = selectedProfile.baseTier
+    val activeProfile = selectedProfile.config
 
     var hasCustomPreReminders by remember { mutableStateOf(false) }
     var selectedPreMinutes by remember {
@@ -198,6 +226,7 @@ fun QuickScheduleSheet(
     }
 
     var showMoreOptions by remember { mutableStateOf(false) }
+    var showSaveGroupDialog by remember { mutableStateOf(false) }
     var customAlertMode by remember { mutableStateOf<AlertMode?>(null) }
     var customVibration by remember { mutableStateOf<VibrationPattern?>(null) }
     var customVibrationProfile by remember { mutableStateOf<VariableVibrationProfile?>(null) }
@@ -207,13 +236,9 @@ fun QuickScheduleSheet(
     var customSnoozeMin by remember { mutableStateOf<Int?>(null) }
     var customVeryHighDismissal by remember { mutableStateOf<VeryHighDismissalMode?>(null) }
 
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    val tierColors = semanticColors.forTier(selectedTier)
+    val tierColors = semanticColors.forProfile(selectedProfile)
     val adaptedTierAccent = tierColors.accent.adaptForTextOnSurface(isLight)
-    val effectiveDate = remember(destination, pickedDate, hour, minute, today) {
+    val effectiveDate = remember(destination, pickedDate, hour, minute, today, state.nowEpochMs) {
         when (destination) {
             QuickDestination.TODAY -> {
                 val candidate = LocalDateTime.of(today, LocalTime.of(hour, minute))
@@ -224,10 +249,112 @@ fun QuickScheduleSheet(
                 }
             }
             QuickDestination.TOMORROW -> today.plusDays(1)
-            QuickDestination.PICK_DATE -> pickedDate
+            QuickDestination.PICK_DATE -> if (pickedDate.isBefore(today)) today else pickedDate
             QuickDestination.TEMPLATE -> today
         }
     }
+
+    val pastPreReminderMinutes = remember(effectiveDate, hour, minute, destination, selectedPreMinutes, state.nowEpochMs) {
+        if (destination == QuickDestination.TEMPLATE) {
+            emptySet()
+        } else {
+            val targetDt = LocalDateTime.of(effectiveDate, LocalTime.of(hour, minute))
+            val minutesUntil = Duration.between(LocalDateTime.now(), targetDt).toMinutes()
+            selectedPreMinutes.filter { it.toLong() >= minutesUntil }.toSet()
+        }
+    }
+
+    fun buildCurrentOverrides(): ItemPriorityOverrides? {
+        val preOverride = if (
+            selectedPreMinutes.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
+            liveCountdownEnabled != activeProfile.preReminders.enableLiveCountdown
+        ) {
+            PreReminderConfig(
+                leadMinutes = selectedPreMinutes,
+                enableLiveCountdown = liveCountdownEnabled,
+                liveCountdownLeadMinutes = activeProfile.preReminders.liveCountdownLeadMinutes,
+                subtleVibrate = activeProfile.preReminders.subtleVibrate
+            )
+        } else {
+            null
+        }
+        val effectiveCustomAlertMode = customAlertMode?.takeIf {
+            selectedTier == PriorityTier.HIGH && it != activeProfile.alertMode
+        }
+        val effectiveCustomVibration = customVibration?.takeIf {
+            it != activeProfile.vibrationPattern
+        }
+        val cleanCustomVibProfile = customVibrationProfile?.sanitized()?.takeIf {
+            it != activeProfile.vibrationProfile.sanitized()
+        }
+        val effectiveMode = effectiveCustomAlertMode ?: activeProfile.alertMode
+        val playsAudio = selectedTier == PriorityTier.VERY_HIGH ||
+            (selectedTier == PriorityTier.HIGH && effectiveMode != AlertMode.VIBRATE_ONLY)
+        val effectiveCustomRingtoneUri = if (playsAudio) {
+            customRingtoneUri?.takeIf { it.isNotBlank() && it != activeProfile.ringtoneUri }
+        } else {
+            null
+        }
+        val effectiveCustomRingtoneTitle = if (effectiveCustomRingtoneUri != null) {
+            customRingtoneTitle?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val effectiveAllowSnooze = if (selectedTier != PriorityTier.LOW) {
+            customAllowSnooze?.takeIf { it != activeProfile.allowSnooze }
+        } else {
+            null
+        }
+        val effectiveSnoozeEnabled = effectiveAllowSnooze ?: activeProfile.allowSnooze
+        val effectiveCustomSnoozeMin = if (selectedTier != PriorityTier.LOW && effectiveSnoozeEnabled) {
+            customSnoozeMin?.takeIf { it != activeProfile.snoozeDurationMin }
+        } else {
+            null
+        }
+        val vhOverride = customVeryHighDismissal
+            ?.takeIf { selectedTier == PriorityTier.VERY_HIGH && it != activeProfile.veryHighConfig.dismissalMode }
+            ?.let { mode ->
+                activeProfile.veryHighConfig.copy(dismissalMode = mode)
+            }
+
+        val hasAny = preOverride != null ||
+            effectiveCustomAlertMode != null ||
+            effectiveCustomVibration != null ||
+            cleanCustomVibProfile != null ||
+            effectiveCustomRingtoneUri != null ||
+            effectiveAllowSnooze != null ||
+            effectiveCustomSnoozeMin != null ||
+            vhOverride != null
+        if (!hasAny) return null
+        return ItemPriorityOverrides(
+            preReminders = preOverride,
+            alertMode = effectiveCustomAlertMode,
+            vibrationPattern = effectiveCustomVibration,
+            vibrationProfile = cleanCustomVibProfile,
+            ringtoneUri = effectiveCustomRingtoneUri,
+            ringtoneTitle = effectiveCustomRingtoneTitle,
+            allowSnooze = effectiveAllowSnooze,
+            snoozeDurationMin = effectiveCustomSnoozeMin,
+            veryHighConfig = vhOverride
+        )
+    }
+
+    fun resetOverridesToActiveProfile(profile: TierDefaultProfile) {
+        hasCustomPreReminders = false
+        selectedPreMinutes = profile.preReminders.leadMinutes
+        liveCountdownEnabled = profile.preReminders.enableLiveCountdown
+        customAlertMode = null
+        customVibration = null
+        customVibrationProfile = null
+        customRingtoneUri = null
+        customRingtoneTitle = null
+        customAllowSnooze = null
+        customSnoozeMin = null
+        customVeryHighDismissal = null
+    }
+
+    val currentOverrides = buildCurrentOverrides()
+    val hasActiveOverrides = currentOverrides != null
 
     val relativeCaption = remember(effectiveDate, hour, minute, destination, today) {
         if (destination == QuickDestination.TEMPLATE) {
@@ -309,7 +436,20 @@ fun QuickScheduleSheet(
                             style = MaterialTheme.typography.headlineMediumEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        PriorityBadge(tier = selectedTier, compact = true)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasActiveOverrides) {
+                                CustomModifiedBadge()
+                            }
+                            PriorityBadge(
+                                tier = selectedTier,
+                                compact = true,
+                                customLabel = selectedProfile.name,
+                                customColors = tierColors
+                            )
+                        }
                     }
                 }
 
@@ -325,9 +465,7 @@ fun QuickScheduleSheet(
                             keyboardActions = KeyboardActions(
                                 onDone = { keyboardController?.hide() }
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
+                            modifier = Modifier.fillMaxWidth()
                         )
 
                         AnimatedVisibility(
@@ -420,30 +558,31 @@ fun QuickScheduleSheet(
                 item(key = "priority_selector") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Priority Tier",
+                            text = "Priority Group",
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        PriorityTierSelector(
-                            selected = selectedTier,
+                        PriorityProfileSelector(
+                            profiles = availableProfiles,
+                            selectedProfileId = selectedProfile.id,
+                            selectedTier = selectedTier,
                             veryHighDismissalMode = customVeryHighDismissal
-                                ?: state.prioritySettings.veryHigh.veryHighConfig.dismissalMode,
-                            onSelect = { nextTier ->
-                                selectedTier = nextTier
-                                val nextProfile = state.prioritySettings.profileFor(nextTier)
-                                if (!hasCustomPreReminders) {
-                                    selectedPreMinutes = nextProfile.preReminders.leadMinutes
-                                    liveCountdownEnabled = nextProfile.preReminders.enableLiveCountdown
-                                }
-                                customAlertMode = null
-                                customVibration = null
-                                customVibrationProfile = null
-                                customRingtoneUri = null
-                                customRingtoneTitle = null
-                                customAllowSnooze = null
-                                customSnoozeMin = null
-                                customVeryHighDismissal = null
+                                ?: activeProfile.veryHighConfig.dismissalMode,
+                            onSelectProfile = { nextProfile ->
+                                selectedProfileId = nextProfile.id
+                                resetOverridesToActiveProfile(nextProfile.config)
                             }
+                        )
+                    }
+                }
+
+                if (hasActiveOverrides) {
+                    item(key = "custom_overrides_bar") {
+                        CustomOverridesActionBar(
+                            profileName = selectedProfile.name,
+                            accentColors = tierColors,
+                            onResetOverrides = { resetOverridesToActiveProfile(activeProfile) },
+                            onSaveAsGroup = { showSaveGroupDialog = true }
                         )
                     }
                 }
@@ -478,7 +617,10 @@ fun QuickScheduleSheet(
                             selectedPreMinutes = activeProfile.preReminders.leadMinutes
                             liveCountdownEnabled = activeProfile.preReminders.enableLiveCountdown
                         },
-                        tier = selectedTier
+                        tier = selectedTier,
+                        customColors = tierColors,
+                        profileDisplayName = selectedProfile.name,
+                        pastLeadMinutes = pastPreReminderMinutes
                     )
                 }
 
@@ -512,7 +654,7 @@ fun QuickScheduleSheet(
                             },
                             accentColor = tierColors.accent,
                             onAccentColor = tierColors.onAccent,
-                            minHeight = 46.dp,
+                            minHeight = 48.dp,
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) { opt, isSelected ->
                             val label = when (opt) {
@@ -548,7 +690,7 @@ fun QuickScheduleSheet(
                         if (destination == QuickDestination.PICK_DATE) {
                             TextButton(
                                 onClick = { showDatePicker = true },
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CalendarToday,
@@ -609,6 +751,7 @@ fun QuickScheduleSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 52.dp)
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     showMoreOptions = !showMoreOptions
@@ -679,10 +822,12 @@ fun QuickScheduleSheet(
                                                 AlertMode.SOUND_ONLY
                                             ),
                                             selectedOption = currentMode,
-                                            onSelect = { customAlertMode = it },
+                                            onSelect = { selected ->
+                                                customAlertMode = if (selected == activeProfile.alertMode) null else selected
+                                            },
                                             accentColor = tierColors.accent,
                                             onAccentColor = tierColors.onAccent,
-                                            minHeight = 44.dp,
+                                            minHeight = 48.dp,
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                                         ) { mode, isSelected ->
                                             val label = when (mode) {
@@ -727,20 +872,27 @@ fun QuickScheduleSheet(
                                 if (selectedTier != PriorityTier.HIGH || effectiveAlertMode != AlertMode.SOUND_ONLY) {
                                     val currentVib = customVibration ?: activeProfile.vibrationPattern
                                     val currentVibProfile = customVibrationProfile ?: activeProfile.vibrationProfile
-                                    key(selectedTier) {
-                                        VariableVibrationDesigner(
-                                            selectedPattern = currentVib,
-                                            profile = currentVibProfile,
-                                            accentColor = tierColors.accent,
-                                            onAccentColor = tierColors.onAccent,
-                                            onPatternSelected = { customVibration = it },
-                                            onProfileChanged = { customVibrationProfile = it },
-                                            onPreviewPattern = onPreviewVibration,
-                                            onRecorderTap = onRecorderTap,
-                                            title = "Vibration pattern",
-                                            onStopPreview = onStopPreviewVibration
-                                        )
-                                    }
+                                    VibrationSelectorRow(
+                                        selectedPattern = currentVib,
+                                        profile = currentVibProfile,
+                                        accentColor = tierColors.accent,
+                                        onAccentColor = tierColors.onAccent,
+                                        onPatternSelected = { selected ->
+                                            customVibration = if (selected == activeProfile.vibrationPattern) null else selected
+                                        },
+                                        onProfileChanged = { updatedProfile ->
+                                            val clean = updatedProfile.sanitized()
+                                            customVibrationProfile = if (clean == activeProfile.vibrationProfile.sanitized()) {
+                                                null
+                                            } else {
+                                                clean
+                                            }
+                                        },
+                                        onPreviewPattern = onPreviewVibration,
+                                        onRecorderTap = onRecorderTap,
+                                        onStopPreview = onStopPreviewVibration,
+                                        title = "Vibration pattern"
+                                    )
                                 }
 
                                 if (selectedTier != PriorityTier.LOW) {
@@ -749,12 +901,16 @@ fun QuickScheduleSheet(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .heightIn(min = 56.dp)
                                                 .clip(RoundedCornerShape(16.dp))
                                                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                                                .clickable {
-                                                    val next = !currentAllowSnooze
-                                                    customAllowSnooze = if (next == activeProfile.allowSnooze) null else next
-                                                }
+                                                .toggleable(
+                                                    value = currentAllowSnooze,
+                                                    role = Role.Switch,
+                                                    onValueChange = { enabled ->
+                                                        customAllowSnooze = if (enabled == activeProfile.allowSnooze) null else enabled
+                                                    }
+                                                )
                                                 .padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
@@ -778,9 +934,7 @@ fun QuickScheduleSheet(
                                             Spacer(Modifier.width(8.dp))
                                             Switch(
                                                 checked = currentAllowSnooze,
-                                                onCheckedChange = { enabled ->
-                                                    customAllowSnooze = if (enabled == activeProfile.allowSnooze) null else enabled
-                                                },
+                                                onCheckedChange = null,
                                                 colors = SwitchDefaults.colors(
                                                     checkedThumbColor = tierColors.onAccent,
                                                     checkedTrackColor = tierColors.accent
@@ -799,10 +953,12 @@ fun QuickScheduleSheet(
                                                 ExpressiveConnectedButtonGroup(
                                                     options = listOf(5, 10, 15, 20, 30),
                                                     selectedOption = currentSnooze,
-                                                    onSelect = { customSnoozeMin = it },
+                                                    onSelect = { selected ->
+                                                        customSnoozeMin = if (selected == activeProfile.snoozeDurationMin) null else selected
+                                                    },
                                                     accentColor = tierColors.accent,
                                                     onAccentColor = tierColors.onAccent,
-                                                    minHeight = 44.dp,
+                                                    minHeight = 48.dp,
                                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                                                 ) { mins, isSelected ->
                                                     Text(
@@ -822,7 +978,7 @@ fun QuickScheduleSheet(
                                 if (selectedTier == PriorityTier.VERY_HIGH) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = "Dismissal gate override",
+                                            text = "Dismissal gate",
                                             style = MaterialTheme.typography.labelLargeEmphasized,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
@@ -830,13 +986,20 @@ fun QuickScheduleSheet(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            val currentGate = customVeryHighDismissal
-                                                ?: activeProfile.veryHighConfig.dismissalMode
+                                            val defaultGate = activeProfile.veryHighConfig.dismissalMode
+                                            val currentGate = customVeryHighDismissal ?: defaultGate
                                             VeryHighDismissalMode.entries.forEach { mode ->
+                                                val chipLabel = if (mode == defaultGate) {
+                                                    "${mode.displayName} (Default)"
+                                                } else {
+                                                    mode.displayName
+                                                }
                                                 FilterChip(
                                                     selected = currentGate == mode,
-                                                    onClick = { customVeryHighDismissal = mode },
-                                                    label = { Text(mode.displayName) },
+                                                    onClick = {
+                                                        customVeryHighDismissal = if (mode == defaultGate) null else mode
+                                                    },
+                                                    label = { Text(chipLabel) },
                                                     colors = FilterChipDefaults.filterChipColors(
                                                         selectedContainerColor = tierColors.container,
                                                         selectedLabelColor = tierColors.onContainer
@@ -864,87 +1027,47 @@ fun QuickScheduleSheet(
             ) {
                 Button(
                     onClick = {
-                        val preOverride = if (hasCustomPreReminders) {
-                            PreReminderConfig(
-                                leadMinutes = selectedPreMinutes,
-                                enableLiveCountdown = liveCountdownEnabled,
-                                liveCountdownLeadMinutes = activeProfile.preReminders.liveCountdownLeadMinutes
-                            )
-                        } else {
-                            null
-                        }
-                        val vhOverride = customVeryHighDismissal?.let { mode ->
-                            activeProfile.veryHighConfig.copy(dismissalMode = mode)
-                        }
-                        val cleanCustomVibProfile = customVibrationProfile?.sanitized()?.takeIf {
-                            it != activeProfile.vibrationProfile.sanitized()
-                        }
-                        val effectiveMode = customAlertMode ?: activeProfile.alertMode
-                        val playsAudio = selectedTier == PriorityTier.VERY_HIGH ||
-                            (selectedTier == PriorityTier.HIGH && effectiveMode != AlertMode.VIBRATE_ONLY)
-                        val effectiveCustomRingtoneUri = if (playsAudio) {
-                            customRingtoneUri?.takeIf { it.isNotBlank() }
-                        } else {
-                            null
-                        }
-                        val effectiveCustomRingtoneTitle = if (effectiveCustomRingtoneUri != null) {
-                            customRingtoneTitle?.takeIf { it.isNotBlank() }
-                        } else {
-                            null
-                        }
-                        val effectiveAllowSnoozeOverride = if (selectedTier != PriorityTier.LOW) {
-                            customAllowSnooze?.takeIf { it != activeProfile.allowSnooze }
-                        } else {
-                            null
-                        }
-                        val effectiveCustomSnoozeMin = if (
-                            selectedTier != PriorityTier.LOW &&
-                            (customAllowSnooze ?: activeProfile.allowSnooze)
-                        ) {
-                            customSnoozeMin
-                        } else {
-                            null
-                        }
-                        val itemOverrides = if (
-                            preOverride != null ||
-                            customAlertMode != null ||
-                            customVibration != null ||
-                            cleanCustomVibProfile != null ||
-                            effectiveCustomRingtoneUri != null ||
-                            effectiveAllowSnoozeOverride != null ||
-                            effectiveCustomSnoozeMin != null ||
-                            vhOverride != null
-                        ) {
-                            ItemPriorityOverrides(
-                                preReminders = preOverride,
-                                alertMode = customAlertMode,
-                                vibrationPattern = customVibration,
-                                vibrationProfile = cleanCustomVibProfile,
-                                ringtoneUri = effectiveCustomRingtoneUri,
-                                ringtoneTitle = effectiveCustomRingtoneTitle,
-                                allowSnooze = effectiveAllowSnoozeOverride,
-                                snoozeDurationMin = effectiveCustomSnoozeMin,
-                                veryHighConfig = vhOverride
-                            )
-                        } else {
-                            null
+                        val submitNow = LocalDateTime.now()
+                        val submitToday = submitNow.toLocalDate()
+                        val resolvedTargetDate = when (destination) {
+                            QuickDestination.TODAY -> {
+                                val candidate = LocalDateTime.of(submitToday, LocalTime.of(hour, minute))
+                                if (candidate.isBefore(submitNow.plusSeconds(5))) {
+                                    submitToday.plusDays(1)
+                                } else {
+                                    submitToday
+                                }
+                            }
+                            QuickDestination.TOMORROW -> submitToday.plusDays(1)
+                            QuickDestination.PICK_DATE -> {
+                                val safeDate = if (pickedDate.isBefore(submitToday)) submitToday else pickedDate
+                                val candidate = LocalDateTime.of(safeDate, LocalTime.of(hour, minute))
+                                if (safeDate == submitToday && candidate.isBefore(submitNow.plusSeconds(5))) {
+                                    submitToday.plusDays(1)
+                                } else {
+                                    safeDate
+                                }
+                            }
+                            QuickDestination.TEMPLATE -> submitToday
                         }
 
+                        val itemOverrides = buildCurrentOverrides()
                         onCreate(
-                            title.trim().ifBlank { "${selectedTier.displayName} Alert" },
+                            title.trim().ifBlank { "${selectedProfile.name} Alert" },
                             hour,
                             minute,
                             selectedTier,
-                            effectiveDate,
+                            resolvedTargetDate,
                             if (destination == QuickDestination.TEMPLATE) selectedTemplateId else null,
                             note.trim(),
                             itemOverrides == null,
                             itemOverrides,
-                            customAlertMode,
-                            customVibration,
-                            effectiveCustomSnoozeMin,
-                            effectiveCustomRingtoneUri,
-                            effectiveCustomRingtoneTitle
+                            itemOverrides?.alertMode,
+                            itemOverrides?.vibrationPattern,
+                            itemOverrides?.snoozeDurationMin,
+                            itemOverrides?.ringtoneUri,
+                            itemOverrides?.ringtoneTitle,
+                            selectedProfile.id
                         )
                         onDismiss()
                     },
@@ -958,34 +1081,85 @@ fun QuickScheduleSheet(
                     )
                 ) {
                     Text(
-                        text = "Schedule ${selectedTier.displayName} Alert · $formattedTime",
-                        style = MaterialTheme.typography.titleMediumEmphasized
+                        text = "Schedule ${selectedProfile.name} · $formattedTime",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
     }
 
+    if (showSaveGroupDialog && currentOverrides != null) {
+        SaveAsPriorityGroupDialog(
+            baseTier = selectedTier,
+            existingProfiles = availableProfiles,
+            initialAccentArgb = selectedProfile.accentColorArgb,
+            onDismiss = { showSaveGroupDialog = false },
+            onConfirm = { name, accentArgb ->
+                showSaveGroupDialog = false
+                onSaveOverridesAsPriorityProfile(
+                    name,
+                    selectedTier,
+                    accentArgb,
+                    activeProfile,
+                    currentOverrides
+                ) { created ->
+                    selectedProfileId = created.id
+                    resetOverridesToActiveProfile(created.config)
+                }
+            }
+        )
+    }
+
     if (showDatePicker) {
-        val pickerState = rememberDatePickerState()
+        val todayStartUtcMillis = remember(today) {
+            today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = pickedDate
+                .let { if (it.isBefore(today)) today else it }
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    utcTimeMillis >= todayStartUtcMillis
+            }
+        )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
-                    pickerState.selectedDateMillis?.let { millis ->
-                        pickedDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                        destination = QuickDestination.PICK_DATE
-                    }
-                    showDatePicker = false
-                }) {
-                    Text("Select", style = MaterialTheme.typography.labelLargeEmphasized)
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val selected = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            val safeSelected = if (selected.isBefore(today)) today else selected
+                            pickedDate = safeSelected
+                            destination = when (safeSelected) {
+                                today -> QuickDestination.TODAY
+                                today.plusDays(1) -> QuickDestination.TOMORROW
+                                else -> QuickDestination.PICK_DATE
+                            }
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Select", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showDatePicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
             }
         ) {
-            DatePicker(state = pickerState)
+            DatePicker(state = datePickerState)
         }
     }
 }

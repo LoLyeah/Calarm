@@ -34,6 +34,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -63,6 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.model.AlarmTemplate
@@ -71,6 +76,7 @@ import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import dev.calarm.app.ui.CalarmUiState
+import dev.calarm.app.ui.components.CustomModifiedBadge
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
 import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSurface
@@ -98,6 +104,7 @@ fun TemplatesScreen(
     onExportAll: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenAiPrompt: () -> Unit,
+    onReorderTemplates: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val adaptive = LocalCalarmAdaptive.current
@@ -108,6 +115,19 @@ fun TemplatesScreen(
     }
     val inspectedTemplate = remember(state.templates, inspectedTemplateId) {
         state.templates.firstOrNull { it.id == inspectedTemplateId } ?: state.templates.firstOrNull()
+    }
+    val reorderableIds = remember(state.templates) {
+        state.templates.filterNot { it.id.startsWith("quick_schedule_") }.map { it.id }
+    }
+
+    fun moveTemplatePriority(templateId: String, delta: Int) {
+        val currentIdx = reorderableIds.indexOf(templateId)
+        val targetIdx = currentIdx + delta
+        if (currentIdx < 0 || targetIdx !in reorderableIds.indices) return
+        val mutable = reorderableIds.toMutableList()
+        val moved = mutable.removeAt(currentIdx)
+        mutable.add(targetIdx, moved)
+        onReorderTemplates(mutable)
     }
 
     when {
@@ -143,16 +163,24 @@ fun TemplatesScreen(
                     }
                     if (state.templates.isEmpty()) {
                         item(key = "empty") {
-                            EmptyTemplatesCard()
+                            EmptyTemplatesCard(
+                                onCreateTemplate = onCreateTemplate,
+                                onOpenImport = onOpenImport
+                            )
                         }
                     } else {
                         items(state.templates, key = { it.id }) { template ->
                             val isSelected = inspectedTemplate?.id == template.id
+                            val orderIdx = reorderableIds.indexOf(template.id)
                             TemplateGlassCard(
                                 template = template,
                                 formatHourMinute = state::formatHourMinute,
                                 isSelected = isSelected,
                                 showQuickEditButton = true,
+                                canMoveUp = reorderableIds.size > 1 && orderIdx > 0,
+                                canMoveDown = reorderableIds.size > 1 && orderIdx in 0 until reorderableIds.lastIndex,
+                                onMoveUp = { moveTemplatePriority(template.id, -1) },
+                                onMoveDown = { moveTemplatePriority(template.id, 1) },
                                 onCardClick = { inspectedTemplateId = template.id },
                                 onEdit = { onEditTemplate(template) },
                                 onToggle = { enabled -> onToggleTemplate(template.id, enabled) },
@@ -181,7 +209,10 @@ fun TemplatesScreen(
                             onDelete = { onDeleteTemplate(inspectedTemplate) }
                         )
                     } else {
-                        EmptyTemplatesCard()
+                        EmptyTemplatesCard(
+                            onCreateTemplate = onCreateTemplate,
+                            onOpenImport = onOpenImport
+                        )
                     }
                 }
             }
@@ -219,15 +250,23 @@ fun TemplatesScreen(
                 }
                 if (state.templates.isEmpty()) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyTemplatesCard()
+                        EmptyTemplatesCard(
+                            onCreateTemplate = onCreateTemplate,
+                            onOpenImport = onOpenImport
+                        )
                     }
                 } else {
                     items(state.templates, key = { it.id }) { template ->
+                        val orderIdx = reorderableIds.indexOf(template.id)
                         TemplateGlassCard(
                             template = template,
                             formatHourMinute = state::formatHourMinute,
                             isSelected = false,
                             showQuickEditButton = false,
+                            canMoveUp = reorderableIds.size > 1 && orderIdx > 0,
+                            canMoveDown = reorderableIds.size > 1 && orderIdx in 0 until reorderableIds.lastIndex,
+                            onMoveUp = { moveTemplatePriority(template.id, -1) },
+                            onMoveDown = { moveTemplatePriority(template.id, 1) },
                             onCardClick = { onEditTemplate(template) },
                             onEdit = { onEditTemplate(template) },
                             onToggle = { enabled -> onToggleTemplate(template.id, enabled) },
@@ -270,15 +309,23 @@ fun TemplatesScreen(
                     }
                     if (state.templates.isEmpty()) {
                         item(key = "empty") {
-                            EmptyTemplatesCard()
+                            EmptyTemplatesCard(
+                                onCreateTemplate = onCreateTemplate,
+                                onOpenImport = onOpenImport
+                            )
                         }
                     } else {
                         items(state.templates, key = { it.id }) { template ->
+                            val orderIdx = reorderableIds.indexOf(template.id)
                             TemplateGlassCard(
                                 template = template,
                                 formatHourMinute = state::formatHourMinute,
                                 isSelected = false,
                                 showQuickEditButton = false,
+                                canMoveUp = reorderableIds.size > 1 && orderIdx > 0,
+                                canMoveDown = reorderableIds.size > 1 && orderIdx in 0 until reorderableIds.lastIndex,
+                                onMoveUp = { moveTemplatePriority(template.id, -1) },
+                                onMoveDown = { moveTemplatePriority(template.id, 1) },
                                 onCardClick = { onEditTemplate(template) },
                                 onEdit = { onEditTemplate(template) },
                                 onToggle = { enabled -> onToggleTemplate(template.id, enabled) },
@@ -334,7 +381,7 @@ private fun TemplatesHeader(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
-                contentDescription = "New template",
+                contentDescription = null,
                 tint = primary.accessibleInkColor(),
                 modifier = Modifier.size(18.dp)
             )
@@ -484,9 +531,13 @@ private fun ConnectedTransferActionBar(
 }
 
 @Composable
-private fun EmptyTemplatesCard() {
+private fun EmptyTemplatesCard(
+    onCreateTemplate: () -> Unit,
+    onOpenImport: () -> Unit
+) {
     val isLight = LocalIsLightTheme.current
-    val adaptedPrimary = MaterialTheme.colorScheme.primary.adaptForTextOnSurface(isLight)
+    val primary = MaterialTheme.colorScheme.primary
+    val adaptedPrimary = primary.adaptForTextOnSurface(isLight)
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -495,7 +546,7 @@ private fun EmptyTemplatesCard() {
         Column(
             modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Layers,
@@ -511,8 +562,40 @@ private fun EmptyTemplatesCard() {
             Text(
                 text = "Create a Day Template with prioritized alarms and reminders, or import a JSON/XML pack.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onCreateTemplate,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = primary,
+                        contentColor = primary.accessibleInkColor()
+                    )
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create Template", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+                FilledTonalButton(
+                    onClick = onOpenImport,
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            }
         }
     }
 }
@@ -524,6 +607,10 @@ private fun TemplateGlassCard(
     formatHourMinute: (Int, Int) -> String,
     isSelected: Boolean,
     showQuickEditButton: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onCardClick: () -> Unit,
     onEdit: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -630,6 +717,9 @@ private fun TemplateGlassCard(
                 Switch(
                     checked = template.isEnabled,
                     onCheckedChange = onToggle,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Enable ${template.name} template"
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = accent.accessibleInkColor(),
                         checkedTrackColor = accent
@@ -701,12 +791,37 @@ private fun TemplateGlassCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (canMoveUp || canMoveDown) {
+                        IconButton(
+                            onClick = onMoveUp,
+                            enabled = canMoveUp,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = "Raise ${template.name} priority",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onMoveDown,
+                            enabled = canMoveDown,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = "Lower ${template.name} priority",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     if (showQuickEditButton) {
-                        IconButton(onClick = onEdit, modifier = Modifier.size(44.dp)) {
+                        IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = "Edit ${template.name}",
@@ -715,7 +830,7 @@ private fun TemplateGlassCard(
                             )
                         }
                     }
-                    IconButton(onClick = onExport, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onExport, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.FileUpload,
                             contentDescription = "Export ${template.name}",
@@ -723,7 +838,7 @@ private fun TemplateGlassCard(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = onDuplicate, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onDuplicate, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = "Duplicate ${template.name}",
@@ -731,7 +846,7 @@ private fun TemplateGlassCard(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete ${template.name}",
@@ -804,6 +919,9 @@ private fun TemplateInspectorPane(
                 Switch(
                     checked = template.isEnabled,
                     onCheckedChange = onToggle,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Enable ${template.name} template"
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = accent.accessibleInkColor(),
                         checkedTrackColor = accent
@@ -873,9 +991,16 @@ private fun TemplateInspectorPane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
+                    val profilesById = remember(state.priorityProfiles) {
+                        state.priorityProfiles.associateBy { it.id }
+                    }
                     sortedItems.forEach { item ->
-                        val resolved = EffectiveAlertPolicyResolver.resolve(item, state.prioritySettings)
-                        val tierColors = semanticColors.forTier(item.priorityTier)
+                        val resolved = EffectiveAlertPolicyResolver.resolve(item, state.prioritySettings, profilesById)
+                        val tierColors = semanticColors.forResolvedPolicy(
+                            tier = resolved.tier,
+                            profileId = resolved.priorityProfileId,
+                            profileAccentArgb = resolved.priorityProfileAccentArgb
+                        )
                         val preSummary = formatPreReminderSummary(
                             leadMinutes = resolved.preReminders.leadMinutes,
                             liveCountdown = resolved.preReminders.enableLiveCountdown
@@ -892,22 +1017,32 @@ private fun TemplateInspectorPane(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             PriorityShapeEmblem(
-                                tier = item.priorityTier,
+                                tier = resolved.tier,
                                 size = 28.dp,
                                 iconSize = 15.dp,
-                                filled = item.priorityTier.rank >= PriorityTier.HIGH.rank
+                                filled = resolved.tier.rank >= PriorityTier.HIGH.rank,
+                                customColors = tierColors
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = state.formatHourMinute(item.hour, item.minute),
                                         style = MaterialTheme.typography.titleMediumEmphasized,
                                         color = tierColors.accent.adaptForTextOnSurface(isLight)
                                     )
-                                    PriorityBadge(tier = item.priorityTier, compact = true)
+                                    PriorityBadge(
+                                        tier = resolved.tier,
+                                        compact = true,
+                                        customLabel = resolved.priorityProfileName,
+                                        customColors = tierColors
+                                    )
+                                    if (!item.useGlobalTierDefaults) {
+                                        CustomModifiedBadge()
+                                    }
                                 }
                                 Text(
                                     text = item.title,
@@ -962,7 +1097,7 @@ private fun TemplateInspectorPane(
                         onClick = onDuplicate,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp),
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -974,7 +1109,7 @@ private fun TemplateInspectorPane(
                         onClick = onExport,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp),
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -982,7 +1117,7 @@ private fun TemplateInspectorPane(
                         Text("Export", style = MaterialTheme.typography.labelLargeEmphasized)
                     }
 
-                    IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete ${template.name}",

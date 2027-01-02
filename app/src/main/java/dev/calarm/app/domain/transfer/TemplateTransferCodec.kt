@@ -2,6 +2,7 @@ package dev.calarm.app.domain.transfer
 
 import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.TierDefaultProfile
@@ -29,9 +30,16 @@ object TemplateTransferCodec {
     fun export(
         templates: List<AlarmTemplate>,
         format: TemplateTransferFormat,
-        priorityDefaults: PrioritySettings? = null
+        priorityDefaults: PrioritySettings? = null,
+        resolvedPrioritySettings: PrioritySettings = priorityDefaults ?: PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): String {
-        val bundle = TemplateTransferMapper.toExportBundle(templates, priorityDefaults)
+        val bundle = TemplateTransferMapper.toExportBundle(
+            templates = templates,
+            priorityDefaults = priorityDefaults,
+            resolvedPrioritySettings = resolvedPrioritySettings,
+            priorityProfilesById = priorityProfilesById
+        )
         return when (format) {
             TemplateTransferFormat.JSON -> json.encodeToString(TemplateExportBundle.serializer(), bundle)
             TemplateTransferFormat.XML -> encodeXml(bundle)
@@ -61,10 +69,6 @@ object TemplateTransferCodec {
         return TemplateTransferMapper.fromExportBundle(bundle, detectedFormat)
     }
 
-    /**
-     * Strips UTF-8 BOM, markdown code fences (e.g. ```json ... ``` or ```xml ... ```),
-     * and surrounding conversational text often included when pasting output from an AI chat.
-     */
     internal fun extractPayload(rawContent: String, hintFormat: TemplateTransferFormat? = null): String {
         val trimmed = rawContent.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) return ""
@@ -197,6 +201,12 @@ object TemplateTransferCodec {
                 }
                 append("""crescendo="${profile.crescendoEnabled}" """)
                 append("""allowSnooze="${profile.allowSnooze}" """)
+                TemplateTransferMapper.sanitizePortableRingtoneUri(profile.ringtoneUri)?.let { uri ->
+                    append("""ringtoneUri="${xmlEsc(uri)}" """)
+                }
+                profile.ringtoneTitle?.takeIf { it.isNotBlank() }?.let { title ->
+                    append("""ringtoneTitle="${xmlEsc(title)}" """)
+                }
                 append("""snoozeMinutes="${profile.snoozeDurationMin}" """)
                 append("""maxSnoozes="${profile.maxSnoozeCount}" """)
                 append("""highDismissChallenge="${xmlEsc(profile.highDismissChallenge.name)}" """)
@@ -254,6 +264,9 @@ object TemplateTransferCodec {
                 }
                 item.customVibrationAmplitudes?.takeIf { it.isNotEmpty() }?.let { amps ->
                     append("""customVibrationAmplitudes="${xmlEsc(amps.joinToString(","))}" """)
+                }
+                TemplateTransferMapper.sanitizePortableRingtoneUri(item.ringtoneUri)?.let { uri ->
+                    append("""ringtoneUri="${xmlEsc(uri)}" """)
                 }
                 item.ringtoneTitle?.let { append("""ringtoneTitle="${xmlEsc(it)}" """) }
                 append("""crescendo="${item.crescendo}" """)
@@ -416,6 +429,7 @@ object TemplateTransferCodec {
                     vibrationPrecisionMode = iEl.attrStringOrNull("vibrationPrecisionMode"),
                     customVibrationTimings = customVibrationTimings,
                     customVibrationAmplitudes = customVibrationAmplitudes,
+                    ringtoneUri = iEl.attrStringOrNull("ringtoneUri"),
                     ringtoneTitle = iEl.attrStringOrNull("ringtoneTitle"),
                     crescendo = iEl.attrBool("crescendo", true),
                     allowSnooze = iEl.attrBoolOrNull("allowSnooze"),
@@ -566,6 +580,10 @@ object TemplateTransferCodec {
                     fallback.vibrationPattern
                 ),
                 vibrationProfile = tierVibProfile,
+                ringtoneUri = TemplateTransferMapper.sanitizePortableRingtoneUri(
+                    tpEl.attrStringOrNull("ringtoneUri")
+                ),
+                ringtoneTitle = tpEl.attrStringOrNull("ringtoneTitle"),
                 crescendoEnabled = tpEl.attrBool("crescendo", fallback.crescendoEnabled),
                 allowSnooze = tpEl.attrBool("allowSnooze", fallback.allowSnooze),
                 snoozeDurationMin = tpEl.attrInt("snoozeMinutes", fallback.snoozeDurationMin).coerceIn(1, 60),

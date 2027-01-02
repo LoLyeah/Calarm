@@ -1,7 +1,9 @@
 package dev.calarm.app.ui
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,18 +19,24 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
+import dev.calarm.app.domain.model.CalendarDayDot
+import dev.calarm.app.domain.model.DeleteProfileMode
 import dev.calarm.app.domain.model.GradientPreset
 import dev.calarm.app.domain.model.InstanceOverride
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.LiveIslandWindow
+import dev.calarm.app.domain.model.PriorityProfile
+import dev.calarm.app.domain.model.PriorityProfileMutationResult
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
+import dev.calarm.app.domain.model.SmartCopyNaming
 import dev.calarm.app.domain.model.TemplateItem
 import dev.calarm.app.domain.model.ThemePolarity
 import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.domain.policy.PriorityProfileLifecycleRules
 import dev.calarm.app.domain.policy.SafetyNetStateMachine
 import dev.calarm.app.domain.scheduler.ScheduleResolver
 import dev.calarm.app.domain.transfer.ImportConflictStrategy
@@ -50,26 +58,30 @@ import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import javax.inject.Inject
@@ -77,6 +89,7 @@ import javax.inject.Inject
 data class CalarmUiState(
     val isLoaded: Boolean = false,
     val now: LocalDateTime = LocalDateTime.now(),
+    val nowEpochMs: Long = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
     val templates: List<AlarmTemplate> = emptyList(),
     val overrides: List<InstanceOverride> = emptyList(),
     val todayTemplates: List<AlarmTemplate> = emptyList(),
@@ -86,8 +99,11 @@ data class CalarmUiState(
     val selectedCalendarDate: LocalDate = LocalDate.now(),
     val selectedDateTemplates: List<AlarmTemplate> = emptyList(),
     val selectedDateInstances: List<ResolvedAlarmInstance> = emptyList(),
+    val calendarMonthDotMap: Map<LocalDate, List<CalendarDayDot>> = emptyMap(),
     val preferences: UserPreferences = UserPreferences(),
     val prioritySettings: PrioritySettings = PrioritySettings(),
+    val priorityProfiles: List<PriorityProfile> = PriorityProfile.builtInDefaults(),
+    val linkedItemCountsByProfileId: Map<String, Int> = emptyMap(),
     val systemHealth: SystemHealthSnapshot = SystemHealthSnapshot(),
     val activeSafetyNets: List<SafetyNetState> = emptyList(),
     val pendingImport: ImportPreview? = null,
@@ -116,16 +132,21 @@ data class CalarmUiState(
         return parsed.format(if (preferences.use24HourClock) FMT_24H else FMT_12H)
     }
 
+    fun isUpcoming(target: ResolvedAlarmInstance): Boolean =
+        target.effectiveEpochMs >= nowEpochMs
+
+    fun minutesUntil(target: ResolvedAlarmInstance): Long =
+        ((target.effectiveEpochMs - nowEpochMs) / 60_000L).coerceAtLeast(0L)
+
     fun formatCountdown(target: ResolvedAlarmInstance): String {
-        val duration = Duration.between(now, target.effectiveTime)
-        val totalMin = duration.toMinutes().coerceAtLeast(0)
-        val days = totalMin / (60 * 24)
-        val hours = (totalMin % (60 * 24)) / 60
-        val mins = totalMin % 60
+        val totalMin = minutesUntil(target)
+        val days = totalMin / (60L * 24L)
+        val hours = (totalMin % (60L * 24L)) / 60L
+        val mins = totalMin % 60L
         return when {
-            totalMin < 1 -> "in <1m"
-            days > 0 -> "in ${days}d ${hours}h"
-            hours > 0 -> "in ${hours}h ${mins}m"
+            totalMin < 1L -> "in <1m"
+            days > 0L -> "in ${days}d ${hours}h"
+            hours > 0L -> "in ${hours}h ${mins}m"
             else -> "in ${mins}m"
         }
     }
@@ -135,6 +156,11 @@ data class CalarmUiState(
         internal val FMT_12H: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
     }
 }
+
+private data class ClockSnapshot(
+    val now: LocalDateTime,
+    val nowEpochMs: Long
+)
 
 @HiltViewModel
 class CalarmViewModel @Inject constructor(
@@ -159,6 +185,7 @@ class CalarmViewModel @Inject constructor(
     private var healthRefreshJob: Job? = null
     private var silentRescheduleJob: Job? = null
     private var hasAttemptedAutoCheck = false
+    private var lastObservedToday: LocalDate = LocalDate.now()
 
     val activeAlertState: StateFlow<ActiveAlertState?> = AlarmRingingService.activeAlertState
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
@@ -166,12 +193,30 @@ class CalarmViewModel @Inject constructor(
 
     init {
         refreshSystemHealth()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.ensureBuiltInPriorityProfiles() }
+        }
     }
 
-    private val clockTicker = flow {
+    private fun currentClockSnapshot(): ClockSnapshot {
+        val zone = ZoneId.systemDefault()
+        val epochMs = System.currentTimeMillis()
+        val ldt = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDateTime().withSecond(0).withNano(0)
+        val roundedEpochMs = ldt.atZone(zone).toInstant().toEpochMilli()
+        val currentDay = ldt.toLocalDate()
+        if (currentDay != lastObservedToday) {
+            if (selectedDate.value == lastObservedToday) {
+                selectedDate.value = currentDay
+                selectedMonth.value = YearMonth.from(currentDay)
+            }
+            lastObservedToday = currentDay
+        }
+        return ClockSnapshot(now = ldt, nowEpochMs = roundedEpochMs)
+    }
+
+    private val minuteTicker = flow {
         while (true) {
-            val now = LocalDateTime.now().withSecond(0).withNano(0)
-            emit(now)
+            emit(currentClockSnapshot())
             val current = LocalTime.now()
             val millisToNextMinute = ((60L - current.second) * 1_000L - current.nano / 1_000_000L + 50L)
                 .coerceIn(500L, 60_100L)
@@ -179,92 +224,159 @@ class CalarmViewModel @Inject constructor(
         }
     }
 
+    private val systemClockChangeFlow = callbackFlow {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                trySend(currentClockSnapshot())
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            true
+        }.getOrDefault(false)
+        awaitClose {
+            if (registered) {
+                runCatching { appContext.unregisterReceiver(receiver) }
+            }
+        }
+    }
+
+    private val clockTicker = merge(minuteTicker, systemClockChangeFlow)
+
     private val prioritySettingsFlow = prefsRepo.preferences
         .map { it.prioritySettings }
         .distinctUntilChanged()
 
+    private data class ScheduleConfigInputs(
+        val prioritySettings: PrioritySettings,
+        val priorityProfiles: List<PriorityProfile>,
+        val safetyNets: List<SafetyNetState>
+    )
+
+    private val scheduleConfigInputs = combine(
+        prioritySettingsFlow,
+        repository.priorityProfiles,
+        repository.safetyNets
+    ) { settings, profiles, safetyNets ->
+        ScheduleConfigInputs(settings, profiles, safetyNets)
+    }
+
     private data class CoreResolvedState(
-        val now: LocalDateTime,
+        val clock: ClockSnapshot,
         val templates: List<AlarmTemplate>,
         val overrides: List<InstanceOverride>,
         val todayTemplates: List<AlarmTemplate>,
         val todayInstances: List<ResolvedAlarmInstance>,
         val nextUpcoming: ResolvedAlarmInstance?,
-        val activeSafetyNets: List<SafetyNetState>
+        val activeSafetyNets: List<SafetyNetState>,
+        val priorityProfiles: List<PriorityProfile>,
+        val linkedItemCountsByProfileId: Map<String, Int>
     )
 
     private val coreResolved = combine(
         clockTicker,
         repository.templates,
         repository.overrides,
-        prioritySettingsFlow,
-        repository.safetyNets
-    ) { now, templates, overrides, prioritySettings, safetyNets ->
-        val today = now.toLocalDate()
+        scheduleConfigInputs
+    ) { clock, templates, overrides, config ->
+        val profilesById = config.priorityProfiles.associateBy { it.id }
+        val today = clock.now.toLocalDate()
         val todayTemplates = ScheduleResolver.templatesActiveOn(today, templates)
-        val todayInstances = ScheduleResolver.resolveForDate(
+        val todayInstances = ScheduleResolver.resolveEffectiveOnDate(
             date = today,
             templates = templates,
             overrides = overrides,
-            prioritySettings = prioritySettings,
-            includeDisabled = true
+            prioritySettings = config.prioritySettings,
+            includeDisabled = true,
+            priorityProfilesById = profilesById
         )
         val nextUpcoming = ScheduleResolver.findNextUpcoming(
-            now = now,
+            now = clock.now,
             templates = templates,
             overrides = overrides,
-            prioritySettings = prioritySettings
+            prioritySettings = config.prioritySettings,
+            priorityProfilesById = profilesById
         )
-        val activeSafetyNets = safetyNets.filter { it.isActiveIncident }
+        val activeSafetyNets = config.safetyNets.filter { it.isActiveIncident }
+        val linkedCounts = PriorityProfileLifecycleRules.countLinkedItemsByProfileId(
+            items = templates.flatMap { it.items },
+            profiles = config.priorityProfiles
+        )
 
         CoreResolvedState(
-            now = now,
+            clock = clock,
             templates = templates,
             overrides = overrides,
             todayTemplates = todayTemplates,
             todayInstances = todayInstances,
             nextUpcoming = nextUpcoming,
-            activeSafetyNets = activeSafetyNets
+            activeSafetyNets = activeSafetyNets,
+            priorityProfiles = config.priorityProfiles,
+            linkedItemCountsByProfileId = linkedCounts
         )
     }.flowOn(Dispatchers.Default)
 
     private data class SelectedDateResolved(
+        val month: YearMonth,
         val date: LocalDate,
         val templates: List<AlarmTemplate>,
-        val instances: List<ResolvedAlarmInstance>
+        val instances: List<ResolvedAlarmInstance>,
+        val monthDotMap: Map<LocalDate, List<CalendarDayDot>>
     )
 
     private val selectedDateResolved = combine(
+        selectedMonth,
         selectedDate,
         repository.templates,
         repository.overrides,
-        prioritySettingsFlow
-    ) { date, templates, overrides, prioritySettings ->
+        scheduleConfigInputs
+    ) { month, date, templates, overrides, config ->
+        val profilesById = config.priorityProfiles.associateBy { it.id }
         val selTemplates = ScheduleResolver.templatesActiveOn(date, templates)
-        val selInstances = ScheduleResolver.resolveForDate(
+        val selInstances = ScheduleResolver.resolveEffectiveOnDate(
             date = date,
             templates = templates,
             overrides = overrides,
-            prioritySettings = prioritySettings,
-            includeDisabled = true
+            prioritySettings = config.prioritySettings,
+            includeDisabled = true,
+            priorityProfilesById = profilesById
         )
-        SelectedDateResolved(date, selTemplates, selInstances)
+        val monthDots = ScheduleResolver.buildMonthDotMap(
+            month = month,
+            templates = templates,
+            priorityProfilesById = profilesById
+        )
+        SelectedDateResolved(
+            month = month,
+            date = date,
+            templates = selTemplates,
+            instances = selInstances,
+            monthDotMap = monthDots
+        )
     }.flowOn(Dispatchers.Default)
 
     private data class UiOverlayInputs(
-        val month: YearMonth,
         val importPreview: ImportPreview?,
         val message: String?,
         val health: SystemHealthSnapshot
     )
 
     private val uiOverlayInputs = combine(
-        selectedMonth,
         pendingImport,
         statusMessage,
         systemHealth
-    ) { month, importPreview, message, health ->
-        UiOverlayInputs(month, importPreview, message, health)
+    ) { importPreview, message, health ->
+        UiOverlayInputs(importPreview, message, health)
     }
 
     val uiState: StateFlow<CalarmUiState> = combine(
@@ -275,18 +387,22 @@ class CalarmViewModel @Inject constructor(
     ) { core, selected, prefs, overlay ->
         CalarmUiState(
             isLoaded = true,
-            now = core.now,
+            now = core.clock.now,
+            nowEpochMs = core.clock.nowEpochMs,
             templates = core.templates,
             overrides = core.overrides,
             todayTemplates = core.todayTemplates,
             todayInstances = core.todayInstances,
             nextUpcoming = core.nextUpcoming,
-            selectedCalendarMonth = overlay.month,
+            selectedCalendarMonth = selected.month,
             selectedCalendarDate = selected.date,
             selectedDateTemplates = selected.templates,
             selectedDateInstances = selected.instances,
+            calendarMonthDotMap = selected.monthDotMap,
             preferences = prefs,
             prioritySettings = prefs.prioritySettings,
+            priorityProfiles = core.priorityProfiles,
+            linkedItemCountsByProfileId = core.linkedItemCountsByProfileId,
             systemHealth = overlay.health,
             activeSafetyNets = core.activeSafetyNets,
             pendingImport = overlay.importPreview,
@@ -311,6 +427,10 @@ class CalarmViewModel @Inject constructor(
         }
     }
 
+    fun markNotificationPermissionRequested() = viewModelScope.launch {
+        prefsRepo.markNotificationPermissionRequested()
+    }
+
     fun stopVibrationPreview() {
         vibrationController.cancelOneShotPreview()
     }
@@ -320,19 +440,151 @@ class CalarmViewModel @Inject constructor(
         showMessage("Updated priority defaults")
     }
 
-    fun updateTierDefault(profile: TierDefaultProfile, silent: Boolean = false) = viewModelScope.launch {
-        if (silent) {
+    fun updateTierDefault(
+        profile: TierDefaultProfile,
+        silent: Boolean = false,
+        applyToExistingLinked: Boolean = true
+    ) = viewModelScope.launch {
+        if (silent && applyToExistingLinked) {
             prefsRepo.updateTierDefault(profile)
             silentRescheduleJob?.cancel()
             silentRescheduleJob = viewModelScope.launch(Dispatchers.IO) {
                 delay(350L)
-                repository.rescheduleAll()
+                repository.updateTierDefault(profile, applyToExistingLinked = true)
             }
         } else {
             silentRescheduleJob?.cancel()
-            repository.updateTierDefault(profile)
+            repository.updateTierDefault(profile, applyToExistingLinked = applyToExistingLinked)
             showMessage("Saved ${profile.tier.displayName} defaults")
         }
+    }
+
+    fun createPriorityProfile(
+        name: String,
+        baseTier: PriorityTier,
+        accentColorArgb: Long? = null,
+        config: TierDefaultProfile? = null,
+        onResult: (PriorityProfileMutationResult) -> Unit = {}
+    ) = viewModelScope.launch {
+        val result = repository.createPriorityProfile(
+            name = name,
+            baseTier = baseTier,
+            accentColorArgb = accentColorArgb,
+            config = config
+        )
+        when (result) {
+            is PriorityProfileMutationResult.Success -> showMessage("Created \"${result.profile.name}\"")
+            is PriorityProfileMutationResult.Invalid -> showMessage(result.reason)
+        }
+        onResult(result)
+    }
+
+    fun duplicatePriorityProfile(
+        profileId: String,
+        onResult: (PriorityProfileMutationResult) -> Unit = {}
+    ) = viewModelScope.launch {
+        val result = repository.duplicatePriorityProfile(profileId)
+        when (result) {
+            is PriorityProfileMutationResult.Success -> showMessage("Created \"${result.profile.name}\"")
+            is PriorityProfileMutationResult.Invalid -> showMessage(result.reason)
+        }
+        onResult(result)
+    }
+
+    fun renamePriorityProfile(
+        profileId: String,
+        newName: String,
+        onResult: (PriorityProfileMutationResult) -> Unit = {}
+    ) = viewModelScope.launch {
+        val result = repository.renamePriorityProfile(profileId, newName)
+        when (result) {
+            is PriorityProfileMutationResult.Success -> showMessage("Renamed to \"${result.profile.name}\"")
+            is PriorityProfileMutationResult.Invalid -> showMessage(result.reason)
+        }
+        onResult(result)
+    }
+
+    fun reorderPriorityProfiles(orderedIds: List<String>) = viewModelScope.launch {
+        repository.reorderPriorityProfiles(orderedIds)
+    }
+
+    fun updatePriorityProfile(
+        profile: PriorityProfile,
+        applyToExistingLinked: Boolean = true,
+        silent: Boolean = false,
+        onResult: (PriorityProfileMutationResult) -> Unit = {}
+    ) = viewModelScope.launch {
+        val result = repository.updatePriorityProfile(
+            profile = profile,
+            applyToExistingLinked = applyToExistingLinked
+        )
+        when (result) {
+            is PriorityProfileMutationResult.Success -> {
+                if (!silent) {
+                    val suffix = if (!applyToExistingLinked) " (existing schedules unchanged)" else ""
+                    showMessage("Saved \"${result.profile.name}\"$suffix")
+                }
+            }
+            is PriorityProfileMutationResult.Invalid -> showMessage(result.reason)
+        }
+        onResult(result)
+    }
+
+    fun deletePriorityProfile(
+        profileId: String,
+        mode: DeleteProfileMode,
+        onResult: (Boolean) -> Unit = {}
+    ) = viewModelScope.launch {
+        val deleted = repository.deletePriorityProfile(profileId, mode)
+        if (deleted) {
+            val detail = when (mode) {
+                is DeleteProfileMode.ReassignTo -> "reassigned linked schedules"
+                DeleteProfileMode.DetachKeepOverrides -> "kept linked schedules as custom items"
+            }
+            showMessage("Deleted priority group · $detail")
+        } else {
+            showMessage("Built-in priority tiers cannot be deleted")
+        }
+        onResult(deleted)
+    }
+
+    fun resetBuiltInProfile(tier: PriorityTier) = viewModelScope.launch {
+        repository.resetBuiltInProfile(tier)
+        showMessage("Reset ${tier.displayName} to factory defaults")
+    }
+
+    fun resetAllBuiltInProfiles() = viewModelScope.launch {
+        repository.resetAllBuiltInProfiles()
+        showMessage("Reset all built-in priority tiers to defaults")
+    }
+
+    fun saveOverridesAsNewPriorityProfile(
+        name: String,
+        baseTier: PriorityTier,
+        accentColorArgb: Long?,
+        baseProfile: TierDefaultProfile,
+        overrides: ItemPriorityOverrides,
+        linkItemId: String? = null,
+        onResult: (PriorityProfileMutationResult) -> Unit = {}
+    ) = viewModelScope.launch {
+        val result = repository.saveOverridesAsNewPriorityProfile(
+            name = name,
+            baseTier = baseTier,
+            accentColorArgb = accentColorArgb,
+            baseProfile = baseProfile,
+            overrides = overrides,
+            linkItemId = linkItemId
+        )
+        when (result) {
+            is PriorityProfileMutationResult.Success -> showMessage("Saved priority group \"${result.profile.name}\"")
+            is PriorityProfileMutationResult.Invalid -> showMessage(result.reason)
+        }
+        onResult(result)
+    }
+
+    fun updateTemplatePriorityOrder(orderedTemplateIds: List<String>) = viewModelScope.launch {
+        repository.updateTemplatePriorityOrder(orderedTemplateIds)
+        showMessage("Updated template priority order")
     }
 
     fun createQuickSchedule(
@@ -349,7 +601,8 @@ class CalarmViewModel @Inject constructor(
         vibrationPattern: VibrationPattern? = null,
         snoozeDurationMin: Int? = null,
         ringtoneUri: String? = null,
-        ringtoneTitle: String? = null
+        ringtoneTitle: String? = null,
+        priorityProfileId: String? = null
     ) = viewModelScope.launch {
         val created = repository.createQuickSchedule(
             title = title,
@@ -365,9 +618,10 @@ class CalarmViewModel @Inject constructor(
             vibrationPattern = vibrationPattern,
             snoozeDurationMin = snoozeDurationMin,
             ringtoneUri = ringtoneUri,
-            ringtoneTitle = ringtoneTitle
+            ringtoneTitle = ringtoneTitle,
+            priorityProfileId = priorityProfileId
         )
-        showMessage("Scheduled \"${created.title}\" (${priorityTier.displayName})")
+        showMessage("Scheduled \"${created.title}\" (${created.priorityTier.displayName})")
     }
 
     fun confirmSafetyNetInstance(
@@ -408,16 +662,24 @@ class CalarmViewModel @Inject constructor(
 
     fun triggerTierTestAlert(tier: PriorityTier) {
         val current = uiState.value
+        val builtInId = PriorityProfile.builtInIdFor(tier)
+        val builtInProfile = current.priorityProfiles.firstOrNull { it.id == builtInId }
+            ?: PriorityProfile.builtInDefaults(current.prioritySettings).first { it.id == builtInId }
+        triggerProfileTestAlert(builtInProfile)
+    }
+
+    fun triggerProfileTestAlert(profile: PriorityProfile) {
+        val current = uiState.value
         val formatter = if (current.preferences.use24HourClock) CalarmUiState.FMT_24H else CalarmUiState.FMT_12H
         val formattedTime = LocalTime.now().format(formatter)
-        val payload = AlarmTriggerPayload.fromTierPreview(
-            tier = tier,
-            accentColorArgb = current.activeAccentColorArgb,
+        val payload = AlarmTriggerPayload.fromProfilePreview(
+            profile = profile,
             prioritySettings = current.prioritySettings,
-            formattedTime = formattedTime
+            formattedTime = formattedTime,
+            fallbackAccentColorArgb = current.activeAccentColorArgb
         )
 
-        if (tier == PriorityTier.LOW) {
+        if (profile.baseTier == PriorityTier.LOW) {
             notificationHelper.postLowPriorityNotification(payload)
             val resolved = payload.resolvedPolicy
             if (resolved.alertMode != AlertMode.SOUND_ONLY) {
@@ -427,7 +689,8 @@ class CalarmViewModel @Inject constructor(
                     isAlarmUsage = false
                 )
             }
-            showMessage("Posted Low Priority test notification")
+            val label = if (profile.isBuiltIn) "Low Priority" else profile.name
+            showMessage("Posted $label test notification")
             return
         }
 
@@ -464,15 +727,19 @@ class CalarmViewModel @Inject constructor(
 
     fun duplicateTemplate(template: AlarmTemplate) = viewModelScope.launch {
         val newId = UUID.randomUUID().toString()
+        val copyName = SmartCopyNaming.nextAvailableCopyName(
+            baseName = template.name,
+            existingNames = uiState.value.templates.map { it.name }
+        )
         val copy = template.copy(
             id = newId,
-            name = "${template.name} (Copy)",
+            name = copyName,
             items = template.items.map { it.copy(id = UUID.randomUUID().toString(), templateId = newId) },
             createdAtEpochMs = System.currentTimeMillis(),
             updatedAtEpochMs = System.currentTimeMillis()
         )
         repository.saveTemplate(copy)
-        showMessage("Duplicated \"${template.name}\"")
+        showMessage("Duplicated as \"$copyName\"")
     }
 
     fun toggleTemplateEnabled(id: String, enabled: Boolean) = viewModelScope.launch {
@@ -529,11 +796,16 @@ class CalarmViewModel @Inject constructor(
         templates: List<AlarmTemplate>,
         format: TemplateTransferFormat,
         includePriorityDefaults: Boolean = false
-    ): String = TemplateTransferCodec.export(
-        templates = templates,
-        format = format,
-        priorityDefaults = if (includePriorityDefaults) uiState.value.prioritySettings else null
-    )
+    ): String {
+        val current = uiState.value
+        return TemplateTransferCodec.export(
+            templates = templates,
+            format = format,
+            priorityDefaults = if (includePriorityDefaults) current.prioritySettings else null,
+            resolvedPrioritySettings = current.prioritySettings,
+            priorityProfilesById = current.priorityProfiles.associateBy { it.id }
+        )
+    }
 
     fun parseImportContent(raw: String, hintFormat: TemplateTransferFormat? = null) {
         runCatching {

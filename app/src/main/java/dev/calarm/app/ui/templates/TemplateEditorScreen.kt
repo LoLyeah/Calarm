@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -81,6 +82,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
@@ -91,26 +93,32 @@ import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
 import dev.calarm.app.ui.components.AlarmSoundSelectorRow
 import dev.calarm.app.ui.components.CompactTimeSelector
+import dev.calarm.app.ui.components.CustomModifiedBadge
+import dev.calarm.app.ui.components.CustomOverridesActionBar
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
+import dev.calarm.app.ui.components.LocalAlarmSoundManager
 import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
 import dev.calarm.app.ui.components.LiquidGlassSurface
 import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityBadge
-import dev.calarm.app.ui.components.PriorityTierSelector
+import dev.calarm.app.ui.components.PriorityProfileSelector
+import dev.calarm.app.ui.components.SaveAsPriorityGroupDialog
 import dev.calarm.app.ui.components.TemplateVisuals
-import dev.calarm.app.ui.components.VariableVibrationDesigner
+import dev.calarm.app.ui.components.VibrationSelectorRow
 import dev.calarm.app.ui.components.formatPreReminderSummary
 import dev.calarm.app.ui.theme.LocalCalarmAdaptive
 import dev.calarm.app.ui.theme.LocalCalarmColors
@@ -140,7 +148,17 @@ fun TemplateEditorScreen(
     onSave: (AlarmTemplate) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onStopPreviewVibration: () -> Unit = {}
+    priorityProfiles: List<PriorityProfile> = PriorityProfile.builtInDefaults(prioritySettings),
+    onStopPreviewVibration: () -> Unit = {},
+    onSaveOverridesAsPriorityProfile: (
+        name: String,
+        baseTier: PriorityTier,
+        accentColorArgb: Long?,
+        baseProfile: TierDefaultProfile,
+        overrides: ItemPriorityOverrides,
+        linkItemId: String?,
+        onCreated: (PriorityProfile) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     val semanticColors = LocalCalarmColors.current
     val isLight = LocalIsLightTheme.current
@@ -168,6 +186,9 @@ fun TemplateEditorScreen(
     }
     var scheduleType by remember(initialTemplate) {
         mutableStateOf(initialTemplate?.scheduleType ?: ScheduleType.WEEKLY)
+    }
+    var anchorDate by remember(initialTemplate) {
+        mutableStateOf(initialTemplate?.anchorDate ?: LocalDate.now())
     }
     var daysOfWeek by remember(initialTemplate) { mutableStateOf(initialDays) }
     var intervalDays by remember(initialTemplate) { mutableIntStateOf(initialTemplate?.intervalDays ?: 1) }
@@ -207,7 +228,7 @@ fun TemplateEditorScreen(
         scheduleType = scheduleType,
         daysOfWeek = daysOfWeek,
         intervalDays = intervalDays,
-        anchorDate = initialTemplate?.anchorDate ?: LocalDate.now(),
+        anchorDate = anchorDate,
         specificDates = specificDates,
         isOverlay = isOverlay,
         priority = initialTemplate?.priority ?: 1,
@@ -225,6 +246,11 @@ fun TemplateEditorScreen(
         }
     }
 
+    val effectiveProfiles = remember(priorityProfiles, prioritySettings) {
+        if (priorityProfiles.isNotEmpty()) priorityProfiles else PriorityProfile.builtInDefaults(prioritySettings)
+    }
+    val profilesById = remember(effectiveProfiles) { effectiveProfiles.associateBy { it.id } }
+
     fun openNewAlarm() {
         editingItem = TemplateItem(
             templateId = templateId,
@@ -233,6 +259,7 @@ fun TemplateEditorScreen(
             hour = 7,
             minute = 0,
             priorityTier = PriorityTier.HIGH,
+            priorityProfileId = PriorityProfile.BUILT_IN_HIGH_ID,
             useGlobalTierDefaults = true
         )
     }
@@ -245,6 +272,7 @@ fun TemplateEditorScreen(
             hour = 12,
             minute = 0,
             priorityTier = PriorityTier.LOW,
+            priorityProfileId = PriorityProfile.BUILT_IN_LOW_ID,
             useGlobalTierDefaults = true
         )
     }
@@ -344,7 +372,12 @@ fun TemplateEditorScreen(
                         iconName = iconName,
                         onIconChange = { iconName = it },
                         scheduleType = scheduleType,
-                        onScheduleTypeChange = { scheduleType = it },
+                        onScheduleTypeChange = { nextType ->
+                            if (scheduleType != ScheduleType.DAILY && nextType == ScheduleType.DAILY) {
+                                anchorDate = LocalDate.now()
+                            }
+                            scheduleType = nextType
+                        },
                         intervalDays = intervalDays,
                         onIntervalDaysChange = { intervalDays = it },
                         daysOfWeek = daysOfWeek,
@@ -370,6 +403,7 @@ fun TemplateEditorScreen(
                     templateItemsSection(
                         sortedItems = sortedItems,
                         prioritySettings = prioritySettings,
+                        profilesById = profilesById,
                         formatHourMinute = formatHourMinute,
                         onAddAlarm = { openNewAlarm() },
                         onAddReminder = { openNewReminder() },
@@ -408,7 +442,12 @@ fun TemplateEditorScreen(
                         iconName = iconName,
                         onIconChange = { iconName = it },
                         scheduleType = scheduleType,
-                        onScheduleTypeChange = { scheduleType = it },
+                        onScheduleTypeChange = { nextType ->
+                            if (scheduleType != ScheduleType.DAILY && nextType == ScheduleType.DAILY) {
+                                anchorDate = LocalDate.now()
+                            }
+                            scheduleType = nextType
+                        },
                         intervalDays = intervalDays,
                         onIntervalDaysChange = { intervalDays = it },
                         daysOfWeek = daysOfWeek,
@@ -426,6 +465,7 @@ fun TemplateEditorScreen(
                     templateItemsSection(
                         sortedItems = sortedItems,
                         prioritySettings = prioritySettings,
+                        profilesById = profilesById,
                         formatHourMinute = formatHourMinute,
                         onAddAlarm = { openNewAlarm() },
                         onAddReminder = { openNewReminder() },
@@ -524,6 +564,7 @@ fun TemplateEditorScreen(
         TemplateItemEditorSheet(
             item = current,
             prioritySettings = prioritySettings,
+            priorityProfiles = effectiveProfiles,
             systemHealth = systemHealth,
             use24HourClock = use24HourClock,
             formatHourMinute = formatHourMinute,
@@ -531,9 +572,10 @@ fun TemplateEditorScreen(
             onPreviewVibration = onPreviewVibration,
             onRecorderTap = onRecorderTap,
             onStopPreviewVibration = onStopPreviewVibration,
+            onSaveOverridesAsPriorityProfile = onSaveOverridesAsPriorityProfile,
             onDismiss = { editingItem = null },
             onSave = { updated ->
-                val synced = updated.withSyncedLegacyFields(prioritySettings)
+                val synced = updated.withSyncedLegacyFields(prioritySettings, profilesById)
                 val exists = items.any { it.id == synced.id }
                 items = if (exists) {
                     items.map { if (it.id == synced.id) synced else it }
@@ -895,9 +937,14 @@ private fun LazyListScope.identityAndScheduleItems(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                        .clickable { onOverlayChange(!isOverlay) }
+                        .toggleable(
+                            value = isOverlay,
+                            role = Role.Switch,
+                            onValueChange = onOverlayChange
+                        )
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -912,7 +959,7 @@ private fun LazyListScope.identityAndScheduleItems(
                     Spacer(Modifier.width(10.dp))
                     Switch(
                         checked = isOverlay,
-                        onCheckedChange = onOverlayChange,
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = onAccent,
                             checkedTrackColor = accent
@@ -928,6 +975,7 @@ private fun LazyListScope.identityAndScheduleItems(
 private fun LazyListScope.templateItemsSection(
     sortedItems: List<TemplateItem>,
     prioritySettings: PrioritySettings,
+    profilesById: Map<String, PriorityProfile>,
     formatHourMinute: (Int, Int) -> String,
     onAddAlarm: () -> Unit,
     onAddReminder: () -> Unit,
@@ -1032,21 +1080,25 @@ private fun LazyListScope.templateItemsSection(
 
     items(sortedItems, key = { it.id }) { item ->
         val semanticColors = LocalCalarmColors.current
-        val tierColors = semanticColors.forTier(item.priorityTier)
-        val resolvedPolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
+        val resolvedPolicy = EffectiveAlertPolicyResolver.resolve(item, prioritySettings, profilesById)
+        val tierColors = semanticColors.forResolvedPolicy(
+            tier = resolvedPolicy.tier,
+            profileId = resolvedPolicy.priorityProfileId,
+            profileAccentArgb = resolvedPolicy.priorityProfileAccentArgb
+        )
         val preSummary = formatPreReminderSummary(
             leadMinutes = resolvedPolicy.preReminders.leadMinutes,
             liveCountdown = resolvedPolicy.preReminders.enableLiveCountdown
         )
+        val isDisabled = !item.isEnabled
 
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { alpha = if (item.isEnabled) 1f else 0.56f }
                 .clickable { onEditItem(item) },
             shape = RoundedCornerShape(24.dp),
-            role = GlassSurfaceRole.CARD,
-            accentRimColor = if (item.isEnabled && item.priorityTier.rank >= PriorityTier.HIGH.rank) {
+            role = if (isDisabled) GlassSurfaceRole.SUBTLE else GlassSurfaceRole.CARD,
+            accentRimColor = if (item.isEnabled && resolvedPolicy.tier.rank >= PriorityTier.HIGH.rank) {
                 tierColors.accent
             } else {
                 null
@@ -1062,24 +1114,38 @@ private fun LazyListScope.templateItemsSection(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = formatHourMinute(item.hour, item.minute),
-                            style = MaterialTheme.typography.headlineMediumEmphasized,
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = MaterialTheme.typography.headlineMediumEmphasized.copy(
+                                textDecoration = if (isDisabled) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurface
                         )
-                        PriorityBadge(tier = item.priorityTier, compact = true)
+                        PriorityBadge(
+                            tier = resolvedPolicy.tier,
+                            compact = true,
+                            customLabel = resolvedPolicy.priorityProfileName,
+                            customColors = tierColors
+                        )
+                        if (!item.useGlobalTierDefaults) {
+                            CustomModifiedBadge()
+                        }
                     }
                     Text(
                         text = item.title,
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.titleMediumEmphasized.copy(
+                            textDecoration = if (isDisabled) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = buildString {
+                            if (isDisabled) append("Off · ")
                             if (preSummary != "Off") append("Pre: $preSummary · ")
                             when {
                                 resolvedPolicy.tier == PriorityTier.LOW -> append("Quiet reminder")
@@ -1091,13 +1157,16 @@ private fun LazyListScope.templateItemsSection(
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isDisabled) semanticColors.inkMuted else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 Switch(
                     checked = item.isEnabled,
                     onCheckedChange = { enabled -> onToggleItemEnabled(item, enabled) },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Enable ${item.title}"
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = tierColors.onAccent,
                         checkedTrackColor = tierColors.accent
@@ -1124,6 +1193,7 @@ private fun LazyListScope.templateItemsSection(
 private fun TemplateItemEditorSheet(
     item: TemplateItem,
     prioritySettings: PrioritySettings,
+    priorityProfiles: List<PriorityProfile>,
     systemHealth: SystemHealthSnapshot,
     use24HourClock: Boolean,
     formatHourMinute: (Int, Int) -> String,
@@ -1131,24 +1201,51 @@ private fun TemplateItemEditorSheet(
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (VariableVibrationProfile) -> Unit,
     onStopPreviewVibration: () -> Unit = {},
+    onSaveOverridesAsPriorityProfile: (
+        name: String,
+        baseTier: PriorityTier,
+        accentColorArgb: Long?,
+        baseProfile: TierDefaultProfile,
+        overrides: ItemPriorityOverrides,
+        linkItemId: String?,
+        onCreated: (PriorityProfile) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (TemplateItem) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semanticColors = LocalCalarmColors.current
+    val soundManager = LocalAlarmSoundManager.current
 
-    val initialPolicy = remember(item, prioritySettings) {
-        EffectiveAlertPolicyResolver.resolve(item, prioritySettings)
+    DisposableEffect(soundManager) {
+        onDispose {
+            soundManager?.stopPreview()
+        }
+    }
+
+    val profilesById = remember(priorityProfiles) { priorityProfiles.associateBy { it.id } }
+    val initialPolicy = remember(item, prioritySettings, profilesById) {
+        EffectiveAlertPolicyResolver.resolve(item, prioritySettings, profilesById)
     }
 
     var hour by remember(item) { mutableIntStateOf(item.hour) }
     var minute by remember(item) { mutableIntStateOf(item.minute) }
     var title by remember(item) { mutableStateOf(item.title) }
     var note by remember(item) { mutableStateOf(item.note) }
-    var priorityTier by remember(item) { mutableStateOf(item.priorityTier) }
-
-    val activeProfile = prioritySettings.profileFor(priorityTier)
-    val tierColors = semanticColors.forTier(priorityTier)
+    var selectedProfileId by remember(item) {
+        mutableStateOf(
+            item.priorityProfileId?.takeIf { it in profilesById }
+                ?: PriorityProfile.builtInIdFor(item.priorityTier)
+        )
+    }
+    val selectedProfile = remember(priorityProfiles, selectedProfileId) {
+        priorityProfiles.firstOrNull { it.id == selectedProfileId }
+            ?: priorityProfiles.firstOrNull { it.id == PriorityProfile.builtInIdFor(item.priorityTier) }
+            ?: priorityProfiles.first()
+    }
+    val priorityTier = selectedProfile.baseTier
+    val activeProfile = selectedProfile.config
+    val tierColors = semanticColors.forProfile(selectedProfile)
 
     var hasCustomPreReminders by remember(item) {
         mutableStateOf(!item.useGlobalTierDefaults && item.overrides?.preReminders != null)
@@ -1166,7 +1263,7 @@ private fun TemplateItemEditorSheet(
     var ringtoneUri by remember(item) {
         mutableStateOf(
             if (item.useGlobalTierDefaults) {
-                item.ringtoneUri?.takeIf { it.isNotBlank() }
+                null
             } else {
                 (item.overrides?.ringtoneUri ?: item.ringtoneUri)?.takeIf { it.isNotBlank() }
             }
@@ -1184,10 +1281,152 @@ private fun TemplateItemEditorSheet(
     var crescendo by remember(item) { mutableStateOf(initialPolicy.crescendoEnabled) }
     var allowSnooze by remember(item) { mutableStateOf(initialPolicy.allowSnooze) }
     var snoozeMin by remember(item) { mutableIntStateOf(initialPolicy.snoozeDurationMin) }
+    var maxSnoozeCount by remember(item) { mutableIntStateOf(initialPolicy.maxSnoozeCount) }
     var dismissChallenge by remember(item) { mutableStateOf(initialPolicy.highDismissChallenge) }
     var veryHighDismissalOverride by remember(item) {
         mutableStateOf(item.overrides?.veryHighConfig?.dismissalMode)
     }
+    var showSaveGroupDialog by remember { mutableStateOf(false) }
+
+    fun applyProfileDefaults(profile: TierDefaultProfile) {
+        hasCustomPreReminders = false
+        preMinutes = profile.preReminders.leadMinutes
+        liveCountdownEnabled = profile.preReminders.enableLiveCountdown
+        alertMode = profile.alertMode
+        vibrationPattern = profile.vibrationPattern
+        vibrationProfile = profile.vibrationProfile
+        ringtoneUri = null
+        ringtoneTitle = null
+        crescendo = profile.crescendoEnabled
+        allowSnooze = profile.allowSnooze
+        snoozeMin = profile.snoozeDurationMin
+        maxSnoozeCount = profile.maxSnoozeCount
+        dismissChallenge = profile.highDismissChallenge
+        veryHighDismissalOverride = null
+    }
+
+    fun computeOverrides(): ItemPriorityOverrides? {
+        val existingPre = item.overrides?.preReminders
+        val preChanged = preMinutes.sortedDescending() != activeProfile.preReminders.leadMinutes.sortedDescending() ||
+            liveCountdownEnabled != activeProfile.preReminders.enableLiveCountdown
+        val preOverride = if (hasCustomPreReminders || preChanged) {
+            PreReminderConfig(
+                leadMinutes = preMinutes,
+                enableLiveCountdown = liveCountdownEnabled,
+                liveCountdownLeadMinutes = existingPre?.liveCountdownLeadMinutes
+                    ?: activeProfile.preReminders.liveCountdownLeadMinutes,
+                subtleVibrate = existingPre?.subtleVibrate
+                    ?: activeProfile.preReminders.subtleVibrate
+            )
+        } else {
+            null
+        }
+        val customMode = if (priorityTier == PriorityTier.HIGH && alertMode != activeProfile.alertMode) {
+            alertMode
+        } else {
+            null
+        }
+        val customVib = if (vibrationPattern != activeProfile.vibrationPattern) vibrationPattern else null
+        val cleanVibProfile = vibrationProfile.sanitized()
+        val customVibProfile = if (cleanVibProfile != activeProfile.vibrationProfile.sanitized()) {
+            cleanVibProfile
+        } else {
+            null
+        }
+        val playsAudio = priorityTier == PriorityTier.VERY_HIGH ||
+            (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY)
+        val customRingtoneUri = if (playsAudio) {
+            ringtoneUri?.takeIf { it.isNotBlank() && it != activeProfile.ringtoneUri }
+        } else {
+            null
+        }
+        val customRingtoneTitle = if (customRingtoneUri != null) {
+            ringtoneTitle?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val customCresc = if (priorityTier == PriorityTier.HIGH && crescendo != activeProfile.crescendoEnabled) {
+            crescendo
+        } else {
+            null
+        }
+        val customAllowSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze != activeProfile.allowSnooze) {
+            allowSnooze
+        } else {
+            null
+        }
+        val customSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze && snoozeMin != activeProfile.snoozeDurationMin) {
+            snoozeMin
+        } else {
+            null
+        }
+        val customMaxSnooze = if (
+            (priorityTier == PriorityTier.MEDIUM || priorityTier == PriorityTier.HIGH) &&
+            allowSnooze &&
+            maxSnoozeCount != activeProfile.maxSnoozeCount
+        ) {
+            maxSnoozeCount
+        } else {
+            null
+        }
+        val customChallenge = if (
+            priorityTier == PriorityTier.HIGH &&
+            dismissChallenge != activeProfile.highDismissChallenge
+        ) {
+            dismissChallenge
+        } else {
+            null
+        }
+        val existingVh = item.overrides?.veryHighConfig
+        val customVhConfig = if (priorityTier == PriorityTier.VERY_HIGH) {
+            when {
+                veryHighDismissalOverride != null && veryHighDismissalOverride != activeProfile.veryHighConfig.dismissalMode ->
+                    (existingVh ?: activeProfile.veryHighConfig).copy(
+                        dismissalMode = veryHighDismissalOverride!!
+                    )
+                existingVh != null -> {
+                    val resetMode = existingVh.copy(
+                        dismissalMode = activeProfile.veryHighConfig.dismissalMode
+                    )
+                    if (resetMode != activeProfile.veryHighConfig) resetMode else null
+                }
+                else -> null
+            }
+        } else {
+            null
+        }
+
+        val anyOverride = preOverride != null ||
+            customMode != null ||
+            customVib != null ||
+            customVibProfile != null ||
+            customRingtoneUri != null ||
+            customCresc != null ||
+            customAllowSnooze != null ||
+            customSnooze != null ||
+            customMaxSnooze != null ||
+            customChallenge != null ||
+            customVhConfig != null
+
+        if (!anyOverride) return null
+        return ItemPriorityOverrides(
+            preReminders = preOverride,
+            alertMode = customMode,
+            vibrationPattern = customVib,
+            vibrationProfile = customVibProfile,
+            ringtoneUri = customRingtoneUri,
+            ringtoneTitle = customRingtoneTitle,
+            crescendoEnabled = customCresc,
+            allowSnooze = customAllowSnooze,
+            snoozeDurationMin = customSnooze,
+            maxSnoozeCount = customMaxSnooze,
+            highDismissChallenge = customChallenge,
+            veryHighConfig = customVhConfig
+        )
+    }
+
+    val currentOverrides = computeOverrides()
+    val hasActiveOverrides = currentOverrides != null
 
     val tierIssues = remember(systemHealth, priorityTier) {
         systemHealth.issuesFor(priorityTier)
@@ -1224,7 +1463,20 @@ private fun TemplateItemEditorSheet(
                             style = MaterialTheme.typography.headlineMediumEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        PriorityBadge(tier = priorityTier, compact = true)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasActiveOverrides) {
+                                CustomModifiedBadge()
+                            }
+                            PriorityBadge(
+                                tier = priorityTier,
+                                compact = true,
+                                customLabel = selectedProfile.name,
+                                customColors = tierColors
+                            )
+                        }
                     }
                 }
 
@@ -1266,30 +1518,31 @@ private fun TemplateItemEditorSheet(
                 item(key = "priority_selector") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Priority Tier",
+                            text = "Priority Group",
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        PriorityTierSelector(
-                            selected = priorityTier,
+                        PriorityProfileSelector(
+                            profiles = priorityProfiles,
+                            selectedProfileId = selectedProfile.id,
+                            selectedTier = priorityTier,
                             veryHighDismissalMode = veryHighDismissalOverride
-                                ?: prioritySettings.veryHigh.veryHighConfig.dismissalMode,
-                            onSelect = { nextTier ->
-                                priorityTier = nextTier
-                                val nextProfile = prioritySettings.profileFor(nextTier)
-                                if (!hasCustomPreReminders) {
-                                    preMinutes = nextProfile.preReminders.leadMinutes
-                                    liveCountdownEnabled = nextProfile.preReminders.enableLiveCountdown
-                                }
-                                alertMode = nextProfile.alertMode
-                                vibrationPattern = nextProfile.vibrationPattern
-                                vibrationProfile = nextProfile.vibrationProfile
-                                crescendo = nextProfile.crescendoEnabled
-                                allowSnooze = nextProfile.allowSnooze
-                                snoozeMin = nextProfile.snoozeDurationMin
-                                dismissChallenge = nextProfile.highDismissChallenge
-                                veryHighDismissalOverride = null
+                                ?: activeProfile.veryHighConfig.dismissalMode,
+                            onSelectProfile = { nextProfile ->
+                                selectedProfileId = nextProfile.id
+                                applyProfileDefaults(nextProfile.config)
                             }
+                        )
+                    }
+                }
+
+                if (hasActiveOverrides) {
+                    item(key = "custom_overrides_bar") {
+                        CustomOverridesActionBar(
+                            profileName = selectedProfile.name,
+                            accentColors = tierColors,
+                            onResetOverrides = { applyProfileDefaults(activeProfile) },
+                            onSaveAsGroup = { showSaveGroupDialog = true }
                         )
                     }
                 }
@@ -1324,7 +1577,9 @@ private fun TemplateItemEditorSheet(
                             preMinutes = activeProfile.preReminders.leadMinutes
                             liveCountdownEnabled = activeProfile.preReminders.enableLiveCountdown
                         },
-                        tier = priorityTier
+                        tier = priorityTier,
+                        customColors = tierColors,
+                        profileDisplayName = selectedProfile.name
                     )
                 }
 
@@ -1346,7 +1601,7 @@ private fun TemplateItemEditorSheet(
                                 onSelect = { alertMode = it },
                                 accentColor = tierColors.accent,
                                 onAccentColor = tierColors.onAccent,
-                                minHeight = 46.dp,
+                                minHeight = 48.dp,
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                             ) { mode, isSelected ->
                                 val label = when (mode) {
@@ -1390,19 +1645,17 @@ private fun TemplateItemEditorSheet(
 
                 if (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY) {
                     item(key = "vibration_pattern") {
-                        key(priorityTier) {
-                            VariableVibrationDesigner(
-                                selectedPattern = vibrationPattern,
-                                profile = vibrationProfile,
-                                accentColor = tierColors.accent,
-                                onAccentColor = tierColors.onAccent,
-                                onPatternSelected = { vibrationPattern = it },
-                                onProfileChanged = { vibrationProfile = it },
-                                onPreviewPattern = onPreviewVibration,
-                                onRecorderTap = onRecorderTap,
-                                onStopPreview = onStopPreviewVibration
-                            )
-                        }
+                        VibrationSelectorRow(
+                            selectedPattern = vibrationPattern,
+                            profile = vibrationProfile,
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent,
+                            onPatternSelected = { vibrationPattern = it },
+                            onProfileChanged = { vibrationProfile = it },
+                            onPreviewPattern = onPreviewVibration,
+                            onRecorderTap = onRecorderTap,
+                            onStopPreview = onStopPreviewVibration
+                        )
                     }
                 }
 
@@ -1411,9 +1664,14 @@ private fun TemplateItemEditorSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                                .clickable { crescendo = !crescendo }
+                                .toggleable(
+                                    value = crescendo,
+                                    role = Role.Switch,
+                                    onValueChange = { crescendo = it }
+                                )
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -1429,7 +1687,7 @@ private fun TemplateItemEditorSheet(
                             Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = crescendo,
-                                onCheckedChange = { crescendo = it },
+                                onCheckedChange = null,
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = tierColors.onAccent,
                                     checkedTrackColor = tierColors.accent
@@ -1445,9 +1703,14 @@ private fun TemplateItemEditorSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                                    .clickable { allowSnooze = !allowSnooze }
+                                    .toggleable(
+                                        value = allowSnooze,
+                                        role = Role.Switch,
+                                        onValueChange = { allowSnooze = it }
+                                    )
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1467,7 +1730,7 @@ private fun TemplateItemEditorSheet(
                                 Spacer(Modifier.width(8.dp))
                                 Switch(
                                     checked = allowSnooze,
-                                    onCheckedChange = { allowSnooze = it },
+                                    onCheckedChange = null,
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = tierColors.onAccent,
                                         checkedTrackColor = tierColors.accent
@@ -1488,7 +1751,7 @@ private fun TemplateItemEditorSheet(
                                         onSelect = { snoozeMin = it },
                                         accentColor = tierColors.accent,
                                         onAccentColor = tierColors.onAccent,
-                                        minHeight = 44.dp,
+                                        minHeight = 48.dp,
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                                     ) { mins, isSelected ->
                                         Text(
@@ -1499,6 +1762,34 @@ private fun TemplateItemEditorSheet(
                                                 MaterialTheme.typography.labelMedium
                                             }
                                         )
+                                    }
+                                }
+
+                                if (priorityTier == PriorityTier.MEDIUM || priorityTier == PriorityTier.HIGH) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "Max snoozes allowed",
+                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        ExpressiveConnectedButtonGroup(
+                                            options = listOf(0, 1, 2, 3, 5),
+                                            selectedOption = maxSnoozeCount,
+                                            onSelect = { maxSnoozeCount = it },
+                                            accentColor = tierColors.accent,
+                                            onAccentColor = tierColors.onAccent,
+                                            minHeight = 48.dp,
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                        ) { count, isSelected ->
+                                            Text(
+                                                text = if (count == 0) "∞" else "${count}x",
+                                                style = if (isSelected) {
+                                                    MaterialTheme.typography.labelMediumEmphasized
+                                                } else {
+                                                    MaterialTheme.typography.labelMedium
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1539,7 +1830,7 @@ private fun TemplateItemEditorSheet(
                     item(key = "very_high_gate") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Very High dismissal gate",
+                                text = "Dismissal gate",
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1547,23 +1838,20 @@ private fun TemplateItemEditorSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                FilterChip(
-                                    selected = veryHighDismissalOverride == null,
-                                    onClick = { veryHighDismissalOverride = null },
-                                    label = {
-                                        Text("Default (${activeProfile.veryHighConfig.dismissalMode.displayName})")
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = tierColors.container,
-                                        selectedLabelColor = tierColors.onContainer
-                                    ),
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                )
+                                val defaultGate = activeProfile.veryHighConfig.dismissalMode
+                                val activeGate = veryHighDismissalOverride ?: defaultGate
                                 VeryHighDismissalMode.entries.forEach { mode ->
+                                    val chipLabel = if (mode == defaultGate) {
+                                        "${mode.displayName} (Default)"
+                                    } else {
+                                        mode.displayName
+                                    }
                                     FilterChip(
-                                        selected = veryHighDismissalOverride == mode,
-                                        onClick = { veryHighDismissalOverride = mode },
-                                        label = { Text(mode.displayName) },
+                                        selected = activeGate == mode,
+                                        onClick = {
+                                            veryHighDismissalOverride = if (mode == defaultGate) null else mode
+                                        },
+                                        label = { Text(chipLabel) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = tierColors.container,
                                             selectedLabelColor = tierColors.onContainer
@@ -1588,119 +1876,18 @@ private fun TemplateItemEditorSheet(
             ) {
                 Button(
                     onClick = {
-                        val preOverride = if (hasCustomPreReminders) {
-                            PreReminderConfig(
-                                leadMinutes = preMinutes,
-                                enableLiveCountdown = liveCountdownEnabled,
-                                liveCountdownLeadMinutes = activeProfile.preReminders.liveCountdownLeadMinutes
-                            )
-                        } else {
-                            null
-                        }
-                        val customMode = if (priorityTier == PriorityTier.HIGH && alertMode != activeProfile.alertMode) {
-                            alertMode
-                        } else {
-                            null
-                        }
-                        val customVib = if (vibrationPattern != activeProfile.vibrationPattern) vibrationPattern else null
-                        val cleanVibProfile = vibrationProfile.sanitized()
-                        val customVibProfile = if (cleanVibProfile != activeProfile.vibrationProfile.sanitized()) {
-                            cleanVibProfile
-                        } else {
-                            null
-                        }
-                        val playsAudio = priorityTier == PriorityTier.VERY_HIGH ||
-                            (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY)
-                        val customRingtoneUri = if (playsAudio) ringtoneUri?.takeIf { it.isNotBlank() } else null
-                        val customRingtoneTitle = if (customRingtoneUri != null) {
-                            ringtoneTitle?.takeIf { it.isNotBlank() }
-                        } else {
-                            null
-                        }
-                        val customCresc = if (priorityTier == PriorityTier.HIGH && crescendo != activeProfile.crescendoEnabled) {
-                            crescendo
-                        } else {
-                            null
-                        }
-                        val customAllowSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze != activeProfile.allowSnooze) {
-                            allowSnooze
-                        } else {
-                            null
-                        }
-                        val customSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze && snoozeMin != activeProfile.snoozeDurationMin) {
-                            snoozeMin
-                        } else {
-                            null
-                        }
-                        val preservedMaxSnooze = item.overrides?.maxSnoozeCount
-                        val customChallenge = if (
-                            priorityTier == PriorityTier.HIGH &&
-                            dismissChallenge != activeProfile.highDismissChallenge
-                        ) {
-                            dismissChallenge
-                        } else {
-                            null
-                        }
-                        val existingVh = item.overrides?.veryHighConfig
-                        val customVhConfig = if (priorityTier == PriorityTier.VERY_HIGH) {
-                            when {
-                                veryHighDismissalOverride != null ->
-                                    (existingVh ?: activeProfile.veryHighConfig).copy(
-                                        dismissalMode = veryHighDismissalOverride!!
-                                    )
-                                existingVh != null -> {
-                                    val resetMode = existingVh.copy(
-                                        dismissalMode = activeProfile.veryHighConfig.dismissalMode
-                                    )
-                                    if (resetMode != activeProfile.veryHighConfig) resetMode else null
-                                }
-                                else -> null
-                            }
-                        } else {
-                            null
-                        }
-
-                        val anyOverride = preOverride != null ||
-                            customMode != null ||
-                            customVib != null ||
-                            customVibProfile != null ||
-                            customRingtoneUri != null ||
-                            customCresc != null ||
-                            customAllowSnooze != null ||
-                            customSnooze != null ||
-                            preservedMaxSnooze != null ||
-                            customChallenge != null ||
-                            customVhConfig != null
-
-                        val overrides = if (anyOverride) {
-                            ItemPriorityOverrides(
-                                preReminders = preOverride,
-                                alertMode = customMode,
-                                vibrationPattern = customVib,
-                                vibrationProfile = customVibProfile,
-                                ringtoneUri = customRingtoneUri,
-                                ringtoneTitle = customRingtoneTitle,
-                                crescendoEnabled = customCresc,
-                                allowSnooze = customAllowSnooze,
-                                snoozeDurationMin = customSnooze,
-                                maxSnoozeCount = preservedMaxSnooze,
-                                highDismissChallenge = customChallenge,
-                                veryHighConfig = customVhConfig
-                            )
-                        } else {
-                            null
-                        }
-
+                        val overrides = computeOverrides()
                         onSave(
                             item.copy(
-                                title = title.trim().ifBlank { "${priorityTier.displayName} Alert" },
+                                title = title.trim().ifBlank { "${selectedProfile.name} Alert" },
                                 note = note.trim(),
                                 hour = hour,
                                 minute = minute,
-                                ringtoneUri = customRingtoneUri,
-                                ringtoneTitle = customRingtoneTitle,
+                                ringtoneUri = overrides?.ringtoneUri,
+                                ringtoneTitle = overrides?.ringtoneTitle,
                                 priorityTier = priorityTier,
-                                useGlobalTierDefaults = !anyOverride,
+                                priorityProfileId = selectedProfile.id,
+                                useGlobalTierDefaults = overrides == null,
                                 overrides = overrides
                             )
                         )
@@ -1715,11 +1902,36 @@ private fun TemplateItemEditorSheet(
                     )
                 ) {
                     Text(
-                        text = "Save ${priorityTier.displayName} Item",
-                        style = MaterialTheme.typography.titleMediumEmphasized
+                        text = "Save ${selectedProfile.name} Item",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
+    }
+
+    if (showSaveGroupDialog && currentOverrides != null) {
+        SaveAsPriorityGroupDialog(
+            baseTier = priorityTier,
+            existingProfiles = priorityProfiles,
+            initialAccentArgb = selectedProfile.accentColorArgb,
+            onDismiss = { showSaveGroupDialog = false },
+            onConfirm = { name, accentArgb ->
+                showSaveGroupDialog = false
+                onSaveOverridesAsPriorityProfile(
+                    name,
+                    priorityTier,
+                    accentArgb,
+                    activeProfile,
+                    currentOverrides,
+                    null
+                ) { created ->
+                    selectedProfileId = created.id
+                    applyProfileDefaults(created.config)
+                }
+            }
+        )
     }
 }

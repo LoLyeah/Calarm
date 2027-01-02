@@ -384,6 +384,7 @@ private fun AppUpdateSheetContent(
                     } else {
                         if (reducedMotion) {
                             LinearProgressIndicator(
+                                progress = { 0.35f },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)

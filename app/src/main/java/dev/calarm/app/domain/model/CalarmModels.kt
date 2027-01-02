@@ -108,10 +108,6 @@ enum class VibrationPattern(
     )
 }
 
-/**
- * Preferred tactile rendering engine for devices equipped with linear resonant actuators (LRAs).
- * Unsupported modes always degrade gracefully to the best available hardware API.
- */
 @Serializable
 enum class HapticPrecisionMode(
     val displayName: String,
@@ -230,11 +226,6 @@ data class HapticMotorCapabilities(
     }
 }
 
-/**
- * Fine-grained variable vibration tuning for subtle yet unmistakable haptic signatures.
- * Supports scaling amplitude intensity, tempo/cadence, LRA sharpness/texture, engine precision
- * mode, or a user-recorded custom tap rhythm.
- */
 @Serializable
 data class VariableVibrationProfile(
     val intensityScale: Float = 1.0f,
@@ -428,6 +419,7 @@ data class TierDefaultProfile(
 
 @Serializable
 data class PrioritySettings(
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val low: TierDefaultProfile = TierDefaultProfile(
         tier = PriorityTier.LOW,
         preReminders = PreReminderConfig(leadMinutes = emptyList(), enableLiveCountdown = false),
@@ -493,6 +485,113 @@ data class PrioritySettings(
         PriorityTier.HIGH -> copy(high = profile)
         PriorityTier.VERY_HIGH -> copy(veryHigh = profile)
     }
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
+    }
+}
+
+@Serializable
+data class PriorityProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val baseTier: PriorityTier,
+    val isBuiltIn: Boolean = false,
+    val sortOrder: Int = baseTier.rank,
+    val accentColorArgb: Long = defaultAccentFor(baseTier),
+    val config: TierDefaultProfile,
+    val createdAtEpochMs: Long = 0L,
+    val updatedAtEpochMs: Long = 0L
+) {
+    companion object {
+        const val BUILT_IN_LOW_ID = "built_in_low"
+        const val BUILT_IN_MEDIUM_ID = "built_in_medium"
+        const val BUILT_IN_HIGH_ID = "built_in_high"
+        const val BUILT_IN_VERY_HIGH_ID = "built_in_very_high"
+
+        fun builtInIdFor(tier: PriorityTier): String = when (tier) {
+            PriorityTier.LOW -> BUILT_IN_LOW_ID
+            PriorityTier.MEDIUM -> BUILT_IN_MEDIUM_ID
+            PriorityTier.HIGH -> BUILT_IN_HIGH_ID
+            PriorityTier.VERY_HIGH -> BUILT_IN_VERY_HIGH_ID
+        }
+
+        fun defaultAccentFor(tier: PriorityTier): Long = when (tier) {
+            PriorityTier.LOW -> 0xFF6B8AFFL
+            PriorityTier.MEDIUM -> 0xFF7AA2FFL
+            PriorityTier.HIGH -> 0xFFFFB347L
+            PriorityTier.VERY_HIGH -> 0xFFFF5C72L
+        }
+
+        fun ensureOpaqueColor(argb: Long): Long = 0xFF000000L or (argb and 0x00FFFFFFL)
+
+        fun builtInDefaults(
+            settings: PrioritySettings = PrioritySettings(),
+            timestampEpochMs: Long = 0L
+        ): List<PriorityProfile> = PriorityTier.entries.map { tier ->
+            PriorityProfile(
+                id = builtInIdFor(tier),
+                name = tier.displayName,
+                baseTier = tier,
+                isBuiltIn = true,
+                sortOrder = tier.rank,
+                accentColorArgb = defaultAccentFor(tier),
+                config = settings.profileFor(tier),
+                createdAtEpochMs = timestampEpochMs,
+                updatedAtEpochMs = timestampEpochMs
+            )
+        }
+    }
+}
+
+sealed interface DeleteProfileMode {
+    data class ReassignTo(val targetProfileId: String) : DeleteProfileMode
+    data object DetachKeepOverrides : DeleteProfileMode
+}
+
+sealed interface PriorityProfileMutationResult {
+    data class Success(val profile: PriorityProfile) : PriorityProfileMutationResult
+    data class Invalid(val reason: String) : PriorityProfileMutationResult
+}
+
+@Serializable
+data class QueuedAlertSummary(
+    val instanceKey: String,
+    val title: String,
+    val templateName: String,
+    val formattedTime: String,
+    val tier: PriorityTier,
+    val accentColorArgb: Long,
+    val priorityProfileId: String? = null,
+    val priorityProfileName: String? = null
+)
+
+data class CalendarDayDot(
+    val tier: PriorityTier? = null,
+    val profileAccentColorArgb: Long? = null,
+    val fallbackColorArgb: Long
+)
+
+object SmartCopyNaming {
+    private val trailingNumberRegex = Regex("""^(.*?)\s*\((\d+)\)$""")
+    private val trailingCopyRegex = Regex("""^(.*?)(?:\s*\(Copy\))+$""", RegexOption.IGNORE_CASE)
+
+    fun nextAvailableCopyName(baseName: String, existingNames: Collection<String>): String {
+        val trimmed = baseName.trim().ifBlank { "Untitled" }
+        val withoutCopy = trailingCopyRegex.matchEntire(trimmed)?.groupValues?.get(1)?.trim().orEmpty()
+            .ifBlank { trimmed }
+        val rootName = trailingNumberRegex.matchEntire(withoutCopy)?.groupValues?.get(1)?.trim().orEmpty()
+            .ifBlank { withoutCopy }
+        val existingLower = existingNames.mapTo(HashSet()) { it.trim().lowercase() }
+        var index = 2
+        while (true) {
+            val candidate = "$rootName ($index)"
+            if (candidate.lowercase() !in existingLower) {
+                return candidate
+            }
+            index++
+        }
+    }
 }
 
 @Serializable
@@ -534,7 +633,10 @@ data class EffectiveAlertPolicy(
     val preReminders: PreReminderConfig,
     val veryHighConfig: VeryHighEscalationConfig?,
     val safetyNetEnabled: Boolean,
-    val ringCycleTimeoutMinutes: Int
+    val ringCycleTimeoutMinutes: Int,
+    val priorityProfileId: String? = null,
+    val priorityProfileName: String? = null,
+    val priorityProfileAccentArgb: Long? = null
 ) {
     fun canSnooze(snoozeCountUsed: Int): Boolean {
         if (!allowSnooze) return false
@@ -612,7 +714,12 @@ data class ActiveAlertState(
     val isVibrationDuckedForGesture: Boolean = false,
     val isAudioActive: Boolean = false,
     val streamVolumeBoosted: Boolean = false,
-    val startedAtEpochMs: Long = System.currentTimeMillis()
+    val startedAtEpochMs: Long = System.currentTimeMillis(),
+    val priorityProfileId: String? = null,
+    val priorityProfileName: String? = null,
+    val priorityProfileAccentArgb: Long? = null,
+    val queuedAlertCount: Int = 0,
+    val queuedAlerts: List<QueuedAlertSummary> = emptyList()
 )
 
 enum class BlurQuality(val displayName: String, val subtitle: String) {
@@ -702,13 +809,17 @@ data class TemplateItem(
     val dismissChallenge: DismissChallenge = DismissChallenge.SLIDE,
     val preNotifyMinutes: Int = 15,
     val priorityTier: PriorityTier = PriorityTier.HIGH,
+    val priorityProfileId: String? = null,
     val useGlobalTierDefaults: Boolean = true,
     val overrides: ItemPriorityOverrides? = null
 ) {
     val localTime: LocalTime get() = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
 
-    fun withSyncedLegacyFields(prioritySettings: PrioritySettings = PrioritySettings()): TemplateItem =
-        EffectiveAlertPolicyResolver.syncLegacyFields(this, prioritySettings)
+    fun withSyncedLegacyFields(
+        prioritySettings: PrioritySettings = PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
+    ): TemplateItem =
+        EffectiveAlertPolicyResolver.syncLegacyFields(this, prioritySettings, priorityProfilesById)
 }
 
 data class InstanceOverride(

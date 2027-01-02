@@ -4,13 +4,14 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
-import dev.calarm.app.domain.model.HapticPrecisionMode
 import dev.calarm.app.domain.model.ItemPriorityOverrides
 import dev.calarm.app.domain.model.PreReminderConfig
+import dev.calarm.app.domain.model.PriorityProfile
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ScheduleType
 import dev.calarm.app.domain.model.TemplateItem
+import dev.calarm.app.domain.model.TierDefaultProfile
 import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
@@ -107,6 +108,7 @@ data class ExportedItem(
     val vibrationPrecisionMode: String? = null,
     val customVibrationTimings: List<Long>? = null,
     val customVibrationAmplitudes: List<Int>? = null,
+    val ringtoneUri: String? = null,
     val ringtoneTitle: String? = null,
     val crescendo: Boolean = true,
     val allowSnooze: Boolean? = null,
@@ -132,18 +134,48 @@ data class ImportPreview(
 
 object TemplateTransferMapper {
 
+    fun sanitizePortableRingtoneUri(uri: String?): String? {
+        val trimmed = uri?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return trimmed.takeIf { it.startsWith("calarm://", ignoreCase = true) }
+    }
+
+    fun sanitizePortablePrioritySettings(settings: PrioritySettings): PrioritySettings = settings.copy(
+        low = sanitizePortableTierProfile(settings.low),
+        medium = sanitizePortableTierProfile(settings.medium),
+        high = sanitizePortableTierProfile(settings.high),
+        veryHigh = sanitizePortableTierProfile(settings.veryHigh)
+    )
+
+    private fun sanitizePortableTierProfile(profile: TierDefaultProfile): TierDefaultProfile =
+        profile.copy(
+            ringtoneUri = sanitizePortableRingtoneUri(profile.ringtoneUri),
+            ringtoneTitle = profile.ringtoneTitle?.trim()?.takeIf { it.isNotBlank() }
+        )
+
     fun toExportBundle(
         templates: List<AlarmTemplate>,
-        priorityDefaults: PrioritySettings? = null
+        priorityDefaults: PrioritySettings? = null,
+        resolvedPrioritySettings: PrioritySettings = priorityDefaults ?: PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
     ): TemplateExportBundle =
         TemplateExportBundle(
             schemaVersion = TemplateExportBundle.CURRENT_SCHEMA_VERSION,
             exportedAt = Instant.now().toString(),
-            priorityDefaults = priorityDefaults,
-            templates = templates.map(::toExportedTemplate)
+            priorityDefaults = priorityDefaults?.let(::sanitizePortablePrioritySettings),
+            templates = templates.map { template ->
+                toExportedTemplate(
+                    template = template,
+                    prioritySettings = resolvedPrioritySettings,
+                    priorityProfilesById = priorityProfilesById
+                )
+            }
         )
 
-    fun toExportedTemplate(template: AlarmTemplate): ExportedTemplate =
+    fun toExportedTemplate(
+        template: AlarmTemplate,
+        prioritySettings: PrioritySettings = PrioritySettings(),
+        priorityProfilesById: Map<String, PriorityProfile> = emptyMap()
+    ): ExportedTemplate =
         ExportedTemplate(
             name = template.name,
             description = template.description,
@@ -164,31 +196,50 @@ object TemplateTransferMapper {
             items = template.items
                 .sortedWith(compareBy<TemplateItem> { it.hour }.thenBy { it.minute })
                 .map { item ->
+                    val policy = EffectiveAlertPolicyResolver.resolve(
+                        item = item,
+                        settings = prioritySettings,
+                        priorityProfilesById = priorityProfilesById
+                    )
                     val overrides = if (item.useGlobalTierDefaults) null else item.overrides
                     val overridePre = overrides?.preReminders
                     val overrideVibProfile = overrides?.vibrationProfile?.sanitized()
+                    val rawItemRingtoneUri = if (item.useGlobalTierDefaults) {
+                        null
+                    } else {
+                        overrides?.ringtoneUri ?: item.ringtoneUri
+                    }
+                    val portableItemRingtoneUri = sanitizePortableRingtoneUri(rawItemRingtoneUri)
+                    val exportedRingtoneTitle = if (item.useGlobalTierDefaults) {
+                        policy.ringtoneTitle
+                    } else {
+                        overrides?.ringtoneTitle ?: item.ringtoneTitle
+                    }
+                    val legacyEntryType = if (policy.tier == PriorityTier.LOW) EntryType.REMINDER else EntryType.ALARM
+                    val legacyPreNotify = policy.preReminders.leadMinutes.firstOrNull() ?: 0
                     ExportedItem(
                         title = item.title,
                         note = item.note,
-                        entryType = item.entryType.name,
+                        entryType = legacyEntryType.name,
                         time = "%02d:%02d".format(item.hour, item.minute),
                         enabled = item.isEnabled,
-                        alertMode = item.alertMode.name,
-                        vibrationPattern = item.vibrationPattern.name,
+                        alertMode = policy.alertMode.name,
+                        vibrationPattern = policy.vibrationPattern.name,
                         vibrationIntensity = overrideVibProfile?.intensityScale,
                         vibrationTempo = overrideVibProfile?.tempoScale,
                         vibrationSharpness = overrideVibProfile?.sharpness,
                         vibrationPrecisionMode = overrideVibProfile?.precisionMode?.name,
                         customVibrationTimings = overrideVibProfile?.customTimingsMs?.takeIf { it.isNotEmpty() },
                         customVibrationAmplitudes = overrideVibProfile?.customAmplitudes?.takeIf { it.isNotEmpty() },
-                        ringtoneTitle = overrides?.ringtoneTitle ?: item.ringtoneTitle,
-                        crescendo = item.crescendoEnabled,
+                        ringtoneUri = portableItemRingtoneUri,
+                        ringtoneTitle = exportedRingtoneTitle,
+                        crescendo = policy.crescendoEnabled,
                         allowSnooze = overrides?.allowSnooze,
-                        snoozeMinutes = item.snoozeDurationMin,
-                        maxSnoozes = item.maxSnoozeCount,
-                        dismissChallenge = item.dismissChallenge.name,
-                        preNotifyMinutes = item.preNotifyMinutes,
-                        priorityTier = item.priorityTier.name,
+                        snoozeMinutes = policy.snoozeDurationMin,
+                        maxSnoozes = policy.maxSnoozeCount,
+                        dismissChallenge = policy.highDismissChallenge.name,
+                        preNotifyMinutes = legacyPreNotify,
+                        priorityTier = policy.tier.name,
                         useGlobalTierDefaults = item.useGlobalTierDefaults,
                         preReminderMinutes = overridePre?.leadMinutes,
                         liveCountdown = overridePre?.enableLiveCountdown,
@@ -211,7 +262,23 @@ object TemplateTransferMapper {
         }
 
         var migratedLegacyV1 = false
-        val defaultSettings = bundle.priorityDefaults ?: PrioritySettings()
+        val sanitizedDefaults = bundle.priorityDefaults?.let(::sanitizePortablePrioritySettings)
+        val defaultSettings = sanitizedDefaults ?: PrioritySettings()
+
+        if (bundle.priorityDefaults != null) {
+            listOf(
+                bundle.priorityDefaults.low,
+                bundle.priorityDefaults.medium,
+                bundle.priorityDefaults.high,
+                bundle.priorityDefaults.veryHigh
+            ).forEach { tierProfile ->
+                val hasCustomTitleOnly = !tierProfile.ringtoneTitle.isNullOrBlank() &&
+                    sanitizePortableRingtoneUri(tierProfile.ringtoneUri) == null
+                if (hasCustomTitleOnly) {
+                    warnings += "Tier '${tierProfile.tier.displayName}' references device sound '${tierProfile.ringtoneTitle}'; re-select it in Settings if needed."
+                }
+            }
+        }
 
         val domainTemplates = bundle.templates.mapIndexed { idx, exported ->
             val cleanName = exported.name.trim().ifBlank { "Imported Template ${idx + 1}" }
@@ -243,6 +310,8 @@ object TemplateTransferMapper {
                 val snoozeMin = expItem.snoozeMinutes.coerceIn(1, 60)
                 val maxSnooze = expItem.maxSnoozes.coerceIn(0, 10)
                 val legacyPreNotify = expItem.preNotifyMinutes.coerceIn(0, 1440)
+                val portableRingtoneUri = sanitizePortableRingtoneUri(expItem.ringtoneUri)
+                val cleanRingtoneTitle = expItem.ringtoneTitle?.trim()?.takeIf { it.isNotBlank() }
 
                 val isLegacyV1Item = bundle.schemaVersion <= 1 || expItem.priorityTier.isNullOrBlank()
                 val resolvedTier: PriorityTier
@@ -291,7 +360,8 @@ object TemplateTransferMapper {
                         customCresc != null ||
                         customSnooze != null ||
                         customMaxSnooze != null ||
-                        customChallenge != null
+                        customChallenge != null ||
+                        portableRingtoneUri != null
 
                     resolvedUseGlobalDefaults = !hasOverrides
                     resolvedOverrides = if (hasOverrides) {
@@ -299,6 +369,8 @@ object TemplateTransferMapper {
                             preReminders = legacyPre,
                             alertMode = customAlert,
                             vibrationPattern = customVib,
+                            ringtoneUri = portableRingtoneUri,
+                            ringtoneTitle = if (portableRingtoneUri != null) cleanRingtoneTitle else null,
                             crescendoEnabled = customCresc,
                             snoozeDurationMin = customSnooze,
                             maxSnoozeCount = customMaxSnooze,
@@ -322,8 +394,13 @@ object TemplateTransferMapper {
                         expItem.liveCountdownLeadMinutes != null ||
                         expItem.allowSnooze != null ||
                         expItem.veryHighConfig != null ||
-                        hasCustomVibProfile
+                        hasCustomVibProfile ||
+                        portableRingtoneUri != null
                     resolvedUseGlobalDefaults = expItem.useGlobalTierDefaults && !hasExplicitV2CustomData
+
+                    if (!resolvedUseGlobalDefaults && cleanRingtoneTitle != null && portableRingtoneUri == null) {
+                        warnings += "Item '${expItem.title}' references device sound '$cleanRingtoneTitle'; re-select it after import if needed."
+                    }
 
                     resolvedOverrides = if (!resolvedUseGlobalDefaults) {
                         val preConfig = if (
@@ -365,6 +442,8 @@ object TemplateTransferMapper {
                             alertMode = if (resolvedTier == PriorityTier.HIGH) alertMode else null,
                             vibrationPattern = vibrationPattern,
                             vibrationProfile = vibProfile,
+                            ringtoneUri = portableRingtoneUri,
+                            ringtoneTitle = if (portableRingtoneUri != null) cleanRingtoneTitle else null,
                             crescendoEnabled = expItem.crescendo,
                             allowSnooze = expItem.allowSnooze,
                             snoozeDurationMin = snoozeMin,
@@ -388,8 +467,8 @@ object TemplateTransferMapper {
                     isEnabled = expItem.enabled,
                     alertMode = alertMode,
                     vibrationPattern = vibrationPattern,
-                    ringtoneUri = null,
-                    ringtoneTitle = expItem.ringtoneTitle,
+                    ringtoneUri = if (resolvedUseGlobalDefaults) null else portableRingtoneUri,
+                    ringtoneTitle = cleanRingtoneTitle,
                     crescendoEnabled = expItem.crescendo,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
@@ -428,7 +507,7 @@ object TemplateTransferMapper {
             schemaVersion = bundle.schemaVersion,
             templates = domainTemplates,
             warnings = warnings,
-            priorityDefaults = bundle.priorityDefaults
+            priorityDefaults = sanitizedDefaults
         )
     }
 
@@ -484,7 +563,7 @@ object TemplateTransferMapper {
         val clean = hex.trim().removePrefix("#")
         return when (clean.length) {
             6 -> clean.toLongOrNull(16)?.let { 0xFF000000L or it }
-            8 -> clean.toLongOrNull(16)
+            8 -> clean.toLongOrNull(16)?.let { 0xFF000000L or (it and 0x00FFFFFFL) }
             else -> null
         }
     }

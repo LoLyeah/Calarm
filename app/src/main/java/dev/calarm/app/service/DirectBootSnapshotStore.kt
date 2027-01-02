@@ -7,6 +7,10 @@ import android.content.Intent
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.MainActivity
+import dev.calarm.app.domain.model.TriggerKind
+import dev.calarm.app.domain.policy.SafetyNetStateMachine
+import dev.calarm.app.domain.scheduler.TriggerActions
+import dev.calarm.app.domain.scheduler.TriggerPlanner
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -121,6 +125,74 @@ class DirectBootSnapshotStore @Inject constructor(
             }
         }
         return armedCount
+    }
+
+    fun scheduleDirectBootSafetyNetRetrigger(
+        targetContext: Context = context,
+        payload: AlarmTriggerPayload,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val policy = payload.resolvedPolicy
+        val plan = SafetyNetStateMachine.planDirectBootTimeoutRetrigger(
+            tier = policy.tier,
+            config = policy.veryHighConfig,
+            currentAttempt = payload.safetyNetAttempt,
+            nowEpochMs = nowEpochMs
+        ) ?: return false
+
+        val triggerId = TriggerPlanner.triggerIdFor(payload.instanceKey, TriggerKind.SAFETY_NET_RETRIGGER, 0)
+        val requestCode = TriggerPlanner.allocateRequestCode(triggerId, mutableSetOf(TriggerPlanner.HORIZON_REFILL_REQUEST_CODE))
+        val retriggerPayload = payload.copy(
+            requestCode = requestCode,
+            targetTriggerEpochMs = plan.retriggerEpochMs,
+            safetyNetAttempt = payload.safetyNetAttempt,
+            isSafetyNetRetrigger = true
+        )
+        val record = DirectBootTriggerRecord(
+            triggerId = triggerId,
+            requestCode = requestCode,
+            triggerEpochMs = plan.retriggerEpochMs,
+            action = TriggerActions.ACTION_SAFETY_NET_RETRIGGER,
+            useAlarmClock = true,
+            payload = retriggerPayload
+        )
+        val existingTriggers = loadSnapshot()?.triggers.orEmpty()
+            .filterNot { it.triggerId == triggerId }
+        saveSnapshot(existingTriggers + record, nowEpochMs)
+
+        val alarmManager = targetContext.getSystemService(AlarmManager::class.java) ?: return false
+        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        val intent = Intent(targetContext, AlarmReceiver::class.java).apply {
+            action = TriggerActions.ACTION_SAFETY_NET_RETRIGGER
+            retriggerPayload.writeToIntent(this)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            targetContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return runCatching {
+            if (exactAllowed) {
+                val showIntent = PendingIntent.getActivity(
+                    targetContext,
+                    0,
+                    Intent(targetContext, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(plan.retriggerEpochMs, showIntent),
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    plan.retriggerEpochMs,
+                    pendingIntent
+                )
+            }
+            true
+        }.getOrDefault(false)
     }
 
     companion object {

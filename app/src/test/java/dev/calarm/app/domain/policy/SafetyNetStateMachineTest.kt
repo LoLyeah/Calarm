@@ -53,7 +53,7 @@ class SafetyNetStateMachineTest {
         )
         assertEquals(SafetyNetPhase.RETRIGGERING, retriggered.nextState.phase)
         assertEquals(1, retriggered.nextState.attemptCount)
-        val expectedWatchdogMs = snoozed.nextState.nextRetriggerEpochMs!! +
+        val expectedWatchdogMs = snoozed.nextState.nextRetriggerEpochMs +
             (config.ringCycleTimeoutMinutes + config.safetyNetIntervalMinutes) * 60_000L
         assertEquals(expectedWatchdogMs, retriggered.nextState.nextRetriggerEpochMs)
         assertTrue(retriggered.commands.any { it is SafetyNetCommand.ScheduleRetrigger })
@@ -194,12 +194,44 @@ class SafetyNetStateMachineTest {
     }
 
     @Test
-    fun `priority arbitration prevents lower tier from preempting active higher tier`() {
+    fun `priority arbitration strictly preempts higher tier only and queues equal or lower tier`() {
         assertTrue(SafetyNetStateMachine.shouldPreemptActiveAlert(null, PriorityTier.MEDIUM))
         assertFalse(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.VERY_HIGH, PriorityTier.HIGH))
         assertFalse(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.VERY_HIGH, PriorityTier.MEDIUM))
         assertFalse(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.HIGH, PriorityTier.MEDIUM))
+        assertFalse(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.HIGH, PriorityTier.HIGH))
+        assertFalse(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.VERY_HIGH, PriorityTier.VERY_HIGH))
         assertTrue(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.HIGH, PriorityTier.VERY_HIGH))
-        assertTrue(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.VERY_HIGH, PriorityTier.VERY_HIGH))
+        assertTrue(SafetyNetStateMachine.shouldPreemptActiveAlert(PriorityTier.MEDIUM, PriorityTier.HIGH))
+    }
+
+    @Test
+    fun `direct boot timeout fallback plans safety net retrigger without Room access`() {
+        val t0 = 10_000_000L
+        val plan = SafetyNetStateMachine.planDirectBootTimeoutRetrigger(
+            tier = PriorityTier.VERY_HIGH,
+            config = config,
+            currentAttempt = 0,
+            nowEpochMs = t0
+        )
+        assertNotNull(plan)
+        assertEquals(1, plan!!.nextAttempt)
+        assertEquals(t0 + 4 * 60_000L, plan.retriggerEpochMs)
+
+        val exhausted = SafetyNetStateMachine.planDirectBootTimeoutRetrigger(
+            tier = PriorityTier.VERY_HIGH,
+            config = config,
+            currentAttempt = 2,
+            nowEpochMs = t0
+        )
+        assertNull(exhausted)
+
+        val nonCritical = SafetyNetStateMachine.planDirectBootTimeoutRetrigger(
+            tier = PriorityTier.HIGH,
+            config = config,
+            currentAttempt = 0,
+            nowEpochMs = t0
+        )
+        assertNull(nonCritical)
     }
 }

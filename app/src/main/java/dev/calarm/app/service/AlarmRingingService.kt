@@ -17,19 +17,24 @@ import dev.calarm.app.domain.model.ActiveAlertState
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.PriorityTier
+import dev.calarm.app.domain.model.QueuedAlertSummary
+import dev.calarm.app.domain.policy.ActiveAlertArbiter
+import dev.calarm.app.domain.policy.AlertArbiterDecision
+import dev.calarm.app.domain.policy.AlertArbiterEntry
 import dev.calarm.app.domain.policy.AlertEscalationCurve
-import dev.calarm.app.domain.policy.SafetyNetStateMachine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -48,9 +53,17 @@ class AlarmRingingService : Service() {
     lateinit var vibrationController: AlertVibrationController
 
     @Inject
+    lateinit var alarmSoundManager: AlarmSoundManager
+
+    @Inject
+    lateinit var directBootSnapshotStore: DirectBootSnapshotStore
+
+    @Inject
     lateinit var repository: Lazy<CalarmRepository>
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val arbiterLock = Any()
+    private val arbiter = ActiveAlertArbiter<AlarmTriggerPayload>()
     private var outputStartJob: Job? = null
     private var escalationJob: Job? = null
     private var ringCycleTimeoutJob: Job? = null
@@ -72,8 +85,26 @@ class AlarmRingingService : Service() {
         notificationHelper.ensureChannels()
 
         if (intent?.action == ACTION_STOP) {
+            val cleared = synchronized(arbiterLock) {
+                arbiter.clear()
+            }
+            cleared.queued.forEach { entry ->
+                notificationHelper.cancelSecondaryQueuedAlertNotification(entry.instanceKey)
+            }
             ensureForegroundIfNeeded()
-            stopEverythingAndSelf()
+            stopEverythingAndSelf(refreshLiveIsland = false)
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_COMPLETE_ALERT) {
+            val targetKey = intent.getStringExtra(EXTRA_INSTANCE_KEY)
+            val refreshLive = intent.getBooleanExtra(EXTRA_REFRESH_LIVE_ISLAND, false)
+            if (_activeAlertState.value == null) {
+                ensureForegroundIfNeeded()
+                stopEverythingAndSelf(refreshLiveIsland = refreshLive)
+            } else {
+                completeOrRemoveAlert(targetKey, refreshLiveIslandIfIdle = refreshLive)
+            }
             return START_NOT_STICKY
         }
 
@@ -81,7 +112,7 @@ class AlarmRingingService : Service() {
             val paused = intent.getBooleanExtra(EXTRA_DUCK_PAUSED, false)
             if (_activeAlertState.value == null) {
                 ensureForegroundIfNeeded()
-                stopEverythingAndSelf()
+                stopEverythingAndSelf(refreshLiveIsland = false)
             } else {
                 applyGestureVibrationDucking(paused)
             }
@@ -91,13 +122,12 @@ class AlarmRingingService : Service() {
         val payload = intent?.let { AlarmTriggerPayload.fromIntent(it) }
         if (payload == null) {
             ensureForegroundIfNeeded()
-            stopEverythingAndSelf()
+            stopEverythingAndSelf(refreshLiveIsland = false)
             return START_NOT_STICKY
         }
 
         val policy = payload.resolvedPolicy
         if (!policy.usesForegroundService) {
-            ensureForegroundIfNeeded()
             notificationHelper.postLowPriorityNotification(payload)
             if (policy.alertMode != AlertMode.SOUND_ONLY) {
                 vibrationController.playOneShot(
@@ -106,34 +136,142 @@ class AlarmRingingService : Service() {
                     isAlarmUsage = false
                 )
             }
-            stopEverythingAndSelf()
+            if (_activeAlertState.value == null) {
+                ensureForegroundIfNeeded()
+                stopEverythingAndSelf(refreshLiveIsland = false)
+            }
             return START_NOT_STICKY
         }
 
-        val currentState = _activeAlertState.value
-        if (currentState != null && !SafetyNetStateMachine.shouldPreemptActiveAlert(currentState.tier, policy.tier)) {
-            notificationHelper.postSecondaryQueuedAlertNotification(payload)
-            return START_NOT_STICKY
+        val decision = synchronized(arbiterLock) {
+            arbiter.onIncoming(
+                instanceKey = payload.instanceKey,
+                tier = policy.tier,
+                startedAtEpochMs = System.currentTimeMillis(),
+                payload = payload
+            )
         }
 
-        startAlertSession(payload, policy)
+        when (decision) {
+            is AlertArbiterDecision.StartActive -> {
+                startAlertSession(
+                    payload = decision.active.payload,
+                    policy = decision.active.payload.resolvedPolicy,
+                    queued = decision.queued
+                )
+            }
+
+            is AlertArbiterDecision.Preempt -> {
+                val displacedIndex = decision.queued
+                    .indexOfFirst { it.instanceKey == decision.displaced.instanceKey }
+                    .let { if (it >= 0) it + 1 else 1 }
+                notificationHelper.postSecondaryQueuedAlertNotification(
+                    payload = decision.displaced.payload,
+                    queuePosition = displacedIndex
+                )
+                startAlertSession(
+                    payload = decision.newActive.payload,
+                    policy = decision.newActive.payload.resolvedPolicy,
+                    queued = decision.queued
+                )
+            }
+
+            is AlertArbiterDecision.Enqueued -> {
+                val queueIndex = decision.queued
+                    .indexOfFirst { it.instanceKey == decision.enqueued.instanceKey }
+                    .let { if (it >= 0) it + 1 else decision.queued.size }
+                notificationHelper.postSecondaryQueuedAlertNotification(
+                    payload = decision.enqueued.payload,
+                    queuePosition = queueIndex
+                )
+                refreshQueuedStateOnActive(decision.queued)
+            }
+
+            is AlertArbiterDecision.DeduplicatedActive -> {
+                refreshQueuedStateOnActive(decision.queued)
+            }
+
+            is AlertArbiterDecision.DeduplicatedQueued -> {
+                refreshQueuedStateOnActive(decision.queued)
+            }
+
+            else -> Unit
+        }
         return START_NOT_STICKY
+    }
+
+    internal fun completeOrRemoveAlert(
+        instanceKey: String?,
+        refreshLiveIslandIfIdle: Boolean = false
+    ): Boolean {
+        val decision = synchronized(arbiterLock) {
+            arbiter.onCompleteActive(instanceKey)
+        }
+        return when (decision) {
+            is AlertArbiterDecision.PromoteNext -> {
+                notificationHelper.cancelSecondaryQueuedAlertNotification(decision.finished.instanceKey)
+                notificationHelper.cancelSecondaryQueuedAlertNotification(decision.nextActive.instanceKey)
+                scope.launch {
+                    val nextPayload = decision.nextActive.payload
+                    startAlertSession(
+                        payload = nextPayload,
+                        policy = nextPayload.resolvedPolicy,
+                        queued = decision.queued
+                    )
+                }
+                true
+            }
+
+            is AlertArbiterDecision.RemovedFromQueue -> {
+                notificationHelper.cancelSecondaryQueuedAlertNotification(decision.removed.instanceKey)
+                scope.launch {
+                    refreshQueuedStateOnActive(decision.queued)
+                }
+                true
+            }
+
+            is AlertArbiterDecision.Idle -> {
+                decision.finished?.let {
+                    notificationHelper.cancelSecondaryQueuedAlertNotification(it.instanceKey)
+                }
+                scope.launch {
+                    stopEverythingAndSelf(refreshLiveIsland = refreshLiveIslandIfIdle)
+                }
+                decision.finished != null
+            }
+
+            else -> false
+        }
+    }
+
+    internal fun matchingInstanceKeys(itemIds: Set<String>): List<String> {
+        if (itemIds.isEmpty()) return emptyList()
+        val snap = synchronized(arbiterLock) { arbiter.snapshot() }
+        val keys = mutableListOf<String>()
+        snap.active?.takeIf { it.payload.itemId in itemIds }?.let { keys += it.instanceKey }
+        snap.queued.filter { it.payload.itemId in itemIds }.forEach { keys += it.instanceKey }
+        return keys
     }
 
     private fun startAlertSession(
         payload: AlarmTriggerPayload,
-        policy: EffectiveAlertPolicy
+        policy: EffectiveAlertPolicy,
+        queued: List<AlertArbiterEntry<AlarmTriggerPayload>>
     ) {
         cancelTrackedJobs()
         vibrationController.stop()
+        alarmSoundManager.stopPreview()
 
         acquireWakeLock(policy)
-        val initialState = buildInitialAlertState(payload, policy)
+        val queuedSummaries = toQueuedSummaries(queued)
+        val initialState = buildInitialAlertState(payload, policy, queuedSummaries)
         val notification = notificationHelper.buildRingingNotification(payload, initialState)
         startForegroundForPolicy(notification, policy)
 
+        notificationHelper.cancelNotification(payload.requestCode)
         notificationHelper.cancelNotification(payload.upcomingNotificationId)
         notificationHelper.cancelSafetyNetPendingNotification(payload.instanceKey)
+        notificationHelper.cancelSecondaryQueuedAlertNotification(payload.instanceKey)
         liveIslandManager.clearCapsule()
 
         _activeAlarm.value = payload
@@ -169,22 +307,6 @@ class AlarmRingingService : Service() {
             null
         }
 
-        var audioStarted = false
-        if (policy.playAlarmAudio) {
-            val initialGain = when {
-                initialSample != null -> initialSample.audioGain
-                else -> AlertEscalationCurve.evaluateHighCrescendo(
-                    elapsedSeconds = 0,
-                    crescendoEnabled = policy.crescendoEnabled,
-                    activePhoneCall = inCall
-                )
-            }
-            audioStarted = audioController.startLoopingAlarm(payload.ringtoneUri, initialGain)
-            initialSample?.targetStreamVolume?.let { targetVol ->
-                audioController.applyStreamVolumeBoostIfNeeded(targetVol)
-            }
-        }
-
         if (policy.persistentVibration) {
             val escalateVib = policy.tier == PriorityTier.VERY_HIGH &&
                 (vhConfig?.escalateVibrationCadence == true)
@@ -196,6 +318,30 @@ class AlarmRingingService : Service() {
                 scope = scope,
                 profile = policy.vibrationProfile
             )
+        }
+
+        var audioStarted = false
+        var activeAudioSessionToken = audioController.currentSessionToken()
+        if (policy.playAlarmAudio) {
+            val initialGain = when {
+                initialSample != null -> initialSample.audioGain
+                else -> AlertEscalationCurve.evaluateHighCrescendo(
+                    elapsedSeconds = 0,
+                    crescendoEnabled = policy.crescendoEnabled,
+                    activePhoneCall = inCall
+                )
+            }
+            audioStarted = withContext(Dispatchers.IO) {
+                audioController.startLoopingAlarm(payload.ringtoneUri, initialGain)
+            }
+            activeAudioSessionToken = audioController.currentSessionToken()
+            if (!currentCoroutineContext().isActive || _activeAlertState.value?.instanceKey != payload.instanceKey) {
+                audioController.stopAndRestoreVolume()
+                return
+            }
+            initialSample?.targetStreamVolume?.let { targetVol ->
+                audioController.applyStreamVolumeBoostIfNeeded(targetVol, activeAudioSessionToken)
+            }
         }
 
         _activeAlertState.value = _activeAlertState.value?.copy(
@@ -213,7 +359,7 @@ class AlarmRingingService : Service() {
             while (isActive && _activeAlertState.value?.instanceKey == payload.instanceKey) {
                 delay(1_000L)
                 elapsed++
-                stepEscalation(payload, policy, elapsed)
+                stepEscalation(payload, policy, elapsed, activeAudioSessionToken)
             }
         }
 
@@ -221,23 +367,34 @@ class AlarmRingingService : Service() {
         ringCycleTimeoutJob = scope.launch {
             delay(timeoutMinutes * 60_000L)
             if (!isActive || _activeAlertState.value?.instanceKey != payload.instanceKey) return@launch
-            if (policy.tier == PriorityTier.VERY_HIGH &&
+            val isRealVeryHighSafetyNet = policy.tier == PriorityTier.VERY_HIGH &&
                 policy.safetyNetEnabled &&
-                payload.templateId != AlarmReceiver.PREVIEW_TEMPLATE_ID &&
-                isUserUnlocked()
-            ) {
-                runCatching {
-                    repository.get().handleSafetyNetRingCycleTimeout(payload)
+                payload.templateId != AlarmReceiver.PREVIEW_TEMPLATE_ID
+            if (isRealVeryHighSafetyNet) {
+                if (isUserUnlocked()) {
+                    runCatching {
+                        repository.get().handleSafetyNetRingCycleTimeout(payload)
+                    }
+                } else {
+                    directBootSnapshotStore.scheduleDirectBootSafetyNetRetrigger(
+                        targetContext = this@AlarmRingingService,
+                        payload = payload,
+                        nowEpochMs = System.currentTimeMillis()
+                    )
                 }
             }
-            stopEverythingAndSelf()
+            completeOrRemoveAlert(
+                instanceKey = payload.instanceKey,
+                refreshLiveIslandIfIdle = !isRealVeryHighSafetyNet
+            )
         }
     }
 
     private suspend fun stepEscalation(
         payload: AlarmTriggerPayload,
         policy: EffectiveAlertPolicy,
-        elapsedSeconds: Int
+        elapsedSeconds: Int,
+        audioSessionToken: Long
     ) {
         val inCall = audioController.isInActivePhoneCall()
         val vhConfig = policy.veryHighConfig
@@ -258,7 +415,7 @@ class AlarmRingingService : Service() {
             if (policy.playAlarmAudio) {
                 audioController.setGain(sample.audioGain)
                 sample.targetStreamVolume?.let { targetVol ->
-                    audioController.applyStreamVolumeBoostIfNeeded(targetVol)
+                    audioController.applyStreamVolumeBoostIfNeeded(targetVol, audioSessionToken)
                 }
             }
             if (policy.persistentVibration && vhConfig.escalateVibrationCadence) {
@@ -305,6 +462,37 @@ class AlarmRingingService : Service() {
         }
     }
 
+    private fun refreshQueuedStateOnActive(queued: List<AlertArbiterEntry<AlarmTriggerPayload>>) {
+        val summaries = toQueuedSummaries(queued)
+        val currentState = _activeAlertState.value ?: return
+        val updated = currentState.copy(
+            queuedAlertCount = summaries.size,
+            queuedAlerts = summaries
+        )
+        _activeAlertState.value = updated
+        val activePayload = _activeAlarm.value
+        if (activePayload != null && isInForeground) {
+            val updatedNotification = notificationHelper.buildRingingNotification(activePayload, updated)
+            notificationHelper.notify(NotificationHelper.RINGING_NOTIFICATION_ID, updatedNotification)
+        }
+    }
+
+    private fun toQueuedSummaries(
+        queued: List<AlertArbiterEntry<AlarmTriggerPayload>>
+    ): List<QueuedAlertSummary> = queued.map { entry ->
+        val p = entry.payload
+        QueuedAlertSummary(
+            instanceKey = p.instanceKey,
+            title = p.title,
+            templateName = p.templateName,
+            formattedTime = p.formattedTime,
+            tier = entry.tier,
+            accentColorArgb = p.priorityProfileAccentArgb ?: p.accentColorArgb,
+            priorityProfileId = p.priorityProfileId,
+            priorityProfileName = p.priorityProfileName
+        )
+    }
+
     internal fun applyGestureVibrationDucking(paused: Boolean) {
         vibrationController.setGestureDucking(paused = paused, scope = scope) { isDucked ->
             _activeAlertState.value = _activeAlertState.value?.copy(
@@ -315,7 +503,8 @@ class AlarmRingingService : Service() {
 
     private fun buildInitialAlertState(
         payload: AlarmTriggerPayload,
-        policy: EffectiveAlertPolicy
+        policy: EffectiveAlertPolicy,
+        queuedSummaries: List<QueuedAlertSummary>
     ): ActiveAlertState = ActiveAlertState(
         instanceKey = payload.instanceKey,
         requestCode = payload.requestCode,
@@ -344,7 +533,12 @@ class AlarmRingingService : Service() {
         isVibrationDuckedForGesture = false,
         isAudioActive = policy.playAlarmAudio,
         streamVolumeBoosted = false,
-        startedAtEpochMs = System.currentTimeMillis()
+        startedAtEpochMs = System.currentTimeMillis(),
+        priorityProfileId = policy.priorityProfileId ?: payload.priorityProfileId,
+        priorityProfileName = policy.priorityProfileName ?: payload.priorityProfileName,
+        priorityProfileAccentArgb = policy.priorityProfileAccentArgb ?: payload.priorityProfileAccentArgb,
+        queuedAlertCount = queuedSummaries.size,
+        queuedAlerts = queuedSummaries
     )
 
     private fun ensureForegroundIfNeeded() {
@@ -463,7 +657,7 @@ class AlarmRingingService : Service() {
         stopJob = null
     }
 
-    private fun stopEverythingAndSelf() {
+    private fun stopEverythingAndSelf(refreshLiveIsland: Boolean) {
         val targetStartId = lastStartId
         cancelTrackedJobs()
         vibrationController.stop()
@@ -477,7 +671,9 @@ class AlarmRingingService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 isInForeground = false
             }
-            scheduleLiveIslandRefreshAfterStop()
+            if (refreshLiveIsland) {
+                refreshLiveIslandWhenNaturallyStopped()
+            }
             if (targetStartId >= 0) {
                 stopSelf(targetStartId)
             } else {
@@ -490,6 +686,12 @@ class AlarmRingingService : Service() {
         if (activeInstance === this) {
             activeInstance = null
         }
+        val cleared = synchronized(arbiterLock) {
+            arbiter.clear()
+        }
+        cleared.queued.forEach { entry ->
+            notificationHelper.cancelSecondaryQueuedAlertNotification(entry.instanceKey)
+        }
         cancelTrackedJobs()
         vibrationController.stop()
         audioController.stopSyncForDestroy()
@@ -500,7 +702,6 @@ class AlarmRingingService : Service() {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             isInForeground = false
         }
-        scheduleLiveIslandRefreshAfterStop()
         scope.cancel()
         super.onDestroy()
     }
@@ -508,7 +709,7 @@ class AlarmRingingService : Service() {
     private fun isUserUnlocked(): Boolean =
         getSystemService(UserManager::class.java)?.isUserUnlocked != false
 
-    private fun scheduleLiveIslandRefreshAfterStop() {
+    private fun refreshLiveIslandWhenNaturallyStopped() {
         if (!isUserUnlocked() || _activeAlertState.value != null) return
         val repoLazy = repository
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -520,8 +721,11 @@ class AlarmRingingService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.calarm.app.action.STOP_RINGING"
+        const val ACTION_COMPLETE_ALERT = "dev.calarm.app.action.COMPLETE_ALERT"
         const val ACTION_SET_GESTURE_DUCKING = "dev.calarm.app.action.SET_GESTURE_DUCKING"
         const val EXTRA_DUCK_PAUSED = "calarm_duck_paused"
+        const val EXTRA_INSTANCE_KEY = "calarm_instance_key"
+        const val EXTRA_REFRESH_LIVE_ISLAND = "calarm_refresh_live_island"
 
         @Volatile
         private var activeInstance: AlarmRingingService? = null
@@ -538,12 +742,19 @@ class AlarmRingingService : Service() {
             activeInstance?.applyGestureVibrationDucking(paused)
         }
 
+        fun matchingInstanceKeysForItems(itemIds: Set<String>): List<String> =
+            activeInstance?.matchingInstanceKeys(itemIds).orEmpty()
+
         fun stopIfMatching(context: Context, instanceKey: String?): Boolean {
+            val instance = activeInstance
+            if (instance != null) {
+                return instance.completeOrRemoveAlert(instanceKey, refreshLiveIslandIfIdle = false)
+            }
             val currentKey = _activeAlertState.value?.instanceKey
             if (instanceKey != null && currentKey != null && currentKey != instanceKey) {
                 return false
             }
-            if (currentKey == null && activeInstance == null) {
+            if (currentKey == null) {
                 return false
             }
             stop(context)

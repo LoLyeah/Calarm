@@ -303,11 +303,9 @@ class EffectiveAlertPolicyResolverTest {
         assertEquals("content://media/internal/audio/media/42", highPolicy.ringtoneUri)
         assertEquals("Argon", highPolicy.ringtoneTitle)
 
-        // syncLegacyFields must not bake global tier ringtone onto the item
         val syncedHigh = inheritedHigh.withSyncedLegacyFields(settings)
         assertNull(syncedHigh.ringtoneUri)
 
-        // Per-item override replaces tier default (including explicit system default override)
         val overriddenHigh = inheritedHigh.copy(
             useGlobalTierDefaults = false,
             ringtoneUri = AlarmSoundTokens.SYSTEM_DEFAULT_URI,
@@ -321,7 +319,6 @@ class EffectiveAlertPolicyResolverTest {
         assertEquals(AlarmSoundTokens.SYSTEM_DEFAULT_URI, overriddenPolicy.ringtoneUri)
         assertEquals(AlarmSoundTokens.SYSTEM_DEFAULT_TITLE, overriddenPolicy.ringtoneTitle)
 
-        // Vibrate-only High item clears alarm ringtone
         val vibrateOnlyHigh = inheritedHigh.copy(
             useGlobalTierDefaults = false,
             overrides = ItemPriorityOverrides(
@@ -334,7 +331,6 @@ class EffectiveAlertPolicyResolverTest {
         assertFalse(vibOnlyPolicy.playAlarmAudio)
         assertNull(vibOnlyPolicy.ringtoneUri)
 
-        // Very High tier default and preview payload both propagate ringtoneUri
         val vhPreview = AlarmTriggerPayload.fromTierPreview(
             tier = PriorityTier.VERY_HIGH,
             accentColorArgb = 0xFF6B8AFF,
@@ -424,5 +420,101 @@ class EffectiveAlertPolicyResolverTest {
         assertFalse(inheritedHigh.canSnooze(0))
         assertTrue(inheritedVh.allowSnooze)
         assertTrue(inheritedVh.canSnooze(0))
+    }
+
+    @Test
+    fun `useGlobalTierDefaults true ignores stale legacy item ringtoneUri and resolves custom PriorityProfile`() {
+        val defaults = PrioritySettings()
+        val settings = defaults.copy(
+            high = defaults.high.copy(
+                ringtoneUri = AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI,
+                ringtoneTitle = AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_TITLE
+            )
+        )
+        val staleItem = TemplateItem(
+            templateId = "t",
+            title = "Stale Legacy",
+            hour = 7,
+            minute = 0,
+            priorityTier = PriorityTier.HIGH,
+            useGlobalTierDefaults = true,
+            ringtoneUri = "content://stale/legacy/sound",
+            ringtoneTitle = "Stale Legacy Sound"
+        )
+        val policy = EffectiveAlertPolicyResolver.resolve(staleItem, settings)
+        assertEquals(AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI, policy.ringtoneUri)
+        assertEquals(AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_TITLE, policy.ringtoneTitle)
+
+        val customProfile = dev.calarm.app.domain.model.PriorityProfile(
+            id = "custom_exam",
+            name = "Exam Morning",
+            baseTier = PriorityTier.HIGH,
+            isBuiltIn = false,
+            sortOrder = 4,
+            accentColorArgb = 0xFF8B6EFFL,
+            config = defaults.high.copy(
+                snoozeDurationMin = 5,
+                highDismissChallenge = DismissChallenge.MATH
+            )
+        )
+        val linkedItem = TemplateItem(
+            templateId = "t",
+            title = "Finals",
+            hour = 6,
+            minute = 30,
+            priorityTier = PriorityTier.LOW,
+            priorityProfileId = "custom_exam",
+            useGlobalTierDefaults = true
+        )
+        val resolvedLinked = EffectiveAlertPolicyResolver.resolve(
+            item = linkedItem,
+            settings = settings,
+            priorityProfilesById = mapOf(customProfile.id to customProfile)
+        )
+        assertEquals(PriorityTier.HIGH, resolvedLinked.tier)
+        assertEquals(5, resolvedLinked.snoozeDurationMin)
+        assertEquals(DismissChallenge.MATH, resolvedLinked.highDismissChallenge)
+        assertEquals("Exam Morning", resolvedLinked.priorityProfileName)
+        assertEquals(0xFF8B6EFFL, resolvedLinked.priorityProfileAccentArgb)
+    }
+
+    @Test
+    fun `fromProfilePreview resolves custom priority group settings name and accent instead of built-in defaults`() {
+        val defaults = PrioritySettings()
+        val customProfile = dev.calarm.app.domain.model.PriorityProfile(
+            id = "custom_quiet_high",
+            name = "Quiet Standup",
+            baseTier = PriorityTier.HIGH,
+            isBuiltIn = false,
+            sortOrder = 5,
+            accentColorArgb = 0xFF34D399L,
+            config = defaults.high.copy(
+                alertMode = AlertMode.VIBRATE_ONLY,
+                vibrationPattern = VibrationPattern.SOS,
+                snoozeDurationMin = 7,
+                allowSnooze = false,
+                highDismissChallenge = DismissChallenge.MATH
+            )
+        )
+
+        val payload = AlarmTriggerPayload.fromProfilePreview(
+            profile = customProfile,
+            prioritySettings = defaults,
+            formattedTime = "09:15",
+            fallbackAccentColorArgb = 0xFFFF0000L
+        )
+
+        assertEquals(PriorityTier.HIGH, payload.priorityTier)
+        assertEquals("custom_quiet_high", payload.priorityProfileId)
+        assertEquals("Quiet Standup", payload.priorityProfileName)
+        assertEquals(0xFF34D399L, payload.accentColorArgb)
+        assertEquals(0xFF34D399L, payload.priorityProfileAccentArgb)
+        assertEquals("Quiet Standup Preview", payload.title)
+        assertEquals(AlertMode.VIBRATE_ONLY, payload.alertMode)
+        assertEquals(VibrationPattern.SOS, payload.vibrationPattern)
+        assertEquals(7, payload.snoozeMinutes)
+        assertFalse(payload.resolvedPolicy.allowSnooze)
+        assertEquals(DismissChallenge.MATH, payload.dismissChallenge)
+        assertNull(payload.ringtoneUri)
     }
 }

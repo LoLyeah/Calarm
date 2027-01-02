@@ -1,9 +1,6 @@
 package dev.calarm.app.ui.theme
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -19,7 +16,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -334,31 +330,27 @@ fun CalarmTheme(
     )
 
     val reducedMotion = rememberReducedMotionState()
-    val animatedAccent by animateColorAsState(
-        targetValue = accentColor,
-        animationSpec = if (reducedMotion) {
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
-        } else {
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
-        },
-        label = "accentColor"
-    )
+    val safeAccent = accentColor.copy(alpha = 1f)
 
-    val colorScheme = remember(backgroundStyle, isLight, animatedAccent, context) {
+    val colorScheme = remember(backgroundStyle, isLight, safeAccent, context) {
         when {
             backgroundStyle == BackgroundStyle.MATERIAL_DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (isLight) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
             }
 
             isLight -> {
-                val deepPrimary = lerp(animatedAccent, Color(0xFF1F389C), 0.32f)
-                val secondary = lerp(deepPrimary, Color(0xFF6750A4), 0.45f)
-                val tertiary = Color(0xFF0D7A5C)
+                val deepPrimary = safeAccent.ensureContrastOn(LIGHT_REFERENCE_SURFACE, minRatio = 4.5f)
+                val secondary = lerp(deepPrimary, Color(0xFF6750A4), 0.38f)
+                    .ensureContrastOn(LIGHT_REFERENCE_SURFACE, minRatio = 4.5f)
+                val primaryContainer = lerp(Color(0xFFF3F6FC), deepPrimary, 0.14f)
+                val onPrimaryContainer = lerp(Color(0xFF090D16), deepPrimary, 0.25f)
+                    .ensureContrastOn(primaryContainer, minRatio = 7.0f)
+                val tertiary = Color(0xFF0A6B50)
                 lightColorScheme(
                     primary = deepPrimary,
                     onPrimary = deepPrimary.accessibleInkColor(),
-                    primaryContainer = lerp(Color(0xFFEEF2FF), deepPrimary, 0.18f),
-                    onPrimaryContainer = Color(0xFF0D1638),
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
                     secondary = secondary,
                     onSecondary = secondary.accessibleInkColor(),
                     secondaryContainer = Color(0xFFE9ECF6),
@@ -378,9 +370,9 @@ fun CalarmTheme(
                     surfaceContainer = Color(0xFFE7ECF5),
                     surfaceContainerHigh = Color(0xFFDFE6F2),
                     surfaceContainerHighest = Color(0xFFD6DFEE),
-                    outline = Color(0xFF8C97B0),
-                    outlineVariant = Color(0xFFD1D8E8),
-                    error = Color(0xFFC01E3A),
+                    outline = Color(0xFF68758E),
+                    outlineVariant = Color(0xFFC5CFE2),
+                    error = Color(0xFFB81934),
                     onError = Color(0xFFF8FAFF),
                     errorContainer = Color(0xFFFDE8EC),
                     onErrorContainer = Color(0xFF540615)
@@ -388,23 +380,31 @@ fun CalarmTheme(
             }
 
             else -> {
-                val secondaryAccent = lerp(animatedAccent, Color(0xFFA78BFA), 0.42f)
-                val tertiaryAccent = Color(0xFF4CD4A9)
                 val isAmoled = backgroundStyle == BackgroundStyle.PURE_BLACK
                 val baseBg = if (isAmoled) Color(0xFF000000) else Color(0xFF0D1119)
                 val surfLow = if (isAmoled) Color(0xFF0A0B0F) else Color(0xFF131823)
                 val surfMid = if (isAmoled) Color(0xFF12141B) else Color(0xFF1A202E)
                 val surfHigh = if (isAmoled) Color(0xFF1B1E28) else Color(0xFF232B3D)
+                val resolvedPrimary = safeAccent.ensureContrastOn(surfHigh, minRatio = 4.5f)
+                val secondaryAccent = lerp(resolvedPrimary, Color(0xFFA78BFA), 0.38f)
+                    .ensureContrastOn(surfHigh, minRatio = 4.5f)
+                val primaryContainer = lerp(surfMid, resolvedPrimary, 0.24f)
+                val onPrimaryContainer = lerp(Color(0xFFF8FAFF), resolvedPrimary, 0.18f)
+                    .ensureContrastOn(primaryContainer, minRatio = 7.0f)
+                val secondaryContainer = lerp(surfMid, secondaryAccent, 0.20f)
+                val onSecondaryContainer = lerp(Color(0xFFF8FAFF), secondaryAccent, 0.18f)
+                    .ensureContrastOn(secondaryContainer, minRatio = 7.0f)
+                val tertiaryAccent = Color(0xFF4CD4A9)
 
                 darkColorScheme(
-                    primary = animatedAccent,
-                    onPrimary = animatedAccent.accessibleInkColor(),
-                    primaryContainer = lerp(surfMid, animatedAccent, 0.30f),
-                    onPrimaryContainer = Color(0xFFF3F6FF),
+                    primary = resolvedPrimary,
+                    onPrimary = resolvedPrimary.accessibleInkColor(),
+                    primaryContainer = primaryContainer,
+                    onPrimaryContainer = onPrimaryContainer,
                     secondary = secondaryAccent,
                     onSecondary = secondaryAccent.accessibleInkColor(),
-                    secondaryContainer = lerp(surfMid, secondaryAccent, 0.24f),
-                    onSecondaryContainer = Color(0xFFECF0FF),
+                    secondaryContainer = secondaryContainer,
+                    onSecondaryContainer = onSecondaryContainer,
                     tertiary = tertiaryAccent,
                     onTertiary = tertiaryAccent.accessibleInkColor(),
                     tertiaryContainer = Color(0xFF102B23),
@@ -420,9 +420,9 @@ fun CalarmTheme(
                     surfaceContainer = surfMid,
                     surfaceContainerHigh = surfHigh,
                     surfaceContainerHighest = lerp(surfHigh, Color.White, 0.06f),
-                    outline = Color(0xFF4A556E),
+                    outline = Color(0xFF6B7792),
                     outlineVariant = Color(0xFF293142),
-                    error = Color(0xFFFF6E7A),
+                    error = Color(0xFFFF7582),
                     onError = Color(0xFF290006),
                     errorContainer = Color(0xFF331218),
                     onErrorContainer = Color(0xFFFFDCE0)

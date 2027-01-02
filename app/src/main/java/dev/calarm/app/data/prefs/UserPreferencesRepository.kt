@@ -2,9 +2,11 @@ package dev.calarm.app.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -16,16 +18,21 @@ import dev.calarm.app.domain.model.BlurQuality
 import dev.calarm.app.domain.model.GradientPreset
 import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.PrioritySettings
+import dev.calarm.app.domain.model.PrioritySettingsCodec
 import dev.calarm.app.domain.model.ThemePolarity
 import dev.calarm.app.domain.model.TierDefaultProfile
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.json.Json
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "calarm_prefs")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "calarm_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 data class UserPreferences(
     val blurQuality: BlurQuality = BlurQuality.LIQUID_GLASS,
@@ -42,6 +49,8 @@ data class UserPreferences(
     val liveIslandWindow: LiveIslandWindow = LiveIslandWindow.WITHIN_2_HOURS,
     val dynamicTemplateAmbient: Boolean = true,
     val hasSeededDefaults: Boolean = false,
+    val hasSyncedPriorityProfilesV3: Boolean = false,
+    val hasRequestedNotificationPermission: Boolean = false,
     val prioritySettings: PrioritySettings = PrioritySettings(),
     val savedAlarmStreamVolume: Int = -1,
     val autoCheckUpdates: Boolean = true,
@@ -53,11 +62,6 @@ data class UserPreferences(
 class UserPreferencesRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        isLenient = true
-    }
 
     private object Keys {
         val BLUR_QUALITY = stringPreferencesKey("blur_quality")
@@ -74,6 +78,8 @@ class UserPreferencesRepository @Inject constructor(
         val LIVE_ISLAND_WINDOW = stringPreferencesKey("live_island_window")
         val DYNAMIC_AMBIENT = booleanPreferencesKey("dynamic_ambient")
         val SEEDED_DEFAULTS = booleanPreferencesKey("seeded_defaults")
+        val SYNCED_PRIORITY_PROFILES_V3 = booleanPreferencesKey("synced_priority_profiles_v3")
+        val REQUESTED_NOTIF_PERMISSION = booleanPreferencesKey("requested_notif_permission")
         val PRIORITY_SETTINGS_JSON = stringPreferencesKey("priority_settings_json")
         val SAVED_ALARM_STREAM_VOLUME = intPreferencesKey("saved_alarm_stream_vol")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
@@ -81,7 +87,15 @@ class UserPreferencesRepository @Inject constructor(
         val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
     }
 
-    val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+    private val safeData: Flow<Preferences> = context.dataStore.data.catch { error ->
+        if (error is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw error
+        }
+    }
+
+    val preferences: Flow<UserPreferences> = safeData.map { prefs ->
         UserPreferences(
             blurQuality = prefs[Keys.BLUR_QUALITY]
                 ?.let { runCatching { BlurQuality.valueOf(it) }.getOrNull() }
@@ -107,6 +121,8 @@ class UserPreferencesRepository @Inject constructor(
                 ?: LiveIslandWindow.WITHIN_2_HOURS,
             dynamicTemplateAmbient = prefs[Keys.DYNAMIC_AMBIENT] ?: true,
             hasSeededDefaults = prefs[Keys.SEEDED_DEFAULTS] ?: false,
+            hasSyncedPriorityProfilesV3 = prefs[Keys.SYNCED_PRIORITY_PROFILES_V3] ?: false,
+            hasRequestedNotificationPermission = prefs[Keys.REQUESTED_NOTIF_PERMISSION] ?: false,
             prioritySettings = decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON]),
             savedAlarmStreamVolume = prefs[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
@@ -115,21 +131,17 @@ class UserPreferencesRepository @Inject constructor(
         )
     }
 
-    val prioritySettings: Flow<PrioritySettings> = context.dataStore.data.map { prefs ->
+    val prioritySettings: Flow<PrioritySettings> = safeData.map { prefs ->
         decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON])
     }
 
-    private fun decodePrioritySettings(raw: String?): PrioritySettings {
-        if (raw.isNullOrBlank()) return PrioritySettings()
-        return runCatching {
-            json.decodeFromString(PrioritySettings.serializer(), raw)
-        }.getOrDefault(PrioritySettings())
-    }
+    private fun decodePrioritySettings(raw: String?): PrioritySettings =
+        PrioritySettingsCodec.decode(raw).settings
 
     suspend fun getPrioritySettings(): PrioritySettings = prioritySettings.first()
 
     suspend fun setPrioritySettings(settings: PrioritySettings) {
-        val encoded = json.encodeToString(PrioritySettings.serializer(), settings)
+        val encoded = PrioritySettingsCodec.encode(settings)
         context.dataStore.edit { it[Keys.PRIORITY_SETTINGS_JSON] = encoded }
     }
 
@@ -137,12 +149,12 @@ class UserPreferencesRepository @Inject constructor(
         context.dataStore.edit { prefs ->
             val current = decodePrioritySettings(prefs[Keys.PRIORITY_SETTINGS_JSON])
             val updated = current.withProfile(profile)
-            prefs[Keys.PRIORITY_SETTINGS_JSON] = json.encodeToString(PrioritySettings.serializer(), updated)
+            prefs[Keys.PRIORITY_SETTINGS_JSON] = PrioritySettingsCodec.encode(updated)
         }
     }
 
     suspend fun getSavedAlarmStreamVolume(): Int =
-        context.dataStore.data.first()[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1
+        safeData.first()[Keys.SAVED_ALARM_STREAM_VOLUME] ?: -1
 
     suspend fun setSavedAlarmStreamVolume(volume: Int) {
         context.dataStore.edit { it[Keys.SAVED_ALARM_STREAM_VOLUME] = volume }
@@ -217,6 +229,14 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun markDefaultsSeeded() {
         context.dataStore.edit { it[Keys.SEEDED_DEFAULTS] = true }
+    }
+
+    suspend fun markPriorityProfilesV3Synced() {
+        context.dataStore.edit { it[Keys.SYNCED_PRIORITY_PROFILES_V3] = true }
+    }
+
+    suspend fun markNotificationPermissionRequested() {
+        context.dataStore.edit { it[Keys.REQUESTED_NOTIF_PERMISSION] = true }
     }
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {

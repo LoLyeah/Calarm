@@ -169,4 +169,47 @@ class ReliabilityDiagnosticsPolicyTest {
         assertEquals(DiagnosticCheckStatus.OK, vibCheck.status)
         assertEquals("HD Linear motor ready (170 Hz)", vibCheck.summary)
     }
+
+    @Test
+    fun `permanently denied notifications routes to OS settings instead of runtime prompt and missing vibrator has null actionLabel`() {
+        assertTrue(
+            NotificationPermissionRouter.shouldLaunchRuntimePrompt(
+                sdkInt = 35,
+                permissionGranted = false,
+                shouldShowRationale = false,
+                hasRequestedBefore = false
+            )
+        )
+        assertTrue(
+            NotificationPermissionRouter.shouldLaunchRuntimePrompt(
+                sdkInt = 35,
+                permissionGranted = false,
+                shouldShowRationale = true,
+                hasRequestedBefore = true
+            )
+        )
+        assertFalse(
+            NotificationPermissionRouter.shouldLaunchRuntimePrompt(
+                sdkInt = 35,
+                permissionGranted = false,
+                shouldShowRationale = false,
+                hasRequestedBefore = true
+            )
+        )
+        assertFalse(
+            NotificationPermissionRouter.shouldLaunchRuntimePrompt(
+                sdkInt = 32,
+                permissionGranted = false,
+                shouldShowRationale = false,
+                hasRequestedBefore = false
+            )
+        )
+
+        val noVibratorHealth = ReliabilityDiagnosticsPolicy.evaluate(
+            healthySnapshot().copy(hasVibrator = false, hasAmplitudeControl = false)
+        )
+        val vibCheck = noVibratorHealth.checkById(DiagnosticCheckId.VIBRATOR_HARDWARE)!!
+        assertEquals(DiagnosticCheckStatus.BLOCKING, vibCheck.status)
+        assertEquals(null, vibCheck.actionLabel)
+    }
 }

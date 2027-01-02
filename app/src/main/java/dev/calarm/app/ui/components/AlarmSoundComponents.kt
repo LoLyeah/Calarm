@@ -187,7 +187,7 @@ fun AlarmSoundSelectorRow(
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     soundManager.startPreview(effectivePreviewUri)
                 },
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = if (isPreviewingThis) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
@@ -200,7 +200,7 @@ fun AlarmSoundSelectorRow(
 
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = "Choose alarm sound",
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
@@ -870,11 +870,14 @@ private fun SoundOptionRow(
 
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(
                     if (isPreviewing) accentColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
+                .semantics {
+                    role = Role.Button
+                }
                 .clickable(onClick = onTogglePreview),
             contentAlignment = Alignment.Center
         ) {
@@ -998,9 +1001,9 @@ fun AlarmVolumeControlPanel(
             Spacer(Modifier.width(8.dp))
             OutlinedButton(
                 onClick = onOpenSystemSoundSettings,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.heightIn(min = 36.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(
                     text = "OS Sound",

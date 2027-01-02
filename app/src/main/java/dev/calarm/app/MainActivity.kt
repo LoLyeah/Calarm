@@ -24,10 +24,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -77,10 +75,13 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
 import dev.calarm.app.domain.diagnostics.DiagnosticCheckId
+import dev.calarm.app.domain.diagnostics.NotificationPermissionRouter
 import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.PriorityProfileMutationResult
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
 import dev.calarm.app.domain.model.VariableVibrationProfile
@@ -132,9 +133,9 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.time.Duration
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -194,12 +195,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
-            val uri = intent.data ?: return
-            val content = runCatching {
-                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull() ?: return
-            viewModel.parseImportContent(content)
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        lifecycleScope.launch {
+            val result = readImportTextWithLimit(this@MainActivity, uri)
+            result.onSuccess { content ->
+                viewModel.parseImportContent(content)
+            }.onFailure { err ->
+                viewModel.showMessage(err.message ?: "Could not read selected file")
+            }
         }
     }
 
@@ -313,21 +317,41 @@ private fun CalarmRootApp(
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
         viewModel.refreshSystemHealth()
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context as? ComponentActivity
+            val showRationale = activity?.shouldShowRequestPermissionRationale(
+                Manifest.permission.POST_NOTIFICATIONS
+            ) ?: false
+            if (!showRationale) {
+                diagnosticsEngine.launchRemediation(
+                    context,
+                    DiagnosticCheck(
+                        id = DiagnosticCheckId.POST_NOTIFICATIONS,
+                        title = "Notifications",
+                        summary = "Disabled",
+                        detail = "Enable notifications in Android settings.",
+                        status = dev.calarm.app.domain.diagnostics.DiagnosticCheckStatus.BLOCKING,
+                        affectedTiers = emptySet(),
+                        actionLabel = "Allow"
+                    )
+                )
+            }
+        }
     }
 
     val openDocLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val raw = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            if (raw != null) {
-                viewModel.parseImportContent(raw)
-            } else {
-                viewModel.showMessage("Could not read selected file")
+            scope.launch {
+                val result = readImportTextWithLimit(context, uri)
+                result.onSuccess { raw ->
+                    viewModel.parseImportContent(raw)
+                }.onFailure { err ->
+                    viewModel.showMessage(err.message ?: "Could not read selected file")
+                }
             }
         }
     }
@@ -452,12 +476,27 @@ private fun CalarmRootApp(
     }
 
     val handleFixCheck: (DiagnosticCheck) -> Unit = { check ->
-        if (
-            check.id == DiagnosticCheckId.POST_NOTIFICATIONS &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (check.id == DiagnosticCheckId.POST_NOTIFICATIONS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val permissionGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            val activity = context as? ComponentActivity
+            val shouldShowRationale = activity?.shouldShowRequestPermissionRationale(
+                Manifest.permission.POST_NOTIFICATIONS
+            ) ?: false
+            val shouldPrompt = NotificationPermissionRouter.shouldLaunchRuntimePrompt(
+                sdkInt = Build.VERSION.SDK_INT,
+                permissionGranted = permissionGranted,
+                shouldShowRationale = shouldShowRationale,
+                hasRequestedBefore = prefs.hasRequestedNotificationPermission
+            )
+            if (shouldPrompt) {
+                viewModel.markNotificationPermissionRequested()
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                diagnosticsEngine.launchRemediation(context, check)
+            }
         } else {
             diagnosticsEngine.launchRemediation(context, check)
         }
@@ -541,7 +580,7 @@ private fun CalarmRootApp(
                 adaptive.formFactor == CalarmFormFactor.MEDIUM_TABLET -> 104.dp
                 else -> if (wideRailExpanded) 244.dp else 104.dp
             },
-            animationSpec = calarmDefaultSpatialSpec(),
+            animationSpec = calarmFastSpatialSpec(),
             label = "sideRailSpace"
         )
 
@@ -603,6 +642,7 @@ private fun CalarmRootApp(
                             TemplateEditorScreen(
                                 initialTemplate = activeEdit.second,
                                 prioritySettings = state.prioritySettings,
+                                priorityProfiles = state.priorityProfiles,
                                 systemHealth = state.systemHealth,
                                 use24HourClock = prefs.use24HourClock,
                                 formatHourMinute = state::formatHourMinute,
@@ -610,6 +650,20 @@ private fun CalarmRootApp(
                                 onPreviewVibration = handlePreviewVibration,
                                 onRecorderTap = handleRecorderTap,
                                 onStopPreviewVibration = viewModel::stopVibrationPreview,
+                                onSaveOverridesAsPriorityProfile = { name, baseTier, accentArgb, baseProfile, overrides, linkItemId, onCreated ->
+                                    viewModel.saveOverridesAsNewPriorityProfile(
+                                        name = name,
+                                        baseTier = baseTier,
+                                        accentColorArgb = accentArgb,
+                                        baseProfile = baseProfile,
+                                        overrides = overrides,
+                                        linkItemId = linkItemId
+                                    ) { result ->
+                                        if (result is PriorityProfileMutationResult.Success) {
+                                            onCreated(result.profile)
+                                        }
+                                    }
+                                },
                                 onAccentPreviewChange = { previewAccentArgb = it },
                                 onSave = { tpl ->
                                     previewAccentArgb = null
@@ -683,7 +737,8 @@ private fun CalarmRootApp(
                                             onExportTemplate = { exportSheetTemplates = listOf(it) },
                                             onExportAll = { exportSheetTemplates = state.templates },
                                             onOpenImport = { showImportSheet = true },
-                                            onOpenAiPrompt = { showAiPromptSheet = true }
+                                            onOpenAiPrompt = { showAiPromptSheet = true },
+                                            onReorderTemplates = viewModel::updateTemplatePriorityOrder
                                         )
 
                                         CalarmTab.CALENDAR -> CalendarScreen(
@@ -701,7 +756,7 @@ private fun CalarmRootApp(
                                             onFixCheck = handleFixCheck,
                                             onRefreshHealth = viewModel::refreshSystemHealth,
                                             onUpdateTierDefault = { profile -> viewModel.updateTierDefault(profile) },
-                                            onPreviewTierAlert = viewModel::triggerTierTestAlert,
+                                            onPreviewPriorityProfile = viewModel::triggerProfileTestAlert,
                                             onPreviewVibration = handlePreviewVibration,
                                             onRecorderTap = handleRecorderTap,
                                             onSetLiveIslandWindow = viewModel::setLiveIslandWindow,
@@ -755,7 +810,38 @@ private fun CalarmRootApp(
                                                     viewModel.showMessage("Could not open system sound settings")
                                                 }
                                             },
-                                            onShowMessage = viewModel::showMessage
+                                            onShowMessage = viewModel::showMessage,
+                                            onCreatePriorityProfile = { name, baseTier, accentArgb, onCreated ->
+                                                viewModel.createPriorityProfile(
+                                                    name = name,
+                                                    baseTier = baseTier,
+                                                    accentColorArgb = accentArgb
+                                                ) { result ->
+                                                    if (result is PriorityProfileMutationResult.Success) {
+                                                        onCreated(result.profile)
+                                                    }
+                                                }
+                                            },
+                                            onDuplicatePriorityProfile = { profileId, onCreated ->
+                                                viewModel.duplicatePriorityProfile(profileId) { result ->
+                                                    if (result is PriorityProfileMutationResult.Success) {
+                                                        onCreated(result.profile)
+                                                    }
+                                                }
+                                            },
+                                            onReorderPriorityProfiles = viewModel::reorderPriorityProfiles,
+                                            onUpdatePriorityProfile = { profile, applyAll, silent ->
+                                                viewModel.updatePriorityProfile(
+                                                    profile = profile,
+                                                    applyToExistingLinked = applyAll,
+                                                    silent = silent
+                                                )
+                                            },
+                                            onDeletePriorityProfile = { profileId, mode ->
+                                                viewModel.deletePriorityProfile(profileId, mode)
+                                            },
+                                            onResetBuiltInProfile = viewModel::resetBuiltInProfile,
+                                            onResetAllBuiltInProfiles = viewModel::resetAllBuiltInProfiles
                                         )
                                     }
                                 }
@@ -803,9 +889,7 @@ private fun CalarmRootApp(
                                 onSelectTab = { selectedTab = it },
                                 footerContent = if (railNextUpcoming != null) {
                                     {
-                                        val minutesUntil = Duration.between(state.now, railNextUpcoming.effectiveTime)
-                                            .toMinutes()
-                                            .coerceIn(0, 720)
+                                        val minutesUntil = state.minutesUntil(railNextUpcoming).coerceIn(0L, 720L)
                                         val progress = 1f - (minutesUntil / 720f)
                                         NextUpMiniBar(
                                             nextInstance = railNextUpcoming,
@@ -837,8 +921,8 @@ private fun CalarmRootApp(
 
                 AnimatedVisibility(
                     visible = !editingTemplate.first && (adaptive.isCompactPortrait || showNextUpBar),
-                    enter = if (reducedMotion) EnterTransition.None else slideInVertically { it } + fadeIn(calarmFastEffectsSpec()),
-                    exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it } + fadeOut(calarmFastEffectsSpec()),
+                    enter = if (reducedMotion) EnterTransition.None else slideInVertically(calarmFastSpatialSpec()) { it } + fadeIn(calarmFastEffectsSpec()),
+                    exit = if (reducedMotion) ExitTransition.None else slideOutVertically(calarmFastSpatialSpec()) { it } + fadeOut(calarmFastEffectsSpec()),
                     modifier = Modifier
                         .align(
                             if (adaptive.isCompactLandscape) Alignment.BottomEnd else Alignment.BottomCenter
@@ -861,20 +945,12 @@ private fun CalarmRootApp(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AnimatedVisibility(
                             visible = showNextUpBar,
-                            enter = if (reducedMotion) EnterTransition.None else expandVertically(
-                                animationSpec = calarmFastSpatialSpec(),
-                                expandFrom = Alignment.Bottom
-                            ) + slideInVertically(calarmFastSpatialSpec()) { it / 3 } + fadeIn(calarmFastEffectsSpec()),
-                            exit = if (reducedMotion) ExitTransition.None else shrinkVertically(
-                                animationSpec = calarmFastSpatialSpec(),
-                                shrinkTowards = Alignment.Bottom
-                            ) + slideOutVertically(calarmFastSpatialSpec()) { it / 3 } + fadeOut(calarmFastEffectsSpec())
+                            enter = if (reducedMotion) EnterTransition.None else slideInVertically(calarmFastSpatialSpec()) { it } + fadeIn(calarmFastEffectsSpec()),
+                            exit = if (reducedMotion) ExitTransition.None else slideOutVertically(calarmFastSpatialSpec()) { it } + fadeOut(calarmFastEffectsSpec())
                         ) {
                             val next = state.nextUpcoming
                             if (next != null) {
-                                val minutesUntil = Duration.between(state.now, next.effectiveTime)
-                                    .toMinutes()
-                                    .coerceIn(0, 720)
+                                val minutesUntil = state.minutesUntil(next).coerceIn(0L, 720L)
                                 val progress = 1f - (minutesUntil / 720f)
                                 Column {
                                     NextUpMiniBar(
@@ -945,7 +1021,20 @@ private fun CalarmRootApp(
                 onPreviewVibration = handlePreviewVibration,
                 onRecorderTap = handleRecorderTap,
                 onStopPreviewVibration = viewModel::stopVibrationPreview,
-                onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze, ringtoneUri, ringtoneTitle ->
+                onSaveOverridesAsPriorityProfile = { name, baseTier, accentArgb, baseProfile, overrides, onCreated ->
+                    viewModel.saveOverridesAsNewPriorityProfile(
+                        name = name,
+                        baseTier = baseTier,
+                        accentColorArgb = accentArgb,
+                        baseProfile = baseProfile,
+                        overrides = overrides
+                    ) { result ->
+                        if (result is PriorityProfileMutationResult.Success) {
+                            onCreated(result.profile)
+                        }
+                    }
+                },
+                onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze, ringtoneUri, ringtoneTitle, profileId ->
                     viewModel.createQuickSchedule(
                         title = title,
                         hour = h,
@@ -960,7 +1049,8 @@ private fun CalarmRootApp(
                         vibrationPattern = vib,
                         snoozeDurationMin = snooze,
                         ringtoneUri = ringtoneUri,
-                        ringtoneTitle = ringtoneTitle
+                        ringtoneTitle = ringtoneTitle,
+                        priorityProfileId = profileId
                     )
                 }
             )
@@ -1071,6 +1161,34 @@ private fun CalarmRootApp(
                 onRetryDownload = { viewModel.retryUpdateDownload() },
                 canRequestPackageInstalls = canRequestPackageInstalls
             )
+        }
+    }
+}
+
+private const val MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+
+private suspend fun readImportTextWithLimit(
+    context: Context,
+    uri: Uri,
+    maxBytes: Int = MAX_IMPORT_FILE_BYTES
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: error("Could not read selected file")
+        stream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    error("Import file exceeds 5 MB limit")
+                }
+                output.write(buffer, 0, read)
+            }
+            output.toString(Charsets.UTF_8.name())
         }
     }
 }

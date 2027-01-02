@@ -54,6 +54,46 @@ internal fun sanitizeSystemRingtonePickerUri(currentUri: String?): String? {
     return trimmed.takeIf { it.startsWith("content://", ignoreCase = true) }
 }
 
+internal fun garbageCollectCustomSoundsInDir(
+    soundsDir: File,
+    referencedUris: Set<String>,
+    activePreviewUri: String? = null
+): Int {
+    if (!soundsDir.exists() || !soundsDir.isDirectory) return 0
+    val normalizedPaths = buildSet {
+        val allRefs = if (activePreviewUri.isNullOrBlank()) referencedUris else referencedUris + activePreviewUri
+        for (raw in allRefs) {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) continue
+            val pathCandidate = if (trimmed.startsWith("file://", ignoreCase = true)) {
+                runCatching { java.net.URI(trimmed).path }.getOrNull()
+                    ?: trimmed.removePrefix("file://")
+            } else {
+                trimmed
+            }
+            if (pathCandidate.isNotBlank()) {
+                add(File(pathCandidate).absolutePath)
+                runCatching { File(pathCandidate).canonicalPath }.getOrNull()?.let { add(it) }
+                add(File(pathCandidate).name)
+            }
+        }
+    }
+    val files = soundsDir.listFiles { file ->
+        file.isFile && file.name.startsWith("sound_", ignoreCase = true)
+    } ?: return 0
+    var deleted = 0
+    for (file in files) {
+        val canonical = runCatching { file.canonicalPath }.getOrNull()
+        val isReferenced = file.absolutePath in normalizedPaths ||
+            (canonical != null && canonical in normalizedPaths) ||
+            file.name in normalizedPaths
+        if (!isReferenced && runCatching { file.delete() }.getOrDefault(false)) {
+            deleted++
+        }
+    }
+    return deleted
+}
+
 enum class AlarmSoundCategory(val displayName: String) {
     FEATURED("Quick Picks"),
     ALARM("Alarms"),
@@ -345,6 +385,19 @@ class AlarmSoundManager @Inject constructor(
         previewPlayer = null
         releaseQuietly(player)
     }
+
+    suspend fun garbageCollectUnusedCustomSounds(referencedUris: Set<String>): Int =
+        withContext(Dispatchers.IO) {
+            val soundsDir = File(
+                context.createDeviceProtectedStorageContext().filesDir,
+                CUSTOM_SOUNDS_DIR
+            )
+            garbageCollectCustomSoundsInDir(
+                soundsDir = soundsDir,
+                referencedUris = referencedUris,
+                activePreviewUri = _previewingUri.value
+            )
+        }
 
     private fun releaseQuietly(player: MediaPlayer?) {
         if (player != null) {

@@ -348,10 +348,57 @@ class TriggerPlannerTest {
         assertEquals(5, highLive.preReminderLeadMinutes)
         assertEquals(expectedHighTriggerMs, highLive.triggerEpochMs)
 
-        // Very High has a 60m priority live countdown enabled by default, which stays wider than 5m.
         val vhLive = planned.first {
             it.instanceKey == "vh_alarm_2026-12-29" && it.kind == TriggerKind.LIVE_COUNTDOWN_START
         }
         assertEquals(60, vhLive.preReminderLeadMinutes)
+    }
+
+    @Test
+    fun `event scheduled 10m ahead with 60 15 5 pre-reminders schedules only 5m and stale broadcasts are rejected`() {
+        val now = LocalDateTime.of(2027, 1, 2, 7, 50)
+        val nowMs = now.atZone(utc).toInstant().toEpochMilli()
+        val tpl = AlarmTemplate(
+            id = "t_soon",
+            name = "Critical",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(
+                    id = "vh_soon",
+                    templateId = "t_soon",
+                    title = "Flight Gate",
+                    hour = 8,
+                    minute = 0,
+                    priorityTier = PriorityTier.VERY_HIGH,
+                    useGlobalTierDefaults = true
+                )
+            )
+        )
+        val resolved = ScheduleResolver.resolveForDate(LocalDate.of(2027, 1, 2), listOf(tpl), emptyList(), utc)
+        val planned = TriggerPlanner.plan(nowMs, utc, resolved, emptyList())
+        val preReminders = planned.filter { it.kind == TriggerKind.PRE_REMINDER && it.instanceKey == "vh_soon_2027-01-02" }
+        assertEquals(listOf(5), preReminders.map { it.preReminderLeadMinutes })
+
+        assertTrue(dev.calarm.app.service.LiveIslandFormatter.isStalePreTrigger(nowMs - 1_000L, nowMs))
+        assertTrue(dev.calarm.app.service.LiveIslandFormatter.isStalePreTrigger(nowMs + 4_000L, nowMs))
+        assertFalse(dev.calarm.app.service.LiveIslandFormatter.isStalePreTrigger(nowMs + 60_000L, nowMs))
+    }
+
+    @Test
+    fun `live island selection prefers active priority live countdown over earlier non-priority alarm`() {
+        val now = LocalDateTime.of(2027, 1, 2, 7, 15)
+        val nowMs = now.atZone(utc).toInstant().toEpochMilli()
+        val tpl = AlarmTemplate(
+            id = "t_mix",
+            name = "Mixed",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "low_earlier", templateId = "t_mix", title = "Drink Water", hour = 7, minute = 30, priorityTier = PriorityTier.LOW),
+                TemplateItem(id = "vh_active", templateId = "t_mix", title = "Take Meds", hour = 8, minute = 0, priorityTier = PriorityTier.VERY_HIGH)
+            )
+        )
+        val upcoming = ScheduleResolver.resolveUpcoming(now, listOf(tpl), emptyList(), daysAhead = 1, zoneId = utc)
+        val selected = dev.calarm.app.service.LiveIslandFormatter.selectUpcomingCandidateForLiveIsland(upcoming, nowMs)
+        assertEquals("vh_active", selected?.item?.id)
     }
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="calarm_de_boot_snapshot.xml" />
+        <exclude domain="sharedpref" path="calarm_de_audio_state.xml" />
+        <exclude domain="file" path="alarm_sounds" />
+        <exclude domain="file" path="alarm_sounds/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="calarm_de_boot_snapshot.xml" />
+        <exclude domain="sharedpref" path="calarm_de_audio_state.xml" />
+        <exclude domain="file" path="alarm_sounds" />
+        <exclude domain="file" path="alarm_sounds/" />
+    </device-transfer>
+</data-extraction-rules>
