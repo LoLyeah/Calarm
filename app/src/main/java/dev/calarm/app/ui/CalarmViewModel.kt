@@ -48,6 +48,7 @@ import dev.calarm.app.service.NotificationHelper
 import dev.calarm.app.service.ReliabilityDiagnosticsEngine
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -58,7 +59,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -98,21 +102,18 @@ data class CalarmUiState(
             0xFF6B8AFF
         }
 
-    fun formatTime(dt: LocalDateTime): String {
-        val pattern = if (preferences.use24HourClock) "HH:mm" else "h:mm a"
-        return dt.format(DateTimeFormatter.ofPattern(pattern))
-    }
+    fun formatTime(dt: LocalDateTime): String =
+        dt.format(if (preferences.use24HourClock) FMT_24H else FMT_12H)
 
     fun formatHourMinute(hour: Int, minute: Int): String {
-        val dt = LocalDateTime.of(2026, 1, 1, hour.coerceIn(0, 23), minute.coerceIn(0, 59))
-        return formatTime(dt)
+        val time = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+        return time.format(if (preferences.use24HourClock) FMT_24H else FMT_12H)
     }
 
     fun formatAlertTime(rawTime: String): String {
-        val parsed = runCatching { LocalTime.parse(rawTime, DateTimeFormatter.ofPattern("HH:mm")) }.getOrNull()
+        val parsed = runCatching { LocalTime.parse(rawTime, FMT_24H) }.getOrNull()
             ?: return rawTime
-        val pattern = if (preferences.use24HourClock) "HH:mm" else "h:mm a"
-        return parsed.format(DateTimeFormatter.ofPattern(pattern))
+        return parsed.format(if (preferences.use24HourClock) FMT_24H else FMT_12H)
     }
 
     fun formatCountdown(target: ResolvedAlarmInstance): String {
@@ -127,6 +128,11 @@ data class CalarmUiState(
             hours > 0 -> "in ${hours}h ${mins}m"
             else -> "in ${mins}m"
         }
+    }
+
+    companion object {
+        internal val FMT_24H: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        internal val FMT_12H: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
     }
 }
 
@@ -145,45 +151,108 @@ class CalarmViewModel @Inject constructor(
     private val selectedDate = MutableStateFlow(LocalDate.now())
     private val pendingImport = MutableStateFlow<ImportPreview?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
-    private val systemHealth = MutableStateFlow(diagnosticsEngine.evaluate())
+    private val systemHealth = MutableStateFlow(SystemHealthSnapshot())
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     private val _showUpdateDialog = MutableStateFlow(false)
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var healthRefreshJob: Job? = null
+    private var silentRescheduleJob: Job? = null
     private var hasAttemptedAutoCheck = false
 
     val activeAlertState: StateFlow<ActiveAlertState?> = AlarmRingingService.activeAlertState
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
+    init {
+        refreshSystemHealth()
+    }
+
     private val clockTicker = flow {
         while (true) {
-            emit(LocalDateTime.now())
-            delay(30_000L)
+            val now = LocalDateTime.now().withSecond(0).withNano(0)
+            emit(now)
+            val current = LocalTime.now()
+            val millisToNextMinute = ((60L - current.second) * 1_000L - current.nano / 1_000_000L + 50L)
+                .coerceIn(500L, 60_100L)
+            delay(millisToNextMinute)
         }
     }
 
-    private data class CoreInputs(
+    private val prioritySettingsFlow = prefsRepo.preferences
+        .map { it.prioritySettings }
+        .distinctUntilChanged()
+
+    private data class CoreResolvedState(
         val now: LocalDateTime,
         val templates: List<AlarmTemplate>,
         val overrides: List<InstanceOverride>,
-        val prefs: UserPreferences,
-        val safetyNets: List<SafetyNetState>
+        val todayTemplates: List<AlarmTemplate>,
+        val todayInstances: List<ResolvedAlarmInstance>,
+        val nextUpcoming: ResolvedAlarmInstance?,
+        val activeSafetyNets: List<SafetyNetState>
     )
 
-    private val coreInputs = combine(
+    private val coreResolved = combine(
         clockTicker,
         repository.templates,
         repository.overrides,
-        prefsRepo.preferences,
+        prioritySettingsFlow,
         repository.safetyNets
-    ) { now, templates, overrides, prefs, safetyNets ->
-        CoreInputs(now, templates, overrides, prefs, safetyNets)
-    }
+    ) { now, templates, overrides, prioritySettings, safetyNets ->
+        val today = now.toLocalDate()
+        val todayTemplates = ScheduleResolver.templatesActiveOn(today, templates)
+        val todayInstances = ScheduleResolver.resolveForDate(
+            date = today,
+            templates = templates,
+            overrides = overrides,
+            prioritySettings = prioritySettings,
+            includeDisabled = true
+        )
+        val nextUpcoming = ScheduleResolver.findNextUpcoming(
+            now = now,
+            templates = templates,
+            overrides = overrides,
+            prioritySettings = prioritySettings
+        )
+        val activeSafetyNets = safetyNets.filter { it.isActiveIncident }
+
+        CoreResolvedState(
+            now = now,
+            templates = templates,
+            overrides = overrides,
+            todayTemplates = todayTemplates,
+            todayInstances = todayInstances,
+            nextUpcoming = nextUpcoming,
+            activeSafetyNets = activeSafetyNets
+        )
+    }.flowOn(Dispatchers.Default)
+
+    private data class SelectedDateResolved(
+        val date: LocalDate,
+        val templates: List<AlarmTemplate>,
+        val instances: List<ResolvedAlarmInstance>
+    )
+
+    private val selectedDateResolved = combine(
+        selectedDate,
+        repository.templates,
+        repository.overrides,
+        prioritySettingsFlow
+    ) { date, templates, overrides, prioritySettings ->
+        val selTemplates = ScheduleResolver.templatesActiveOn(date, templates)
+        val selInstances = ScheduleResolver.resolveForDate(
+            date = date,
+            templates = templates,
+            overrides = overrides,
+            prioritySettings = prioritySettings,
+            includeDisabled = true
+        )
+        SelectedDateResolved(date, selTemplates, selInstances)
+    }.flowOn(Dispatchers.Default)
 
     private data class UiOverlayInputs(
         val month: YearMonth,
-        val date: LocalDate,
         val importPreview: ImportPreview?,
         val message: String?,
         val health: SystemHealthSnapshot
@@ -191,62 +260,35 @@ class CalarmViewModel @Inject constructor(
 
     private val uiOverlayInputs = combine(
         selectedMonth,
-        selectedDate,
         pendingImport,
         statusMessage,
         systemHealth
-    ) { month, date, importPreview, message, health ->
-        UiOverlayInputs(month, date, importPreview, message, health)
+    ) { month, importPreview, message, health ->
+        UiOverlayInputs(month, importPreview, message, health)
     }
 
     val uiState: StateFlow<CalarmUiState> = combine(
-        coreInputs,
+        coreResolved,
+        selectedDateResolved,
+        prefsRepo.preferences,
         uiOverlayInputs
-    ) { core, overlay ->
-        val today = core.now.toLocalDate()
-        val prioritySettings = core.prefs.prioritySettings
-        val todayTemplates = ScheduleResolver.templatesActiveOn(today, core.templates)
-        val todayInstances = ScheduleResolver.resolveForDate(
-            date = today,
-            templates = core.templates,
-            overrides = core.overrides,
-            prioritySettings = prioritySettings,
-            includeDisabled = true
-        )
-        val nextUpcoming = ScheduleResolver.findNextUpcoming(
-            now = core.now,
-            templates = core.templates,
-            overrides = core.overrides,
-            prioritySettings = prioritySettings
-        )
-
-        val selTemplates = ScheduleResolver.templatesActiveOn(overlay.date, core.templates)
-        val selInstances = ScheduleResolver.resolveForDate(
-            date = overlay.date,
-            templates = core.templates,
-            overrides = core.overrides,
-            prioritySettings = prioritySettings,
-            includeDisabled = true
-        )
-
-        val activeSafetyNets = core.safetyNets.filter { it.isActiveIncident }
-
+    ) { core, selected, prefs, overlay ->
         CalarmUiState(
             isLoaded = true,
             now = core.now,
             templates = core.templates,
             overrides = core.overrides,
-            todayTemplates = todayTemplates,
-            todayInstances = todayInstances,
-            nextUpcoming = nextUpcoming,
+            todayTemplates = core.todayTemplates,
+            todayInstances = core.todayInstances,
+            nextUpcoming = core.nextUpcoming,
             selectedCalendarMonth = overlay.month,
-            selectedCalendarDate = overlay.date,
-            selectedDateTemplates = selTemplates,
-            selectedDateInstances = selInstances,
-            preferences = core.prefs,
-            prioritySettings = prioritySettings,
+            selectedCalendarDate = selected.date,
+            selectedDateTemplates = selected.templates,
+            selectedDateInstances = selected.instances,
+            preferences = prefs,
+            prioritySettings = prefs.prioritySettings,
             systemHealth = overlay.health,
-            activeSafetyNets = activeSafetyNets,
+            activeSafetyNets = core.activeSafetyNets,
             pendingImport = overlay.importPreview,
             statusMessage = overlay.message
         )
@@ -259,9 +301,14 @@ class CalarmViewModel @Inject constructor(
         )
     )
 
-    fun refreshSystemHealth() {
-        notificationHelper.ensureChannels()
-        systemHealth.value = diagnosticsEngine.evaluate()
+    fun refreshSystemHealth(syncChannels: Boolean = true) {
+        healthRefreshJob?.cancel()
+        healthRefreshJob = viewModelScope.launch(Dispatchers.Default) {
+            if (syncChannels) {
+                notificationHelper.ensureChannels()
+            }
+            systemHealth.value = diagnosticsEngine.evaluate()
+        }
     }
 
     fun stopVibrationPreview() {
@@ -274,8 +321,16 @@ class CalarmViewModel @Inject constructor(
     }
 
     fun updateTierDefault(profile: TierDefaultProfile, silent: Boolean = false) = viewModelScope.launch {
-        repository.updateTierDefault(profile)
-        if (!silent) {
+        if (silent) {
+            prefsRepo.updateTierDefault(profile)
+            silentRescheduleJob?.cancel()
+            silentRescheduleJob = viewModelScope.launch(Dispatchers.IO) {
+                delay(350L)
+                repository.rescheduleAll()
+            }
+        } else {
+            silentRescheduleJob?.cancel()
+            repository.updateTierDefault(profile)
             showMessage("Saved ${profile.tier.displayName} defaults")
         }
     }
@@ -292,7 +347,9 @@ class CalarmViewModel @Inject constructor(
         overrides: ItemPriorityOverrides? = null,
         alertMode: AlertMode? = null,
         vibrationPattern: VibrationPattern? = null,
-        snoozeDurationMin: Int? = null
+        snoozeDurationMin: Int? = null,
+        ringtoneUri: String? = null,
+        ringtoneTitle: String? = null
     ) = viewModelScope.launch {
         val created = repository.createQuickSchedule(
             title = title,
@@ -306,7 +363,9 @@ class CalarmViewModel @Inject constructor(
             overrides = overrides,
             alertMode = alertMode,
             vibrationPattern = vibrationPattern,
-            snoozeDurationMin = snoozeDurationMin
+            snoozeDurationMin = snoozeDurationMin,
+            ringtoneUri = ringtoneUri,
+            ringtoneTitle = ringtoneTitle
         )
         showMessage("Scheduled \"${created.title}\" (${priorityTier.displayName})")
     }
@@ -349,8 +408,8 @@ class CalarmViewModel @Inject constructor(
 
     fun triggerTierTestAlert(tier: PriorityTier) {
         val current = uiState.value
-        val pattern = if (current.preferences.use24HourClock) "HH:mm" else "h:mm a"
-        val formattedTime = LocalTime.now().format(DateTimeFormatter.ofPattern(pattern))
+        val formatter = if (current.preferences.use24HourClock) CalarmUiState.FMT_24H else CalarmUiState.FMT_12H
+        val formattedTime = LocalTime.now().format(formatter)
         val payload = AlarmTriggerPayload.fromTierPreview(
             tier = tier,
             accentColorArgb = current.activeAccentColorArgb,

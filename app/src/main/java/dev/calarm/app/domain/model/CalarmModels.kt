@@ -397,6 +397,13 @@ data class VeryHighEscalationConfig(
     val ringCycleTimeoutMinutes: Int = 5
 )
 
+object AlarmSoundTokens {
+    const val SYSTEM_DEFAULT_URI = "calarm://system/default"
+    const val BUILTIN_CALARM_CLASSIC_URI = "calarm://builtin/classic"
+    const val BUILTIN_CALARM_CLASSIC_TITLE = "Calarm Classic"
+    const val SYSTEM_DEFAULT_TITLE = "System Default Alarm"
+}
+
 @Serializable
 data class TierDefaultProfile(
     val tier: PriorityTier,
@@ -409,6 +416,8 @@ data class TierDefaultProfile(
     },
     val vibrationPattern: VibrationPattern,
     val vibrationProfile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null,
     val crescendoEnabled: Boolean,
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,
@@ -487,6 +496,8 @@ data class ItemPriorityOverrides(
     val alertMode: AlertMode? = null,
     val vibrationPattern: VibrationPattern? = null,
     val vibrationProfile: VariableVibrationProfile? = null,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null,
     val crescendoEnabled: Boolean? = null,
     val snoozeDurationMin: Int? = null,
     val maxSnoozeCount: Int? = null,
@@ -506,6 +517,8 @@ data class EffectiveAlertPolicy(
     val alertMode: AlertMode,
     val vibrationPattern: VibrationPattern,
     val vibrationProfile: VariableVibrationProfile = VariableVibrationProfile.DEFAULT,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null,
     val crescendoEnabled: Boolean,
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,

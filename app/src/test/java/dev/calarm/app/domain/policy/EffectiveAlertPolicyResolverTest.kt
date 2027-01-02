@@ -1,5 +1,6 @@
 package dev.calarm.app.domain.policy
 
+import dev.calarm.app.domain.model.AlarmSoundTokens
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EntryType
@@ -12,6 +13,7 @@ import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VeryHighEscalationConfig
 import dev.calarm.app.domain.model.VibrationPattern
+import dev.calarm.app.service.AlarmTriggerPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -268,5 +270,72 @@ class EffectiveAlertPolicyResolverTest {
         assertEquals(EntryType.REMINDER, synced.entryType)
         assertEquals(0, synced.preNotifyMinutes)
         assertEquals(DismissChallenge.NONE, synced.dismissChallenge)
+    }
+
+    @Test
+    fun `alarm ringtone resolves from tier defaults with per-item override precedence`() {
+        val defaults = PrioritySettings()
+        val settings = defaults.copy(
+            high = defaults.high.copy(
+                ringtoneUri = "content://media/internal/audio/media/42",
+                ringtoneTitle = "Argon"
+            ),
+            veryHigh = defaults.veryHigh.copy(
+                ringtoneUri = AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI,
+                ringtoneTitle = AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_TITLE
+            )
+        )
+
+        val inheritedHigh = TemplateItem(
+            templateId = "t",
+            title = "Wake Up",
+            hour = 7,
+            minute = 0,
+            priorityTier = PriorityTier.HIGH,
+            useGlobalTierDefaults = true
+        )
+        val highPolicy = EffectiveAlertPolicyResolver.resolve(inheritedHigh, settings)
+        assertEquals("content://media/internal/audio/media/42", highPolicy.ringtoneUri)
+        assertEquals("Argon", highPolicy.ringtoneTitle)
+
+        // syncLegacyFields must not bake global tier ringtone onto the item
+        val syncedHigh = inheritedHigh.withSyncedLegacyFields(settings)
+        assertNull(syncedHigh.ringtoneUri)
+
+        // Per-item override replaces tier default (including explicit system default override)
+        val overriddenHigh = inheritedHigh.copy(
+            useGlobalTierDefaults = false,
+            ringtoneUri = AlarmSoundTokens.SYSTEM_DEFAULT_URI,
+            ringtoneTitle = AlarmSoundTokens.SYSTEM_DEFAULT_TITLE,
+            overrides = ItemPriorityOverrides(
+                ringtoneUri = AlarmSoundTokens.SYSTEM_DEFAULT_URI,
+                ringtoneTitle = AlarmSoundTokens.SYSTEM_DEFAULT_TITLE
+            )
+        )
+        val overriddenPolicy = EffectiveAlertPolicyResolver.resolve(overriddenHigh, settings)
+        assertEquals(AlarmSoundTokens.SYSTEM_DEFAULT_URI, overriddenPolicy.ringtoneUri)
+        assertEquals(AlarmSoundTokens.SYSTEM_DEFAULT_TITLE, overriddenPolicy.ringtoneTitle)
+
+        // Vibrate-only High item clears alarm ringtone
+        val vibrateOnlyHigh = inheritedHigh.copy(
+            useGlobalTierDefaults = false,
+            overrides = ItemPriorityOverrides(
+                alertMode = AlertMode.VIBRATE_ONLY,
+                ringtoneUri = "content://media/internal/audio/media/99",
+                ringtoneTitle = "Barium"
+            )
+        )
+        val vibOnlyPolicy = EffectiveAlertPolicyResolver.resolve(vibrateOnlyHigh, settings)
+        assertFalse(vibOnlyPolicy.playAlarmAudio)
+        assertNull(vibOnlyPolicy.ringtoneUri)
+
+        // Very High tier default and preview payload both propagate ringtoneUri
+        val vhPreview = AlarmTriggerPayload.fromTierPreview(
+            tier = PriorityTier.VERY_HIGH,
+            accentColorArgb = 0xFF6B8AFF,
+            prioritySettings = settings,
+            formattedTime = "08:00"
+        )
+        assertEquals(AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI, vhPreview.ringtoneUri)
     }
 }

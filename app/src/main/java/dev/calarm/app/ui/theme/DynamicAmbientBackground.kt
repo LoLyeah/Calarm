@@ -2,12 +2,6 @@ package dev.calarm.app.ui.theme
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,8 +10,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,7 +60,6 @@ fun DynamicAmbientBackground(
     intensity: Float = 1f
 ) {
     val isLight = LocalIsLightTheme.current
-    val reducedMotion = LocalReducedMotion.current
     val blurQuality = LocalBlurQuality.current
     val surfaceColor = MaterialTheme.colorScheme.background
     val surfaceVariant = MaterialTheme.colorScheme.surfaceContainerLow
@@ -79,25 +73,7 @@ fun DynamicAmbientBackground(
         label = "backdropAccent"
     )
 
-    val driftProgress = if (
-        reducedMotion ||
-        blurQuality == BlurQuality.SOLID_MATERIAL ||
-        backgroundStyle == BackgroundStyle.PURE_BLACK ||
-        backgroundStyle == BackgroundStyle.CUSTOM_WALLPAPER
-    ) {
-        0.5f
-    } else {
-        val transition = rememberInfiniteTransition(label = "ambientBloom")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ambientBloomDrift"
-        ).value
-    }
+    val ambientEnabled = blurQuality != BlurQuality.SOLID_MATERIAL
 
     when (backgroundStyle) {
         BackgroundStyle.PURE_BLACK -> {
@@ -109,88 +85,86 @@ fun DynamicAmbientBackground(
         }
 
         BackgroundStyle.PURE_WHITE -> {
+            val baseBrush = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFFFFFFF),
+                        Color(0xFFF3F6FB)
+                    )
+                )
+            }
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFFFFFFFF),
-                                Color(0xFFF3F6FB)
-                            )
-                        )
-                    )
+                    .background(baseBrush)
                     .ambientRefractionPools(
-                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        enabled = ambientEnabled,
                         primaryGlow = lerp(Color(0xFFDCE6FF), animatedAccent, 0.25f),
                         secondaryGlow = Color(0xFFE4F4EE),
-                        alphaScale = 0.24f,
-                        drift = driftProgress
+                        alphaScale = 0.24f
                     )
             )
         }
 
         BackgroundStyle.MATERIAL_DYNAMIC -> {
-            val topTint = lerp(surfaceColor, primaryColor, if (isLight) 0.08f else 0.12f)
+            val baseBrush = remember(surfaceColor, surfaceVariant, primaryColor, isLight) {
+                val topTint = lerp(surfaceColor, primaryColor, if (isLight) 0.08f else 0.12f)
+                Brush.verticalGradient(
+                    colors = listOf(topTint, surfaceColor, surfaceVariant)
+                )
+            }
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(topTint, surfaceColor, surfaceVariant)
-                        )
-                    )
+                    .background(baseBrush)
                     .ambientRefractionPools(
-                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        enabled = ambientEnabled,
                         primaryGlow = primaryColor,
                         secondaryGlow = tertiaryColor,
-                        alphaScale = (if (isLight) 0.15f else 0.20f) * intensity.coerceAtMost(1.25f),
-                        drift = driftProgress
+                        alphaScale = (if (isLight) 0.15f else 0.20f) * intensity.coerceAtMost(1.25f)
                     )
             )
         }
 
         BackgroundStyle.GRADIENT -> {
+            val baseBrush = remember(gradientPreset) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(gradientPreset.startArgb),
+                        Color(gradientPreset.midArgb),
+                        Color(gradientPreset.endArgb)
+                    )
+                )
+            }
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(gradientPreset.startArgb),
-                                Color(gradientPreset.midArgb),
-                                Color(gradientPreset.endArgb)
-                            )
-                        )
-                    )
+                    .background(baseBrush)
                     .ambientRefractionPools(
-                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        enabled = ambientEnabled,
                         primaryGlow = animatedAccent,
                         secondaryGlow = secondaryColor,
-                        alphaScale = (if (isLight) 0.14f else 0.19f) * intensity.coerceAtMost(1.2f),
-                        drift = driftProgress
+                        alphaScale = (if (isLight) 0.14f else 0.19f) * intensity.coerceAtMost(1.2f)
                     )
             )
         }
 
         BackgroundStyle.TEMPLATE_TONAL -> {
-            val base = if (isLight) Color(0xFFF5F7FB) else Color(0xFF0C1018)
-            val top = lerp(base, animatedAccent, (if (isLight) 0.16f else 0.24f) * intensity.coerceAtMost(1.2f))
-            val mid = lerp(base, animatedAccent, (if (isLight) 0.06f else 0.10f) * intensity.coerceAtMost(1.2f))
+            val baseBrush = remember(isLight, animatedAccent, intensity) {
+                val base = if (isLight) Color(0xFFF5F7FB) else Color(0xFF0C1018)
+                val top = lerp(base, animatedAccent, (if (isLight) 0.16f else 0.24f) * intensity.coerceAtMost(1.2f))
+                val mid = lerp(base, animatedAccent, (if (isLight) 0.06f else 0.10f) * intensity.coerceAtMost(1.2f))
+                Brush.verticalGradient(colors = listOf(top, mid, base))
+            }
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(top, mid, base)
-                        )
-                    )
+                    .background(baseBrush)
                     .ambientRefractionPools(
-                        enabled = blurQuality != BlurQuality.SOLID_MATERIAL,
+                        enabled = ambientEnabled,
                         primaryGlow = animatedAccent,
                         secondaryGlow = secondaryColor,
-                        alphaScale = (if (isLight) 0.18f else 0.24f) * intensity.coerceAtMost(1.25f),
-                        drift = driftProgress
+                        alphaScale = (if (isLight) 0.18f else 0.24f) * intensity.coerceAtMost(1.25f)
                     )
             )
         }
@@ -210,7 +184,7 @@ fun DynamicAmbientBackground(
                             } else {
                                 val modTime = file.lastModified()
                                 WallpaperBitmapCache.get(file.absolutePath, modTime)
-                                    ?: BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.also {
+                                    ?: decodeSampledBitmap(file.absolutePath, maxDimension = 1920)?.asImageBitmap()?.also {
                                         WallpaperBitmapCache.put(file.absolutePath, modTime, it)
                                     }
                             }
@@ -239,17 +213,18 @@ fun DynamicAmbientBackground(
                             .background(scrimBase.copy(alpha = effectiveScrim))
                     )
                 } else {
+                    val fallbackBrush = remember(surfaceColor, primaryColor) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                lerp(surfaceColor, primaryColor, 0.10f),
+                                surfaceColor
+                            )
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        lerp(surfaceColor, primaryColor, 0.10f),
-                                        surfaceColor
-                                    )
-                                )
-                            )
+                            .background(fallbackBrush)
                     )
                 }
             }
@@ -257,50 +232,52 @@ fun DynamicAmbientBackground(
     }
 }
 
+private fun decodeSampledBitmap(path: String, maxDimension: Int): android.graphics.Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+    var sampleSize = 1
+    while (maxSide / sampleSize > maxDimension) {
+        sampleSize *= 2
+    }
+    return BitmapFactory.decodeFile(
+        path,
+        BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    )
+}
+
 private fun Modifier.ambientRefractionPools(
     enabled: Boolean,
     primaryGlow: Color,
     secondaryGlow: Color,
-    alphaScale: Float,
-    drift: Float
+    alphaScale: Float
 ): Modifier {
     if (!enabled || alphaScale <= 0f) return this
     val clampedAlpha = alphaScale.coerceIn(0.05f, 0.30f)
-    return drawBehind {
-        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+    return drawWithCache {
+        if (size.width <= 0f || size.height <= 0f) {
+            return@drawWithCache onDrawBehind { }
+        }
         val minDim = size.minDimension
-        val primaryCenter = Offset(
-            x = size.width * (0.18f + 0.10f * drift),
-            y = size.height * (0.12f + 0.06f * (1f - drift))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    primaryGlow.copy(alpha = clampedAlpha),
-                    Color.Transparent
-                ),
-                center = primaryCenter,
-                radius = minDim * 0.85f
-            ),
-            radius = minDim * 0.85f,
-            center = primaryCenter
+        val primaryCenter = Offset(x = size.width * 0.22f, y = size.height * 0.15f)
+        val primaryRadius = minDim * 0.85f
+        val primaryBrush = Brush.radialGradient(
+            colors = listOf(primaryGlow.copy(alpha = clampedAlpha), Color.Transparent),
+            center = primaryCenter,
+            radius = primaryRadius
         )
 
-        val secondaryCenter = Offset(
-            x = size.width * (0.86f - 0.09f * drift),
-            y = size.height * (0.78f - 0.07f * drift)
+        val secondaryCenter = Offset(x = size.width * 0.82f, y = size.height * 0.74f)
+        val secondaryRadius = minDim * 0.78f
+        val secondaryBrush = Brush.radialGradient(
+            colors = listOf(secondaryGlow.copy(alpha = clampedAlpha * 0.82f), Color.Transparent),
+            center = secondaryCenter,
+            radius = secondaryRadius
         )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    secondaryGlow.copy(alpha = clampedAlpha * 0.82f),
-                    Color.Transparent
-                ),
-                center = secondaryCenter,
-                radius = minDim * 0.78f
-            ),
-            radius = minDim * 0.78f,
-            center = secondaryCenter
-        )
+
+        onDrawBehind {
+            drawCircle(brush = primaryBrush, radius = primaryRadius, center = primaryCenter)
+            drawCircle(brush = secondaryBrush, radius = secondaryRadius, center = secondaryCenter)
+        }
     }
 }

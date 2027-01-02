@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -343,96 +344,100 @@ fun CalarmTheme(
         label = "accentColor"
     )
 
-    val colorScheme = when {
-        backgroundStyle == BackgroundStyle.MATERIAL_DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (isLight) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
-        }
+    val colorScheme = remember(backgroundStyle, isLight, animatedAccent, context) {
+        when {
+            backgroundStyle == BackgroundStyle.MATERIAL_DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (isLight) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
+            }
 
-        isLight -> {
-            val deepPrimary = lerp(animatedAccent, Color(0xFF1F389C), 0.32f)
-            val secondary = lerp(deepPrimary, Color(0xFF6750A4), 0.45f)
-            val tertiary = Color(0xFF0D7A5C)
-            lightColorScheme(
-                primary = deepPrimary,
-                onPrimary = deepPrimary.accessibleInkColor(),
-                primaryContainer = lerp(Color(0xFFEEF2FF), deepPrimary, 0.18f),
-                onPrimaryContainer = Color(0xFF0D1638),
-                secondary = secondary,
-                onSecondary = secondary.accessibleInkColor(),
-                secondaryContainer = Color(0xFFE9ECF6),
-                onSecondaryContainer = Color(0xFF181D2E),
-                tertiary = tertiary,
-                onTertiary = tertiary.accessibleInkColor(),
-                tertiaryContainer = Color(0xFFDCF5EC),
-                onTertiaryContainer = Color(0xFF053628),
-                background = Color(0xFFF5F7FB),
-                onBackground = Color(0xFF0E1422),
-                surface = Color(0xFFFFFFFF),
-                onSurface = Color(0xFF0E1422),
-                surfaceVariant = Color(0xFFE7ECF5),
-                onSurfaceVariant = Color(0xFF455068),
-                surfaceContainerLowest = Color(0xFFFFFFFF),
-                surfaceContainerLow = Color(0xFFEEF2F8),
-                surfaceContainer = Color(0xFFE7ECF5),
-                surfaceContainerHigh = Color(0xFFDFE6F2),
-                surfaceContainerHighest = Color(0xFFD6DFEE),
-                outline = Color(0xFF8C97B0),
-                outlineVariant = Color(0xFFD1D8E8),
-                error = Color(0xFFC01E3A),
-                onError = Color(0xFFF8FAFF),
-                errorContainer = Color(0xFFFDE8EC),
-                onErrorContainer = Color(0xFF540615)
-            )
-        }
+            isLight -> {
+                val deepPrimary = lerp(animatedAccent, Color(0xFF1F389C), 0.32f)
+                val secondary = lerp(deepPrimary, Color(0xFF6750A4), 0.45f)
+                val tertiary = Color(0xFF0D7A5C)
+                lightColorScheme(
+                    primary = deepPrimary,
+                    onPrimary = deepPrimary.accessibleInkColor(),
+                    primaryContainer = lerp(Color(0xFFEEF2FF), deepPrimary, 0.18f),
+                    onPrimaryContainer = Color(0xFF0D1638),
+                    secondary = secondary,
+                    onSecondary = secondary.accessibleInkColor(),
+                    secondaryContainer = Color(0xFFE9ECF6),
+                    onSecondaryContainer = Color(0xFF181D2E),
+                    tertiary = tertiary,
+                    onTertiary = tertiary.accessibleInkColor(),
+                    tertiaryContainer = Color(0xFFDCF5EC),
+                    onTertiaryContainer = Color(0xFF053628),
+                    background = Color(0xFFF5F7FB),
+                    onBackground = Color(0xFF0E1422),
+                    surface = Color(0xFFFFFFFF),
+                    onSurface = Color(0xFF0E1422),
+                    surfaceVariant = Color(0xFFE7ECF5),
+                    onSurfaceVariant = Color(0xFF455068),
+                    surfaceContainerLowest = Color(0xFFFFFFFF),
+                    surfaceContainerLow = Color(0xFFEEF2F8),
+                    surfaceContainer = Color(0xFFE7ECF5),
+                    surfaceContainerHigh = Color(0xFFDFE6F2),
+                    surfaceContainerHighest = Color(0xFFD6DFEE),
+                    outline = Color(0xFF8C97B0),
+                    outlineVariant = Color(0xFFD1D8E8),
+                    error = Color(0xFFC01E3A),
+                    onError = Color(0xFFF8FAFF),
+                    errorContainer = Color(0xFFFDE8EC),
+                    onErrorContainer = Color(0xFF540615)
+                )
+            }
 
-        else -> {
-            val secondaryAccent = lerp(animatedAccent, Color(0xFFA78BFA), 0.42f)
-            val tertiaryAccent = Color(0xFF4CD4A9)
-            val isAmoled = backgroundStyle == BackgroundStyle.PURE_BLACK
-            val baseBg = if (isAmoled) Color(0xFF000000) else Color(0xFF0D1119)
-            val surfLow = if (isAmoled) Color(0xFF0A0B0F) else Color(0xFF131823)
-            val surfMid = if (isAmoled) Color(0xFF12141B) else Color(0xFF1A202E)
-            val surfHigh = if (isAmoled) Color(0xFF1B1E28) else Color(0xFF232B3D)
+            else -> {
+                val secondaryAccent = lerp(animatedAccent, Color(0xFFA78BFA), 0.42f)
+                val tertiaryAccent = Color(0xFF4CD4A9)
+                val isAmoled = backgroundStyle == BackgroundStyle.PURE_BLACK
+                val baseBg = if (isAmoled) Color(0xFF000000) else Color(0xFF0D1119)
+                val surfLow = if (isAmoled) Color(0xFF0A0B0F) else Color(0xFF131823)
+                val surfMid = if (isAmoled) Color(0xFF12141B) else Color(0xFF1A202E)
+                val surfHigh = if (isAmoled) Color(0xFF1B1E28) else Color(0xFF232B3D)
 
-            darkColorScheme(
-                primary = animatedAccent,
-                onPrimary = animatedAccent.accessibleInkColor(),
-                primaryContainer = lerp(surfMid, animatedAccent, 0.30f),
-                onPrimaryContainer = Color(0xFFF3F6FF),
-                secondary = secondaryAccent,
-                onSecondary = secondaryAccent.accessibleInkColor(),
-                secondaryContainer = lerp(surfMid, secondaryAccent, 0.24f),
-                onSecondaryContainer = Color(0xFFECF0FF),
-                tertiary = tertiaryAccent,
-                onTertiary = tertiaryAccent.accessibleInkColor(),
-                tertiaryContainer = Color(0xFF102B23),
-                onTertiaryContainer = Color(0xFFC7F9E8),
-                background = baseBg,
-                onBackground = Color(0xFFF3F6FC),
-                surface = surfLow,
-                onSurface = Color(0xFFF3F6FC),
-                surfaceVariant = surfMid,
-                onSurfaceVariant = Color(0xFFA6B2C9),
-                surfaceContainerLowest = baseBg,
-                surfaceContainerLow = surfLow,
-                surfaceContainer = surfMid,
-                surfaceContainerHigh = surfHigh,
-                surfaceContainerHighest = lerp(surfHigh, Color.White, 0.06f),
-                outline = Color(0xFF4A556E),
-                outlineVariant = Color(0xFF293142),
-                error = Color(0xFFFF6E7A),
-                onError = Color(0xFF290006),
-                errorContainer = Color(0xFF331218),
-                onErrorContainer = Color(0xFFFFDCE0)
-            )
+                darkColorScheme(
+                    primary = animatedAccent,
+                    onPrimary = animatedAccent.accessibleInkColor(),
+                    primaryContainer = lerp(surfMid, animatedAccent, 0.30f),
+                    onPrimaryContainer = Color(0xFFF3F6FF),
+                    secondary = secondaryAccent,
+                    onSecondary = secondaryAccent.accessibleInkColor(),
+                    secondaryContainer = lerp(surfMid, secondaryAccent, 0.24f),
+                    onSecondaryContainer = Color(0xFFECF0FF),
+                    tertiary = tertiaryAccent,
+                    onTertiary = tertiaryAccent.accessibleInkColor(),
+                    tertiaryContainer = Color(0xFF102B23),
+                    onTertiaryContainer = Color(0xFFC7F9E8),
+                    background = baseBg,
+                    onBackground = Color(0xFFF3F6FC),
+                    surface = surfLow,
+                    onSurface = Color(0xFFF3F6FC),
+                    surfaceVariant = surfMid,
+                    onSurfaceVariant = Color(0xFFA6B2C9),
+                    surfaceContainerLowest = baseBg,
+                    surfaceContainerLow = surfLow,
+                    surfaceContainer = surfMid,
+                    surfaceContainerHigh = surfHigh,
+                    surfaceContainerHighest = lerp(surfHigh, Color.White, 0.06f),
+                    outline = Color(0xFF4A556E),
+                    outlineVariant = Color(0xFF293142),
+                    error = Color(0xFFFF6E7A),
+                    onError = Color(0xFF290006),
+                    errorContainer = Color(0xFF331218),
+                    onErrorContainer = Color(0xFFFFDCE0)
+                )
+            }
         }
     }
 
-    val semanticColors = resolveCalarmSemanticColors(
-        isLight = isLight,
-        backgroundStyle = backgroundStyle,
-        surfaceContainer = colorScheme.surfaceContainer
-    )
+    val semanticColors = remember(isLight, backgroundStyle, colorScheme.surfaceContainer) {
+        resolveCalarmSemanticColors(
+            isLight = isLight,
+            backgroundStyle = backgroundStyle,
+            surfaceContainer = colorScheme.surfaceContainer
+        )
+    }
 
     CompositionLocalProvider(
         LocalHazeState provides hazeState,

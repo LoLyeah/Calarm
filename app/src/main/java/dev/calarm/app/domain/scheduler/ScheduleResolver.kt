@@ -121,6 +121,7 @@ object ScheduleResolver {
     ): List<ResolvedAlarmInstance> {
         val nowEpochMs = now.atZone(zoneId).toInstant().toEpochMilli()
         val startDate = now.toLocalDate().minusDays(1)
+        val overridesByDate = overrides.groupBy { it.targetDate }
         val results = mutableListOf<ResolvedAlarmInstance>()
 
         for (offset in 0..daysAhead) {
@@ -128,7 +129,7 @@ object ScheduleResolver {
             val resolved = resolveForDate(
                 date = date,
                 templates = templates,
-                overrides = overrides,
+                overrides = overridesByDate[date].orEmpty(),
                 zoneId = zoneId,
                 prioritySettings = prioritySettings,
                 includeDisabled = false
@@ -147,8 +148,50 @@ object ScheduleResolver {
         daysAhead: Int = 30,
         zoneId: ZoneId = ZoneId.systemDefault(),
         prioritySettings: PrioritySettings = PrioritySettings()
-    ): ResolvedAlarmInstance? =
-        resolveUpcoming(now, templates, overrides, daysAhead, zoneId, prioritySettings).firstOrNull()
+    ): ResolvedAlarmInstance? {
+        val nowEpochMs = now.atZone(zoneId).toInstant().toEpochMilli()
+        val startDate = now.toLocalDate().minusDays(1)
+        val overridesByDate = overrides.groupBy { it.targetDate }
+        val specialOverrides = overrides.filter { it.adjustedTriggerEpochMs != null || it.delayMinutes < 0 }
+        var earliest: ResolvedAlarmInstance? = null
+
+        for (offset in 0..daysAhead) {
+            val date = startDate.plusDays(offset.toLong())
+            val currentBest = earliest
+            if (currentBest != null) {
+                val dayStartEpochMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                if (dayStartEpochMs >= currentBest.effectiveEpochMs) {
+                    val futureSpecialCanBeat = specialOverrides.any { ov ->
+                        if (ov.targetDate < date) return@any false
+                        val earliestPossibleMs = ov.adjustedTriggerEpochMs
+                            ?: ov.targetDate.atStartOfDay(zoneId)
+                                .plusMinutes(ov.delayMinutes.toLong())
+                                .toInstant()
+                                .toEpochMilli()
+                        earliestPossibleMs < currentBest.effectiveEpochMs
+                    }
+                    if (!futureSpecialCanBeat) break
+                }
+            }
+
+            val resolved = resolveForDate(
+                date = date,
+                templates = templates,
+                overrides = overridesByDate[date].orEmpty(),
+                zoneId = zoneId,
+                prioritySettings = prioritySettings,
+                includeDisabled = false
+            )
+            for (inst in resolved) {
+                if (inst.item.isEnabled && !inst.isSkipped && !inst.isCompleted && inst.effectiveEpochMs > nowEpochMs) {
+                    if (earliest == null || inst.effectiveEpochMs < earliest.effectiveEpochMs) {
+                        earliest = inst
+                    }
+                }
+            }
+        }
+        return earliest
+    }
 
     fun buildDelayOverrides(
         targetInstance: ResolvedAlarmInstance,

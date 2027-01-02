@@ -99,6 +99,7 @@ import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.policy.EffectiveAlertPolicyResolver
+import dev.calarm.app.ui.components.AlarmSoundSelectorRow
 import dev.calarm.app.ui.components.CompactTimeSelector
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.ExpressiveTemplateBadge
@@ -1158,6 +1159,24 @@ private fun TemplateItemEditorSheet(
     var alertMode by remember(item) { mutableStateOf(initialPolicy.alertMode) }
     var vibrationPattern by remember(item) { mutableStateOf(initialPolicy.vibrationPattern) }
     var vibrationProfile by remember(item) { mutableStateOf(initialPolicy.vibrationProfile) }
+    var ringtoneUri by remember(item) {
+        mutableStateOf(
+            if (item.useGlobalTierDefaults) {
+                item.ringtoneUri?.takeIf { it.isNotBlank() }
+            } else {
+                (item.overrides?.ringtoneUri ?: item.ringtoneUri)?.takeIf { it.isNotBlank() }
+            }
+        )
+    }
+    var ringtoneTitle by remember(item) {
+        mutableStateOf(
+            if (ringtoneUri.isNullOrBlank()) {
+                null
+            } else {
+                (item.overrides?.ringtoneTitle ?: item.ringtoneTitle)?.takeIf { it.isNotBlank() }
+            }
+        )
+    }
     var crescendo by remember(item) { mutableStateOf(initialPolicy.crescendoEnabled) }
     var snoozeMin by remember(item) { mutableIntStateOf(initialPolicy.snoozeDurationMin) }
     var dismissChallenge by remember(item) { mutableStateOf(initialPolicy.highDismissChallenge) }
@@ -1344,6 +1363,25 @@ private fun TemplateItemEditorSheet(
                     }
                 }
 
+                if (priorityTier == PriorityTier.VERY_HIGH || (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY)) {
+                    item(key = "alarm_sound") {
+                        AlarmSoundSelectorRow(
+                            title = "Alarm sound",
+                            selectedUri = ringtoneUri,
+                            selectedTitle = ringtoneTitle,
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent,
+                            allowUseTierDefault = true,
+                            tierDefaultUri = activeProfile.ringtoneUri,
+                            tierDefaultTitle = activeProfile.ringtoneTitle,
+                            onSelectSound = { uri, label ->
+                                ringtoneUri = uri
+                                ringtoneTitle = label
+                            }
+                        )
+                    }
+                }
+
                 if (priorityTier != PriorityTier.HIGH || alertMode != AlertMode.SOUND_ONLY) {
                     item(key = "vibration_pattern") {
                         key(priorityTier) {
@@ -1526,6 +1564,14 @@ private fun TemplateItemEditorSheet(
                         } else {
                             null
                         }
+                        val playsAudio = priorityTier == PriorityTier.VERY_HIGH ||
+                            (priorityTier == PriorityTier.HIGH && alertMode != AlertMode.VIBRATE_ONLY)
+                        val customRingtoneUri = if (playsAudio) ringtoneUri?.takeIf { it.isNotBlank() } else null
+                        val customRingtoneTitle = if (customRingtoneUri != null) {
+                            ringtoneTitle?.takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
                         val customCresc = if (priorityTier == PriorityTier.HIGH && crescendo != activeProfile.crescendoEnabled) {
                             crescendo
                         } else {
@@ -1564,6 +1610,7 @@ private fun TemplateItemEditorSheet(
                             customMode != null ||
                             customVib != null ||
                             customVibProfile != null ||
+                            customRingtoneUri != null ||
                             customCresc != null ||
                             customSnooze != null ||
                             preservedMaxSnooze != null ||
@@ -1576,6 +1623,8 @@ private fun TemplateItemEditorSheet(
                                 alertMode = customMode,
                                 vibrationPattern = customVib,
                                 vibrationProfile = customVibProfile,
+                                ringtoneUri = customRingtoneUri,
+                                ringtoneTitle = customRingtoneTitle,
                                 crescendoEnabled = customCresc,
                                 snoozeDurationMin = customSnooze,
                                 maxSnoozeCount = preservedMaxSnooze,
@@ -1592,6 +1641,8 @@ private fun TemplateItemEditorSheet(
                                 note = note.trim(),
                                 hour = hour,
                                 minute = minute,
+                                ringtoneUri = customRingtoneUri,
+                                ringtoneTitle = customRingtoneTitle,
                                 priorityTier = priorityTier,
                                 useGlobalTierDefaults = !anyOverride,
                                 overrides = overrides

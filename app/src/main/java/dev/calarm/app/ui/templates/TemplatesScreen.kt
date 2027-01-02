@@ -85,7 +85,6 @@ import dev.calarm.app.ui.theme.LocalReducedMotion
 import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.calarm.app.ui.theme.calarmFastSpatialSpec
-import dev.chrisbanes.haze.glass.hazeGlassContainer
 
 @Composable
 fun TemplatesScreen(
@@ -367,9 +366,7 @@ private fun ConnectedTransferActionBar(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .hazeGlassContainer(mergeDistance = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
         ) {
             LiquidGlassSurface(
@@ -378,7 +375,7 @@ private fun ConnectedTransferActionBar(
                     .heightIn(min = 48.dp)
                     .clickable(onClick = onOpenImport),
                 shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 10.dp, bottomEnd = 10.dp),
-                role = GlassSurfaceRole.CHROME,
+                role = GlassSurfaceRole.CARD,
                 clearGlass = true
             ) {
                 Row(
@@ -411,7 +408,7 @@ private fun ConnectedTransferActionBar(
                     .heightIn(min = 48.dp)
                     .clickable(enabled = canExportAll, onClick = onExportAll),
                 shape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 24.dp, bottomEnd = 24.dp),
-                role = GlassSurfaceRole.CHROME,
+                role = GlassSurfaceRole.CARD,
                 clearGlass = true
             ) {
                 Row(
@@ -445,7 +442,7 @@ private fun ConnectedTransferActionBar(
                 .heightIn(min = 48.dp)
                 .clickable(onClick = onOpenAiPrompt),
             shape = RoundedCornerShape(22.dp),
-            role = GlassSurfaceRole.CHROME,
+            role = GlassSurfaceRole.CARD,
             clearGlass = true
         ) {
             Row(
@@ -546,14 +543,16 @@ private fun TemplateGlassCard(
         label = "templateCardScale"
     )
 
-    val priorityComposition = PriorityTier.entries
-        .sortedByDescending { it.rank }
-        .mapNotNull { tier ->
-            val count = template.items.count { it.priorityTier == tier }
-            if (count > 0) "$count ${tier.displayName}" else null
-        }
-        .joinToString(" · ")
-        .ifBlank { "No items yet" }
+    val priorityComposition = remember(template.items) {
+        PriorityTier.entries
+            .sortedByDescending { it.rank }
+            .mapNotNull { tier ->
+                val count = template.items.count { it.priorityTier == tier }
+                if (count > 0) "$count ${tier.displayName}" else null
+            }
+            .joinToString(" · ")
+            .ifBlank { "No items yet" }
+    }
 
     LiquidGlassSurface(
         modifier = Modifier

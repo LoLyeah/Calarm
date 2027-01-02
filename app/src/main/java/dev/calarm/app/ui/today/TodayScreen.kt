@@ -67,7 +67,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -130,6 +129,9 @@ import dev.calarm.app.ui.theme.calarmFastSpatialSpec
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+private val TODAY_DAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE")
+private val TODAY_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
 
 internal enum class TodayPaneMode {
     SINGLE_COLUMN,
@@ -203,10 +205,10 @@ fun TodayScreen(
     val secondaryListState = rememberLazyListState()
 
     val dayTitle = remember(state.now.toLocalDate()) {
-        state.now.toLocalDate().format(DateTimeFormatter.ofPattern("EEEE"))
+        state.now.toLocalDate().format(TODAY_DAY_FMT)
     }
     val datePill = remember(state.now.toLocalDate()) {
-        state.now.toLocalDate().format(DateTimeFormatter.ofPattern("MMM d"))
+        state.now.toLocalDate().format(TODAY_DATE_FMT)
     }
 
     val upcomingToday = remember(state.todayInstances, state.now) {
@@ -520,7 +522,7 @@ private fun LazyListScope.todayHeaderAndPrimaryItems(
             ) {
                 LiquidGlassSurface(
                     shape = RoundedCornerShape(50),
-                    role = GlassSurfaceRole.CHROME,
+                    role = GlassSurfaceRole.HERO,
                     clearGlass = true
                 ) {
                     Text(
@@ -1130,7 +1132,6 @@ private fun HeroUpcomingCard(
     onToggleEnabled: (Boolean) -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
-    val reducedMotion = LocalReducedMotion.current
     val tier = instance.effectivePolicy.tier
     val tierColors = semanticColors.forTier(tier)
     val accent = Color(instance.template.accentColorArgb)
@@ -1259,26 +1260,15 @@ private fun HeroUpcomingCard(
                     AlertModeStatusTag(instance = instance)
                 }
 
-                if (reducedMotion || tier == PriorityTier.LOW || tier == PriorityTier.MEDIUM) {
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0.04f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(50)),
-                        color = tierColors.accent,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                    )
-                } else {
-                    LinearWavyProgressIndicator(
-                        progress = { progress.coerceIn(0.05f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp),
-                        color = tierColors.accent,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                    )
-                }
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0.04f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) 7.dp else 6.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = tierColors.accent,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                )
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -1727,21 +1717,21 @@ private fun ActionPillButton(
 @Composable
 private fun TodaySkeletonCard(isHero: Boolean) {
     val reducedMotion = LocalReducedMotion.current
-    val pulseAlpha = if (reducedMotion) {
-        0.09f
+    val pulseAlphaState = if (reducedMotion) {
+        null
     } else {
         val transition = rememberInfiniteTransition(label = "todaySkeletonPulse")
         transition.animateFloat(
-            initialValue = 0.06f,
-            targetValue = 0.15f,
+            initialValue = 0.45f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "todaySkeletonAlpha"
-        ).value
+        )
     }
-    val barColor = MaterialTheme.colorScheme.onSurface.copy(alpha = pulseAlpha)
+    val barColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(if (isHero) 30.dp else 26.dp),
@@ -1750,6 +1740,7 @@ private fun TodaySkeletonCard(isHero: Boolean) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = pulseAlphaState?.value ?: 0.7f }
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

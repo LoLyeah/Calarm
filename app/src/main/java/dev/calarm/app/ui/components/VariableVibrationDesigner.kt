@@ -574,7 +574,9 @@ fun VariableVibrationDesigner(
                 accentColor = adaptedAccent,
                 playheadColor = accentColor,
                 idleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
-                playheadFraction = if (isPreviewPlaying && !reducedMotion) playheadProgress.value else null,
+                playheadFractionProvider = {
+                    if (isPreviewPlaying && !reducedMotion) playheadProgress.value else null
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -1237,16 +1239,18 @@ private fun TapRhythmStudioPane(
             modifier = Modifier.size(124.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (!reducedMotion && rippleTrigger > 0 && rippleProgress.value < 0.99f) {
+            if (!reducedMotion && rippleTrigger > 0) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val p = rippleProgress.value.coerceIn(0f, 1f)
-                    val radius = size.minDimension * (0.34f + 0.16f * p)
-                    drawCircle(
-                        color = accentColor.copy(alpha = (1f - p) * 0.52f),
-                        radius = radius,
-                        center = center,
-                        style = Stroke(width = 3.dp.toPx() * (1f - p * 0.5f))
-                    )
+                    if (p < 0.99f) {
+                        val radius = size.minDimension * (0.34f + 0.16f * p)
+                        drawCircle(
+                            color = accentColor.copy(alpha = (1f - p) * 0.52f),
+                            radius = radius,
+                            center = center,
+                            style = Stroke(width = 3.dp.toPx() * (1f - p * 0.5f))
+                        )
+                    }
                 }
             }
 
@@ -1397,7 +1401,7 @@ private fun VibrationWaveformBar(
     accentColor: Color,
     playheadColor: Color,
     idleColor: Color,
-    playheadFraction: Float?,
+    playheadFractionProvider: () -> Float?,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
@@ -1412,7 +1416,7 @@ private fun VibrationWaveformBar(
             cornerRadius = CornerRadius(baselineHeight / 2f, baselineHeight / 2f)
         )
 
-        val playheadX = playheadFraction?.let { it.coerceIn(0f, 1f) * size.width }
+        val playheadX = playheadFractionProvider()?.let { it.coerceIn(0f, 1f) * size.width }
 
         if (plannedEffect is PlannedHapticEffect.BasicEnvelopePlan && plannedEffect.controlPoints.isNotEmpty()) {
             val pts = plannedEffect.controlPoints

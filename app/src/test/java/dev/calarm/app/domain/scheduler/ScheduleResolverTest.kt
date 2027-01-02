@@ -309,4 +309,52 @@ class ScheduleResolverTest {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun `findNextUpcoming matches resolveUpcoming across midnight-crossing delays and pulled-forward overrides`() {
+        val today = LocalDate.of(2026, 12, 29)
+        val tomorrow = today.plusDays(1)
+        val dayAfter = today.plusDays(2)
+
+        val tpl = AlarmTemplate(
+            id = "tpl",
+            name = "Daily",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(id = "early", templateId = "tpl", title = "Early", hour = 0, minute = 15),
+                TemplateItem(id = "late", templateId = "tpl", title = "Late", hour = 23, minute = 30)
+            )
+        )
+
+        // Delay today's 23:30 by +60m -> tomorrow 00:30, so tomorrow's 00:15 must win!
+        val midnightDelay = InstanceOverride(
+            id = "late_$today",
+            templateItemId = "late",
+            targetDate = today,
+            overrideType = OverrideType.DELAYED,
+            delayMinutes = 60,
+            adjustedTriggerEpochMs = LocalDateTime.of(tomorrow, java.time.LocalTime.of(0, 30))
+                .atZone(zone).toInstant().toEpochMilli()
+        )
+        val now = LocalDateTime.of(today, java.time.LocalTime.of(23, 0))
+        val expectedMidnight = ScheduleResolver.resolveUpcoming(now, listOf(tpl), listOf(midnightDelay), 7, zone).firstOrNull()
+        val actualMidnight = ScheduleResolver.findNextUpcoming(now, listOf(tpl), listOf(midnightDelay), 7, zone)
+        assertEquals(expectedMidnight?.instanceKey, actualMidnight?.instanceKey)
+        assertEquals("early_$tomorrow", actualMidnight?.instanceKey)
+
+        // Override on dayAfter pulled forward to today 23:45 must still win over tomorrow 00:15!
+        val pulledForward = InstanceOverride(
+            id = "early_$dayAfter",
+            templateItemId = "early",
+            targetDate = dayAfter,
+            overrideType = OverrideType.DELAYED,
+            delayMinutes = 0,
+            adjustedTriggerEpochMs = LocalDateTime.of(today, java.time.LocalTime.of(23, 45))
+                .atZone(zone).toInstant().toEpochMilli()
+        )
+        val expectedPulled = ScheduleResolver.resolveUpcoming(now, listOf(tpl), listOf(midnightDelay, pulledForward), 7, zone).firstOrNull()
+        val actualPulled = ScheduleResolver.findNextUpcoming(now, listOf(tpl), listOf(midnightDelay, pulledForward), 7, zone)
+        assertEquals(expectedPulled?.instanceKey, actualPulled?.instanceKey)
+        assertEquals("early_$dayAfter", actualPulled?.instanceKey)
+    }
 }

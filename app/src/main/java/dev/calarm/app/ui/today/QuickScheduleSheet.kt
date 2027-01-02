@@ -82,6 +82,7 @@ import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VeryHighDismissalMode
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.ui.CalarmUiState
+import dev.calarm.app.ui.components.AlarmSoundSelectorRow
 import dev.calarm.app.ui.components.CompactTimeSelector
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.InlinePermissionGuardrail
@@ -103,6 +104,9 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+
+private val QUICK_EEE_MMM_D_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d")
+private val QUICK_MMM_D_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
 
 private enum class QuickDestination {
     TODAY,
@@ -133,7 +137,9 @@ fun QuickScheduleSheet(
         overrides: ItemPriorityOverrides?,
         alertMode: AlertMode?,
         vibrationPattern: VibrationPattern?,
-        snoozeDurationMin: Int?
+        snoozeDurationMin: Int?,
+        ringtoneUri: String?,
+        ringtoneTitle: String?
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -193,6 +199,8 @@ fun QuickScheduleSheet(
     var customAlertMode by remember { mutableStateOf<AlertMode?>(null) }
     var customVibration by remember { mutableStateOf<VibrationPattern?>(null) }
     var customVibrationProfile by remember { mutableStateOf<VariableVibrationProfile?>(null) }
+    var customRingtoneUri by remember { mutableStateOf<String?>(null) }
+    var customRingtoneTitle by remember { mutableStateOf<String?>(null) }
     var customSnoozeMin by remember { mutableStateOf<Int?>(null) }
     var customVeryHighDismissal by remember { mutableStateOf<VeryHighDismissalMode?>(null) }
 
@@ -228,7 +236,7 @@ fun QuickScheduleSheet(
             val datePrefix = when (effectiveDate) {
                 today -> "Today"
                 today.plusDays(1) -> if (destination == QuickDestination.TODAY) "Tomorrow (passed today)" else "Tomorrow"
-                else -> effectiveDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+                else -> effectiveDate.format(QUICK_EEE_MMM_D_FMT)
             }
             val delta = when {
                 mins >= 1440 -> "in ${mins / 1440}d ${(mins % 1440) / 60}h"
@@ -427,6 +435,8 @@ fun QuickScheduleSheet(
                                 customAlertMode = null
                                 customVibration = null
                                 customVibrationProfile = null
+                                customRingtoneUri = null
+                                customRingtoneTitle = null
                                 customSnoozeMin = null
                                 customVeryHighDismissal = null
                             }
@@ -505,7 +515,7 @@ fun QuickScheduleSheet(
                                 QuickDestination.TODAY -> "Today"
                                 QuickDestination.TOMORROW -> "Tomorrow"
                                 QuickDestination.PICK_DATE -> if (destination == QuickDestination.PICK_DATE) {
-                                    pickedDate.format(DateTimeFormatter.ofPattern("MMM d"))
+                                    pickedDate.format(QUICK_MMM_D_FMT)
                                 } else {
                                     "Date"
                                 }
@@ -544,7 +554,7 @@ fun QuickScheduleSheet(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Change date (${pickedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))})",
+                                    text = "Change date (${pickedDate.format(QUICK_EEE_MMM_D_FMT)})",
                                     style = MaterialTheme.typography.labelMediumEmphasized,
                                     color = adaptedTierAccent
                                 )
@@ -691,6 +701,25 @@ fun QuickScheduleSheet(
                                 }
 
                                 val effectiveAlertMode = customAlertMode ?: activeProfile.alertMode
+                                if (selectedTier == PriorityTier.VERY_HIGH ||
+                                    (selectedTier == PriorityTier.HIGH && effectiveAlertMode != AlertMode.VIBRATE_ONLY)
+                                ) {
+                                    AlarmSoundSelectorRow(
+                                        title = "Alarm sound",
+                                        selectedUri = customRingtoneUri,
+                                        selectedTitle = customRingtoneTitle,
+                                        accentColor = tierColors.accent,
+                                        onAccentColor = tierColors.onAccent,
+                                        allowUseTierDefault = true,
+                                        tierDefaultUri = activeProfile.ringtoneUri,
+                                        tierDefaultTitle = activeProfile.ringtoneTitle,
+                                        onSelectSound = { uri, label ->
+                                            customRingtoneUri = uri
+                                            customRingtoneTitle = label
+                                        }
+                                    )
+                                }
+
                                 if (selectedTier != PriorityTier.HIGH || effectiveAlertMode != AlertMode.SOUND_ONLY) {
                                     val currentVib = customVibration ?: activeProfile.vibrationPattern
                                     val currentVibProfile = customVibrationProfile ?: activeProfile.vibrationProfile
@@ -797,11 +826,25 @@ fun QuickScheduleSheet(
                         val cleanCustomVibProfile = customVibrationProfile?.sanitized()?.takeIf {
                             it != activeProfile.vibrationProfile.sanitized()
                         }
+                        val effectiveMode = customAlertMode ?: activeProfile.alertMode
+                        val playsAudio = selectedTier == PriorityTier.VERY_HIGH ||
+                            (selectedTier == PriorityTier.HIGH && effectiveMode != AlertMode.VIBRATE_ONLY)
+                        val effectiveCustomRingtoneUri = if (playsAudio) {
+                            customRingtoneUri?.takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
+                        val effectiveCustomRingtoneTitle = if (effectiveCustomRingtoneUri != null) {
+                            customRingtoneTitle?.takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
                         val itemOverrides = if (
                             preOverride != null ||
                             customAlertMode != null ||
                             customVibration != null ||
                             cleanCustomVibProfile != null ||
+                            effectiveCustomRingtoneUri != null ||
                             customSnoozeMin != null ||
                             vhOverride != null
                         ) {
@@ -810,6 +853,8 @@ fun QuickScheduleSheet(
                                 alertMode = customAlertMode,
                                 vibrationPattern = customVibration,
                                 vibrationProfile = cleanCustomVibProfile,
+                                ringtoneUri = effectiveCustomRingtoneUri,
+                                ringtoneTitle = effectiveCustomRingtoneTitle,
                                 snoozeDurationMin = customSnoozeMin,
                                 veryHighConfig = vhOverride
                             )
@@ -829,7 +874,9 @@ fun QuickScheduleSheet(
                             itemOverrides,
                             customAlertMode,
                             customVibration,
-                            customSnoozeMin
+                            customSnoozeMin,
+                            effectiveCustomRingtoneUri,
+                            effectiveCustomRingtoneTitle
                         )
                         onDismiss()
                     },

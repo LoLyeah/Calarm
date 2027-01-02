@@ -180,7 +180,7 @@ object TemplateTransferMapper {
                         vibrationPrecisionMode = overrideVibProfile?.precisionMode?.name,
                         customVibrationTimings = overrideVibProfile?.customTimingsMs?.takeIf { it.isNotEmpty() },
                         customVibrationAmplitudes = overrideVibProfile?.customAmplitudes?.takeIf { it.isNotEmpty() },
-                        ringtoneTitle = item.ringtoneTitle,
+                        ringtoneTitle = overrides?.ringtoneTitle ?: item.ringtoneTitle,
                         crescendo = item.crescendoEnabled,
                         snoozeMinutes = item.snoozeDurationMin,
                         maxSnoozes = item.maxSnoozeCount,

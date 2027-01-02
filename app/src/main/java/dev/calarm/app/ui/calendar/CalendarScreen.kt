@@ -89,6 +89,10 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
+private val CAL_MONTH_YEAR_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
+private val CAL_SHORT_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
+private val CAL_FULL_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMMM d")
+
 @Composable
 fun CalendarScreen(
     state: CalarmUiState,
@@ -236,7 +240,7 @@ private fun CalendarMonthHeader(
             label = "calendarMonthTitle"
         ) { targetMonth ->
             Text(
-                text = targetMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                text = targetMonth.format(CAL_MONTH_YEAR_FMT),
                 style = MaterialTheme.typography.headlineLargeEmphasized,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -267,7 +271,7 @@ private fun CalendarMonthHeader(
                             onJumpToday()
                         },
                     shape = RoundedCornerShape(50),
-                    role = GlassSurfaceRole.CHROME,
+                    role = GlassSurfaceRole.HERO,
                     clearGlass = true
                 ) {
                     Text(
@@ -281,7 +285,7 @@ private fun CalendarMonthHeader(
 
             LiquidGlassSurface(
                 shape = RoundedCornerShape(50),
-                role = GlassSurfaceRole.CHROME,
+                role = GlassSurfaceRole.HERO,
                 clearGlass = true
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -335,10 +339,8 @@ private fun CalendarMonthGridCard(
     val adaptedPrimary = primary.adaptForTextOnSurface(isLight)
     val onPrimary = primary.accessibleInkColor()
     val selectedShape = MaterialShapes.Cookie7Sided.toShape()
-    val scaleSpec = calarmFastSpatialSpec<Float>()
     val slideSpec = calarmFastSpatialSpec<IntOffset>()
     val fadeSpec = calarmFastEffectsSpec<Float>()
-    val colorSpec = calarmFastEffectsSpec<Color>()
 
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -392,6 +394,35 @@ private fun CalendarMonthGridCard(
                     cells.chunked(7)
                 }
 
+                val monthDotColors = remember(targetMonth, state.templates, semanticColors) {
+                    val totalDays = targetMonth.lengthOfMonth()
+                    buildMap(totalDays) {
+                        for (d in 1..totalDays) {
+                            val date = targetMonth.atDay(d)
+                            val activeOnDay = ScheduleResolver.templatesActiveOn(date, state.templates)
+                            if (activeOnDay.isNotEmpty()) {
+                                val topTiers = activeOnDay
+                                    .asSequence()
+                                    .flatMap { it.items.asSequence() }
+                                    .filter { it.isEnabled }
+                                    .map { it.priorityTier }
+                                    .distinct()
+                                    .sortedByDescending { it.rank }
+                                    .take(3)
+                                    .toList()
+                                put(
+                                    date,
+                                    if (topTiers.isNotEmpty()) {
+                                        topTiers.map { tier -> semanticColors.forTier(tier).accent }
+                                    } else {
+                                        activeOnDay.take(3).map { tpl -> Color(tpl.accentColorArgb) }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 8.dp)) {
                     monthCells.forEach { week ->
                         Row(
@@ -402,40 +433,14 @@ private fun CalendarMonthGridCard(
                                 if (cellDate == null) {
                                     Spacer(Modifier.weight(1f))
                                 } else {
-                                    val activeOnDay = remember(cellDate, state.templates) {
-                                        ScheduleResolver.templatesActiveOn(cellDate, state.templates)
-                                    }
-                                    val dayDotColors = remember(activeOnDay, semanticColors) {
-                                        val topTiers = activeOnDay
-                                            .flatMap { it.items }
-                                            .filter { it.isEnabled }
-                                            .map { it.priorityTier }
-                                            .distinct()
-                                            .sortedByDescending { it.rank }
-                                            .take(3)
-                                        if (topTiers.isNotEmpty()) {
-                                            topTiers.map { tier -> semanticColors.forTier(tier).accent }
-                                        } else {
-                                            activeOnDay.take(3).map { tpl -> Color(tpl.accentColorArgb) }
-                                        }
-                                    }
-
+                                    val dayDotColors = monthDotColors[cellDate].orEmpty()
                                     val isSelected = cellDate == selectedDate
                                     val isToday = cellDate == today
-                                    val badgeScale by animateFloatAsState(
-                                        targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
-                                        animationSpec = scaleSpec,
-                                        label = "calendarDateScale"
-                                    )
-                                    val dateTextColor by animateColorAsState(
-                                        targetValue = when {
-                                            isSelected -> onPrimary
-                                            isToday -> adaptedPrimary
-                                            else -> MaterialTheme.colorScheme.onSurface
-                                        },
-                                        animationSpec = colorSpec,
-                                        label = "calendarDateTextColor"
-                                    )
+                                    val dateTextColor = when {
+                                        isSelected -> onPrimary
+                                        isToday -> adaptedPrimary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
 
                                     Column(
                                         modifier = Modifier
@@ -454,10 +459,6 @@ private fun CalendarMonthGridCard(
                                         Box(
                                             modifier = Modifier
                                                 .size(if (compactLandscape) 28.dp else 32.dp)
-                                                .graphicsLayer {
-                                                    scaleX = badgeScale
-                                                    scaleY = badgeScale
-                                                }
                                                 .then(
                                                     when {
                                                         isSelected -> Modifier
@@ -516,13 +517,13 @@ private fun LazyListScope.selectedDaySections(
     item(key = "selected_header") {
         val primary = MaterialTheme.colorScheme.primary
         val shortDate = remember(selectedDate) {
-            selectedDate.format(DateTimeFormatter.ofPattern("MMM d"))
+            selectedDate.format(CAL_SHORT_DATE_FMT)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
+                    text = selectedDate.format(CAL_FULL_DATE_FMT),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     color = MaterialTheme.colorScheme.onBackground
                 )

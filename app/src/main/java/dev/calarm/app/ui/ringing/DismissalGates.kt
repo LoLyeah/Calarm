@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -448,8 +448,8 @@ fun DragToUnlockGate(
         label = "dragThumbCorner"
     )
 
-    val chevronPhase = if (reducedMotion) {
-        0.5f
+    val chevronPhaseState = if (reducedMotion) {
+        null
     } else {
         val transition = rememberInfiniteTransition(label = "dragTrackChevrons")
         transition.animateFloat(
@@ -460,7 +460,7 @@ fun DragToUnlockGate(
                 repeatMode = RepeatMode.Restart
             ),
             label = "chevronSweep"
-        ).value
+        )
     }
 
     DisposableEffect(Unit) {
@@ -486,12 +486,11 @@ fun DragToUnlockGate(
         tintAlpha = 0.72f,
         accentRimColor = accentColor
     ) {
-        val dragFraction = (animOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
+                    val dragFraction = (animOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
                     val progressWidth = (animOffsetPx.value + thumbSizePx + padPx).coerceIn(0f, size.width)
                     if (dragFraction > 0.02f) {
                         drawRoundRect(
@@ -505,32 +504,35 @@ fun DragToUnlockGate(
                 .padding(padDp),
             contentAlignment = Alignment.CenterStart
         ) {
-            val chevronGroupAlpha = (1f - dragFraction * 1.4f).coerceIn(0f, 1f)
-            if (chevronGroupAlpha > 0.02f) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy((-8).dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (idx in 0..2) {
-                        val pulseAlpha = if (reducedMotion) {
-                            0.26f
-                        } else {
-                            val peakPos = idx * 0.28f + 0.18f
-                            val dist = abs(chevronPhase - peakPos)
-                            (0.55f - dist * 1.35f).coerceIn(0.14f, 0.55f)
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = pulseAlpha * chevronGroupAlpha),
-                            modifier = Modifier
-                                .size(22.dp)
-                                .graphicsLayer { scaleX = dragSign }
-                        )
-                    }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .graphicsLayer {
+                        val dragFraction = (animOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
+                        alpha = (1f - dragFraction * 1.4f).coerceIn(0f, 1f)
+                    },
+                horizontalArrangement = Arrangement.spacedBy((-8).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (idx in 0..2) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                scaleX = dragSign
+                                alpha = if (chevronPhaseState == null) {
+                                    0.26f
+                                } else {
+                                    val peakPos = idx * 0.28f + 0.18f
+                                    val dist = abs(chevronPhaseState.value - peakPos)
+                                    (0.55f - dist * 1.35f).coerceIn(0.14f, 0.55f)
+                                }
+                            }
+                    )
                 }
             }
 
@@ -648,8 +650,8 @@ fun QuickMathKeypadGate(
     val answer = operandA + operandB
     val answerStr = answer.toString()
 
-    val activeBorderAlpha = if (reducedMotion) {
-        1f
+    val activeBorderAlphaState: State<Float>? = if (reducedMotion) {
+        null
     } else {
         val pulseTransition = rememberInfiniteTransition(label = "mathSlotPulse")
         pulseTransition.animateFloat(
@@ -660,7 +662,7 @@ fun QuickMathKeypadGate(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "mathSlotBorderAlpha"
-        ).value
+        )
     }
 
     DisposableEffect(Unit) {
@@ -790,15 +792,23 @@ fun QuickMathKeypadGate(
                                     if (wrongAttempt) semanticColors.statusDangerContainer
                                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 )
-                                .border(
-                                    width = if (isActiveSlot || wrongAttempt) 2.dp else 1.25.dp,
-                                    color = when {
+                                .drawBehind {
+                                    val strokeWidthPx = if (isActiveSlot || wrongAttempt) 2.dp.toPx() else 1.25.dp.toPx()
+                                    val strokeColor = when {
                                         wrongAttempt -> semanticColors.statusDanger
-                                        isActiveSlot -> accentColor.copy(alpha = activeBorderAlpha)
+                                        isActiveSlot -> accentColor.copy(alpha = activeBorderAlphaState?.value ?: 1f)
                                         else -> semanticColors.hairlineBorder
-                                    },
-                                    shape = RoundedCornerShape(14.dp)
-                                ),
+                                    }
+                                    val cornerPx = 14.dp.toPx()
+                                    val inset = strokeWidthPx / 2f
+                                    drawRoundRect(
+                                        color = strokeColor,
+                                        topLeft = Offset(inset, inset),
+                                        size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
+                                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                        style = Stroke(width = strokeWidthPx)
+                                    )
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1228,9 +1238,7 @@ fun TypingConfirmGate(
     }
 
     LiquidGlassSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .imePadding(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         tintAlpha = 0.78f,
         accentRimColor = accentColor

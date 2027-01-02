@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -86,6 +87,7 @@ import dev.calarm.app.domain.model.VariableVibrationProfile
 import dev.calarm.app.domain.model.VibrationPattern
 import dev.calarm.app.domain.transfer.TemplateTransferFormat
 import dev.calarm.app.service.AlarmRingingService
+import dev.calarm.app.service.AlarmSoundManager
 import dev.calarm.app.service.AlarmTriggerPayload
 import dev.calarm.app.service.AlertVibrationController
 import dev.calarm.app.service.AppUpdateManager
@@ -99,7 +101,9 @@ import dev.calarm.app.ui.components.CalarmTab
 import dev.calarm.app.ui.components.CalarmWideNavigationRail
 import dev.calarm.app.ui.components.CompactLandscapeSideDock
 import dev.calarm.app.ui.components.FloatingGlassDock
+import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSnackbar
+import dev.calarm.app.ui.components.LocalAlarmSoundManager
 import dev.calarm.app.ui.components.LocalHapticMotorCapabilities
 import dev.calarm.app.ui.components.NextUpMiniBar
 import dev.calarm.app.ui.ringing.AlarmRingingActivity
@@ -149,6 +153,9 @@ class MainActivity : ComponentActivity() {
     lateinit var vibrationController: AlertVibrationController
 
     @Inject
+    lateinit var alarmSoundManager: AlarmSoundManager
+
+    @Inject
     lateinit var updateManager: AppUpdateManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -162,12 +169,18 @@ class MainActivity : ComponentActivity() {
                 liveIslandManager = liveIslandManager,
                 diagnosticsEngine = diagnosticsEngine,
                 vibrationController = vibrationController,
+                alarmSoundManager = alarmSoundManager,
                 updateManager = updateManager,
                 onShareExportText = ::shareExportText,
                 onSharePlainText = ::sharePlainText,
                 onCopyClipboard = ::copyToClipboard
             )
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        alarmSoundManager.stopPreview()
     }
 
     override fun onResume() {
@@ -235,6 +248,7 @@ private fun CalarmRootApp(
     liveIslandManager: LiveIslandManager,
     diagnosticsEngine: ReliabilityDiagnosticsEngine,
     vibrationController: AlertVibrationController,
+    alarmSoundManager: AlarmSoundManager,
     updateManager: AppUpdateManager,
     onShareExportText: (filename: String, mimeType: String, content: String) -> Unit,
     onSharePlainText: (chooserTitle: String, text: String) -> Unit,
@@ -257,6 +271,9 @@ private fun CalarmRootApp(
     var pendingInstallApkPath by rememberSaveable { mutableStateOf<String?>(null) }
     var canRequestPackageInstalls by remember {
         mutableStateOf(updateManager.canRequestPackageInstalls())
+    }
+    var canPostPromotedLiveUpdates by remember {
+        mutableStateOf(liveIslandManager.canPostPromotedNotifications())
     }
     var wideRailExpanded by remember(adaptive.defaultRailExpanded) {
         mutableStateOf(adaptive.defaultRailExpanded)
@@ -358,12 +375,20 @@ private fun CalarmRootApp(
     LifecycleResumeEffect(pendingInstallApkPath) {
         val granted = updateManager.canRequestPackageInstalls()
         canRequestPackageInstalls = granted
+        canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications()
         val pendingPath = pendingInstallApkPath
         if (pendingPath != null && granted) {
             pendingInstallApkPath = null
             launchInstallerIfReady(pendingPath)
         }
         onPauseOrDispose { }
+    }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != CalarmTab.SETTINGS) {
+            viewModel.stopVibrationPreview()
+            alarmSoundManager.stopPreview()
+        }
     }
 
     val handleOpenUrl: (String) -> Unit = { url ->
@@ -529,7 +554,8 @@ private fun CalarmRootApp(
 
         CompositionLocalProvider(
             LocalBottomChromePadding provides dynamicBottomPadding,
-            LocalHapticMotorCapabilities provides motorCapabilities
+            LocalHapticMotorCapabilities provides motorCapabilities,
+            LocalAlarmSoundManager provides alarmSoundManager
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(
@@ -579,12 +605,14 @@ private fun CalarmRootApp(
                                 onSave = { tpl ->
                                     previewAccentArgb = null
                                     viewModel.stopVibrationPreview()
+                                    alarmSoundManager.stopPreview()
                                     viewModel.saveTemplate(tpl)
                                     editingTemplate = false to null
                                 },
                                 onBack = {
                                     previewAccentArgb = null
                                     viewModel.stopVibrationPreview()
+                                    alarmSoundManager.stopPreview()
                                     editingTemplate = false to null
                                 }
                             )
@@ -660,7 +688,7 @@ private fun CalarmRootApp(
                                         CalarmTab.SETTINGS -> SettingsScreen(
                                             state = state,
                                             deviceIslandInfo = liveIslandManager.deviceInfo,
-                                            canPostPromotedLiveUpdates = liveIslandManager.canPostPromotedNotifications(),
+                                            canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
                                             onFixCheck = handleFixCheck,
                                             onRefreshHealth = viewModel::refreshSystemHealth,
                                             onUpdateTierDefault = { profile -> viewModel.updateTierDefault(profile) },
@@ -707,7 +735,18 @@ private fun CalarmRootApp(
                                             onStopVibrationPreview = viewModel::stopVibrationPreview,
                                             onUpdateTierDefaultSilent = { profile ->
                                                 viewModel.updateTierDefault(profile, silent = true)
-                                            }
+                                            },
+                                            onOpenSystemSoundSettings = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Settings.ACTION_SOUND_SETTINGS)
+                                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }.onFailure {
+                                                    viewModel.showMessage("Could not open system sound settings")
+                                                }
+                                            },
+                                            onShowMessage = viewModel::showMessage
                                         )
                                     }
                                 }
@@ -773,7 +812,8 @@ private fun CalarmRootApp(
                                                 )
                                             },
                                             onOpenDelaySheet = { delaySheetInstance = railNextUpcoming },
-                                            compact = true
+                                            compact = true,
+                                            surfaceRole = GlassSurfaceRole.CARD
                                         )
                                     }
                                 } else {
@@ -889,13 +929,14 @@ private fun CalarmRootApp(
                 initialDate = initialDate,
                 onDismiss = {
                     viewModel.stopVibrationPreview()
+                    alarmSoundManager.stopPreview()
                     quickScheduleDate = null
                 },
                 onFixPermission = handleFixCheck,
                 onPreviewVibration = handlePreviewVibration,
                 onRecorderTap = handleRecorderTap,
                 onStopPreviewVibration = viewModel::stopVibrationPreview,
-                onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze ->
+                onCreate = { title, h, m, tier, targetDate, tplId, note, useGlobal, overrides, alertMode, vib, snooze, ringtoneUri, ringtoneTitle ->
                     viewModel.createQuickSchedule(
                         title = title,
                         hour = h,
@@ -908,7 +949,9 @@ private fun CalarmRootApp(
                         overrides = overrides,
                         alertMode = alertMode,
                         vibrationPattern = vib,
-                        snoozeDurationMin = snooze
+                        snoozeDurationMin = snooze,
+                        ringtoneUri = ringtoneUri,
+                        ringtoneTitle = ringtoneTitle
                     )
                 }
             )

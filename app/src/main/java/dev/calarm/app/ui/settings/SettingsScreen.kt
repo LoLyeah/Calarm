@@ -1,12 +1,15 @@
 package dev.calarm.app.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -15,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,12 +35,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Calculate
@@ -49,7 +55,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -79,14 +85,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,6 +98,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -102,12 +107,16 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.calarm.app.BuildConfig
 import dev.calarm.app.domain.diagnostics.DiagnosticCheck
+import dev.calarm.app.domain.diagnostics.DiagnosticCheckId
 import dev.calarm.app.domain.diagnostics.DiagnosticCheckStatus
+import dev.calarm.app.domain.diagnostics.SystemHealthSnapshot
+import dev.calarm.app.domain.model.AlarmSoundTokens
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.BackgroundStyle
 import dev.calarm.app.domain.model.BlurQuality
@@ -124,9 +133,12 @@ import dev.calarm.app.domain.update.AppReleaseInfo
 import dev.calarm.app.domain.update.AppUpdateState
 import dev.calarm.app.service.DeviceIslandInfo
 import dev.calarm.app.ui.CalarmUiState
+import dev.calarm.app.ui.components.AlarmSoundSelectorRow
+import dev.calarm.app.ui.components.AlarmVolumeControlPanel
 import dev.calarm.app.ui.components.ExpressiveConnectedButtonGroup
 import dev.calarm.app.ui.components.GlassSurfaceRole
 import dev.calarm.app.ui.components.LiquidGlassSurface
+import dev.calarm.app.ui.components.LocalAlarmSoundManager
 import dev.calarm.app.ui.components.PreReminderSelector
 import dev.calarm.app.ui.components.PriorityTierSelector
 import dev.calarm.app.ui.components.VariableVibrationDesigner
@@ -140,25 +152,58 @@ import dev.calarm.app.ui.theme.accessibleInkColor
 import dev.calarm.app.ui.theme.adaptForTextOnSurface
 import dev.calarm.app.ui.theme.calarmFastEffectsSpec
 import dev.calarm.app.ui.theme.calarmFastSpatialSpec
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private val SETTINGS_LAST_CHECKED_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, HH:mm")
 
 enum class SettingsCategory(
     val title: String,
     val shortLabel: String,
     val icon: ImageVector
 ) {
-    HEALTH("Permission & Reliability", "Health", Icons.Rounded.VerifiedUser),
+    HEALTH("Permissions & Reliability", "Health", Icons.Rounded.VerifiedUser),
     PRIORITIES("Priority Defaults", "Priorities", Icons.Rounded.Tune),
+    SOUND("Alarm Sound & Volume", "Sound", Icons.Rounded.MusicNote),
     ANTI_IGNORE("Anti-Ignore & Gates", "Anti-Ignore", Icons.Rounded.Shield),
-    BACKDROP("Backdrop & Glass", "Backdrop", Icons.Rounded.Palette),
-    ISLAND("Live Capsule", "Island", Icons.Rounded.SmartButton),
+    BACKDROP("Appearance & Glass", "Appearance", Icons.Rounded.Palette),
+    ISLAND("Live Capsule", "Live Capsule", Icons.Rounded.SmartButton),
     CLOCK("Clock & Delay", "Clock", Icons.Rounded.Schedule),
     UPDATES("App Updates", "Updates", Icons.Rounded.SystemUpdate)
 }
+
+internal data class SettingsSectionGroup(
+    val label: String,
+    val categories: List<SettingsCategory>
+)
+
+internal val SETTINGS_GROUPS: List<SettingsSectionGroup> = listOf(
+    SettingsSectionGroup(
+        label = "Alerts & Reliability",
+        categories = listOf(
+            SettingsCategory.HEALTH,
+            SettingsCategory.PRIORITIES,
+            SettingsCategory.SOUND,
+            SettingsCategory.ANTI_IGNORE
+        )
+    ),
+    SettingsSectionGroup(
+        label = "Appearance & Live Status",
+        categories = listOf(
+            SettingsCategory.BACKDROP,
+            SettingsCategory.ISLAND
+        )
+    ),
+    SettingsSectionGroup(
+        label = "General",
+        categories = listOf(
+            SettingsCategory.CLOCK,
+            SettingsCategory.UPDATES
+        )
+    )
+)
 
 @Composable
 fun SettingsScreen(
@@ -194,7 +239,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onRetryUpdateDownload: (() -> Unit)? = null,
     onStopVibrationPreview: () -> Unit = {},
-    onUpdateTierDefaultSilent: ((TierDefaultProfile) -> Unit)? = null
+    onUpdateTierDefaultSilent: ((TierDefaultProfile) -> Unit)? = null,
+    onOpenSystemSoundSettings: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val prefs = state.preferences
     val health = state.systemHealth
@@ -202,25 +249,41 @@ fun SettingsScreen(
     val isLight = LocalIsLightTheme.current
     val reducedMotion = LocalReducedMotion.current
     val adaptive = LocalCalarmAdaptive.current
+    val haptics = LocalHapticFeedback.current
+    val soundManager = LocalAlarmSoundManager.current
     val accent = MaterialTheme.colorScheme.primary
     val adaptedAccent = accent.adaptForTextOnSurface(isLight)
     val onAccent = accent.accessibleInkColor()
     val bottomClearance = LocalBottomChromePadding.current
 
-    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.HEALTH) }
+    var selectedRailCategory by rememberSaveable { mutableStateOf(SettingsCategory.HEALTH) }
+    var activeMobileCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var selectedPriorityTier by rememberSaveable { mutableStateOf(PriorityTier.HIGH) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            onStopVibrationPreview()
+            soundManager?.stopPreview()
+        }
+    }
+
     val selectedProfile = state.prioritySettings.profileFor(selectedPriorityTier)
+    val highProfile = state.prioritySettings.high
     val vhProfile = state.prioritySettings.veryHigh
     val vhConfig = vhProfile.veryHighConfig
+    val isAlarmVolumeMuted = remember(health.checks) {
+        health.checks.any {
+            it.id == DiagnosticCheckId.ALARM_AUDIO_VOLUME && it.status != DiagnosticCheckStatus.OK
+        }
+    }
 
     val updateTelemetry = when (updateState) {
         is AppUpdateState.Checking -> "Checking…"
-        is AppUpdateState.UpdateAvailable -> "v${updateState.release.versionName} New"
-        is AppUpdateState.Downloading -> "${(updateState.progress * 100f).roundToInt()}%"
-        is AppUpdateState.ReadyToInstall -> "Ready"
-        is AppUpdateState.UpToDate -> "Up to date"
-        is AppUpdateState.Error -> "Retry"
+        is AppUpdateState.UpdateAvailable -> "v${updateState.release.versionName} available"
+        is AppUpdateState.Downloading -> "Downloading ${(updateState.progress * 100f).roundToInt()}%"
+        is AppUpdateState.ReadyToInstall -> "v${updateState.release.versionName} ready"
+        is AppUpdateState.UpToDate -> "v${BuildConfig.VERSION_NAME} · Up to date"
+        is AppUpdateState.Error -> "Check failed · Retry"
         AppUpdateState.Idle -> "v${BuildConfig.VERSION_NAME}"
     }
 
@@ -233,30 +296,87 @@ fun SettingsScreen(
         BackgroundStyle.CUSTOM_WALLPAPER -> "Custom Photo"
     }
 
+    val isHealthPending = isHealthEvaluationPending(health)
+    val soundTelemetry = remember(
+        isAlarmVolumeMuted,
+        highProfile.ringtoneUri,
+        highProfile.ringtoneTitle,
+        vhProfile.ringtoneUri,
+        vhProfile.ringtoneTitle,
+        soundManager
+    ) {
+        resolveSoundTelemetrySubtitle(
+            isAlarmVolumeMuted = isAlarmVolumeMuted,
+            highUri = highProfile.ringtoneUri,
+            highTitle = highProfile.ringtoneTitle,
+            veryHighUri = vhProfile.ringtoneUri,
+            veryHighTitle = vhProfile.ringtoneTitle,
+            resolveTitle = { uri, storedTitle ->
+                soundManager?.resolveDisplayTitle(uri, storedTitle)
+                    ?: fallbackAlarmSoundTitle(uri, storedTitle)
+            }
+        )
+    }
+
+    fun categoryTitle(category: SettingsCategory): String = when (category) {
+        SettingsCategory.ISLAND -> deviceIslandInfo.featureName
+        else -> category.title
+    }
+
     fun categoryTelemetry(category: SettingsCategory): String = when (category) {
-        SettingsCategory.HEALTH -> "${health.overallPassedCount}/${health.overallApplicableCount} Ready"
+        SettingsCategory.HEALTH -> resolveHealthTelemetrySubtitle(health)
         SettingsCategory.PRIORITIES -> "${selectedPriorityTier.displayName} · ${selectedProfile.vibrationPattern.displayName}"
-        SettingsCategory.ANTI_IGNORE -> vhConfig.dismissalMode.displayName
-        SettingsCategory.BACKDROP -> backdropShortTag
-        SettingsCategory.ISLAND -> if (canPostPromotedLiveUpdates) prefs.liveIslandWindow.displayName else "Allow in OS"
-        SettingsCategory.CLOCK -> "${if (prefs.use24HourClock) "24h" else "12h"} · +${prefs.defaultQuickDelayMinutes}m"
+        SettingsCategory.SOUND -> soundTelemetry
+        SettingsCategory.ANTI_IGNORE -> if (vhConfig.safetyNetEnabled) {
+            "${vhConfig.dismissalMode.displayName} · Every ${vhConfig.safetyNetIntervalMinutes}m"
+        } else {
+            "${vhConfig.dismissalMode.displayName} · Safety Net off"
+        }
+        SettingsCategory.BACKDROP -> "$backdropShortTag · ${prefs.blurQuality.displayName}"
+        SettingsCategory.ISLAND -> if (canPostPromotedLiveUpdates) {
+            prefs.liveIslandWindow.displayName
+        } else {
+            "Permission needed in OS"
+        }
+        SettingsCategory.CLOCK -> "${if (prefs.use24HourClock) "24-hour" else "12-hour"} · +${prefs.defaultQuickDelayMinutes}m delay"
         SettingsCategory.UPDATES -> updateTelemetry
     }
 
-    fun categoryAlertTint(category: SettingsCategory): Color? = when (category) {
+    fun categoryBadge(category: SettingsCategory): Pair<String, Pair<Color, Color>>? = when (category) {
         SettingsCategory.HEALTH -> when {
+            health.blockingCount > 0 -> "${health.blockingCount} fix" to (semanticColors.statusDangerContainer to semanticColors.statusDanger)
+            health.warningCount > 0 -> "${health.warningCount}" to (semanticColors.statusWarningContainer to semanticColors.statusWarning)
+            else -> null
+        }
+        SettingsCategory.SOUND -> if (isAlarmVolumeMuted) {
+            "Muted" to (semanticColors.statusWarningContainer to semanticColors.statusWarning)
+        } else {
+            null
+        }
+        SettingsCategory.ISLAND -> if (!canPostPromotedLiveUpdates) {
+            "Setup" to (semanticColors.statusWarningContainer to semanticColors.statusWarning)
+        } else {
+            null
+        }
+        SettingsCategory.UPDATES -> when (updateState) {
+            is AppUpdateState.UpdateAvailable -> "New" to (accent.copy(alpha = 0.18f) to adaptedAccent)
+            is AppUpdateState.ReadyToInstall -> "Install" to (semanticColors.statusSuccessContainer to semanticColors.statusSuccess)
+            is AppUpdateState.Error -> "Retry" to (semanticColors.statusWarningContainer to semanticColors.statusWarning)
+            else -> null
+        }
+        else -> null
+    }
+
+    fun categoryIconTint(category: SettingsCategory): Color = when (category) {
+        SettingsCategory.HEALTH -> when {
+            isHealthPending -> adaptedAccent
             health.blockingCount > 0 -> semanticColors.statusDanger
             health.warningCount > 0 -> semanticColors.statusWarning
             else -> semanticColors.statusSuccess
         }
-        SettingsCategory.ISLAND -> if (!canPostPromotedLiveUpdates) semanticColors.statusWarning else null
-        SettingsCategory.UPDATES -> when (updateState) {
-            is AppUpdateState.UpdateAvailable -> adaptedAccent
-            is AppUpdateState.ReadyToInstall -> semanticColors.statusSuccess
-            is AppUpdateState.Error -> semanticColors.statusWarning
-            else -> null
-        }
-        else -> null
+        SettingsCategory.ANTI_IGNORE -> semanticColors.veryHigh.accent
+        SettingsCategory.SOUND -> if (isAlarmVolumeMuted) semanticColors.statusWarning else adaptedAccent
+        else -> adaptedAccent
     }
 
     val applySilentTierUpdate: (TierDefaultProfile) -> Unit = { updated ->
@@ -267,247 +387,249 @@ fun SettingsScreen(
         }
     }
 
-    if (adaptive.isCompactPortrait || adaptive.contentWidthDp < 620) {
-        val listState = rememberLazyListState()
-        val pillRowState = rememberLazyListState()
-        val scope = rememberCoroutineScope()
-        val categories = SettingsCategory.entries
+    val stopAllPreviews = {
+        onStopVibrationPreview()
+        soundManager?.stopPreview()
+        Unit
+    }
 
-        val activeVisibleCategory by remember {
-            derivedStateOf {
-                val index = listState.firstVisibleItemIndex.coerceIn(0, categories.lastIndex)
-                categories[index]
-            }
+    val openMobileCategory: (SettingsCategory) -> Unit = { category ->
+        selectedRailCategory = category
+        activeMobileCategory = category
+    }
+
+    val selectRailCategory: (SettingsCategory) -> Unit = { category ->
+        selectedRailCategory = category
+        if (activeMobileCategory != null) {
+            activeMobileCategory = category
+        }
+    }
+
+    val previewTierWithCleanup: (PriorityTier) -> Unit = { tier ->
+        stopAllPreviews()
+        onPreviewTierAlert(tier)
+    }
+
+    val isSingleColumn = adaptive.isCompactPortrait || adaptive.contentWidthDp < 620
+
+    if (isSingleColumn) {
+        BackHandler(enabled = activeMobileCategory != null) {
+            stopAllPreviews()
+            activeMobileCategory = null
         }
 
-        LaunchedEffect(activeVisibleCategory) {
-            pillRowState.animateScrollToItem(activeVisibleCategory.ordinal)
-        }
+        val slideSpec = calarmFastSpatialSpec<IntOffset>()
+        val fadeSpec = calarmFastEffectsSpec<Float>()
 
-        Column(
+        AnimatedContent(
+            targetState = activeMobileCategory,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else if (targetState != null) {
+                    (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
+                        (slideOutHorizontally(slideSpec) { -it / 10 } + fadeOut(fadeSpec))
+                } else {
+                    (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
+                        (slideOutHorizontally(slideSpec) { it / 8 } + fadeOut(fadeSpec))
+                }
+            },
             modifier = modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                val readyBg = when {
-                    health.blockingCount > 0 -> semanticColors.statusDangerContainer
-                    health.warningCount > 0 -> semanticColors.statusWarningContainer
-                    else -> semanticColors.statusSuccessContainer
-                }
-                val readyFg = when {
-                    health.blockingCount > 0 -> semanticColors.statusDanger
-                    health.warningCount > 0 -> semanticColors.statusWarning
-                    else -> semanticColors.statusSuccess
-                }
+                .statusBarsPadding(),
+            label = "settingsHubNavigation"
+        ) { detailCategory ->
+            if (detailCategory == null) {
                 Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(readyBg)
-                        .clickable {
-                            scope.launch { listState.animateScrollToItem(SettingsCategory.HEALTH.ordinal) }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    Text(
-                        text = "${health.overallPassedCount}/${health.overallApplicableCount} Ready",
-                        style = MaterialTheme.typography.labelSmallEmphasized,
-                        color = readyFg
-                    )
-                }
-            }
-
-            val haptics = LocalHapticFeedback.current
-            val pillColorSpec = calarmFastEffectsSpec<Color>()
-            LazyRow(
-                state = pillRowState,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(categories, key = { it.name }) { category ->
-                    val isActive = category == activeVisibleCategory
-                    val dotTint = categoryAlertTint(category)
-                    val chipBg by animateColorAsState(
-                        targetValue = if (isActive) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                        animationSpec = pillColorSpec,
-                        label = "settingsPillBg"
-                    )
-                    val chipBorder by animateColorAsState(
-                        targetValue = if (isActive) accent else semanticColors.hairlineBorder,
-                        animationSpec = pillColorSpec,
-                        label = "settingsPillBorder"
-                    )
-                    val chipIconTint by animateColorAsState(
-                        targetValue = if (isActive) onAccent else adaptedAccent,
-                        animationSpec = pillColorSpec,
-                        label = "settingsPillIconTint"
-                    )
-                    val chipTextColor by animateColorAsState(
-                        targetValue = if (isActive) onAccent else MaterialTheme.colorScheme.onSurface,
-                        animationSpec = pillColorSpec,
-                        label = "settingsPillTextColor"
-                    )
-                    Row(
+                    LazyColumn(
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(chipBg)
-                            .border(
-                                width = 0.75.dp,
-                                color = chipBorder,
-                                shape = RoundedCornerShape(20.dp)
-                            )
-                            .semantics {
-                                role = Role.Tab
-                                selected = isActive
-                            }
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch { listState.animateScrollToItem(category.ordinal) }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .fillMaxSize()
+                            .widthIn(max = 720.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 14.dp,
+                            bottom = bottomClearance
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        Icon(
-                            imageVector = category.icon,
-                            contentDescription = null,
-                            tint = chipIconTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = category.shortLabel,
-                            style = if (isActive) {
-                                MaterialTheme.typography.labelLargeEmphasized
-                            } else {
-                                MaterialTheme.typography.labelMedium
-                            },
-                            color = chipTextColor,
-                            maxLines = 1
-                        )
-                        if (dotTint != null && !isActive) {
-                            Box(
+                        item(key = "hub_header") {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.headlineLargeEmphasized,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "Customize alert priorities, sounds, appearance, and reliability.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        item(key = "hub_reliability_summary") {
+                            ReliabilitySummaryBanner(
+                                isPending = isHealthPending,
+                                passedCount = health.overallPassedCount,
+                                totalCount = health.overallApplicableCount,
+                                blockingCount = health.blockingCount,
+                                warningCount = health.warningCount,
+                                isAlarmVolumeMuted = isAlarmVolumeMuted,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openMobileCategory(SettingsCategory.HEALTH)
+                                }
+                            )
+                        }
+
+                        SETTINGS_GROUPS.forEach { group ->
+                            item(key = "group_${group.label}") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = group.label,
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        group.categories.forEachIndexed { idx, category ->
+                                            val rowShape = segmentedRowShape(idx, group.categories.size)
+                                            val badge = categoryBadge(category)
+                                            SettingsHubRow(
+                                                title = categoryTitle(category),
+                                                subtitle = categoryTelemetry(category),
+                                                icon = category.icon,
+                                                iconTint = categoryIconTint(category),
+                                                badgeLabel = badge?.first,
+                                                badgeContainerColor = badge?.second?.first,
+                                                badgeContentColor = badge?.second?.second,
+                                                shape = rowShape,
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    openMobileCategory(category)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "hub_about_footer") {
+                            Text(
+                                text = "Calarm v${BuildConfig.VERSION_NAME} · Open Source · GNU GPL v3.0",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(dotTint)
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 4.dp)
                             )
                         }
                     }
                 }
-            }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    SettingsDetailTopBar(
+                        title = categoryTitle(detailCategory),
+                        onBack = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            stopAllPreviews()
+                            activeMobileCategory = null
+                        },
+                        trailingAction = when (detailCategory) {
+                            SettingsCategory.HEALTH -> {
+                                {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onRefreshHealth()
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh permission diagnostics",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            else -> null
+                        }
+                    )
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 720.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                item(key = SettingsCategory.HEALTH.name) {
-                    PermissionHealthCard(
-                        state = state,
-                        onFixCheck = onFixCheck,
-                        onRefreshHealth = onRefreshHealth
-                    )
-                }
-                item(key = SettingsCategory.PRIORITIES.name) {
-                    PriorityDefaultsCard(
-                        state = state,
-                        selectedPriorityTier = selectedPriorityTier,
-                        onSelectPriorityTier = { selectedPriorityTier = it },
-                        onUpdateTierDefault = onUpdateTierDefault,
-                        onUpdateTierDefaultSilent = applySilentTierUpdate,
-                        onPreviewTierAlert = onPreviewTierAlert,
-                        onPreviewVibration = onPreviewVibration,
-                        onRecorderTap = onRecorderTap,
-                        onStopVibrationPreview = onStopVibrationPreview
-                    )
-                }
-                item(key = SettingsCategory.ANTI_IGNORE.name) {
-                    AntiIgnoreCard(
-                        state = state,
-                        onUpdateTierDefault = onUpdateTierDefault
-                    )
-                }
-                item(key = SettingsCategory.BACKDROP.name) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        BackdropContrastCard(
-                            state = state,
-                            onSetBackgroundStyle = onSetBackgroundStyle,
-                            onSetGradientPreset = onSetGradientPreset,
-                            onSetThemePolarity = onSetThemePolarity,
-                            onPickWallpaper = onPickWallpaper,
-                            onClearWallpaper = onClearWallpaper,
-                            onSetWallpaperDimAlpha = onSetWallpaperDimAlpha,
-                            onSetWallpaperUseLightText = onSetWallpaperUseLightText
-                        )
-                        LiquidGlassQualityCard(
-                            state = state,
-                            onSetBlurQuality = onSetBlurQuality
-                        )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 720.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 8.dp,
+                                bottom = bottomClearance
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            settingsDetailItems(
+                                category = detailCategory,
+                                state = state,
+                                deviceIslandInfo = deviceIslandInfo,
+                                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                                selectedPriorityTier = selectedPriorityTier,
+                                onSelectPriorityTier = { selectedPriorityTier = it },
+                                onFixCheck = onFixCheck,
+                                onRefreshHealth = onRefreshHealth,
+                                onUpdateTierDefault = onUpdateTierDefault,
+                                onUpdateTierDefaultSilent = applySilentTierUpdate,
+                                onPreviewTierAlert = previewTierWithCleanup,
+                                onPreviewVibration = onPreviewVibration,
+                                onRecorderTap = onRecorderTap,
+                                onStopVibrationPreview = onStopVibrationPreview,
+                                onSetLiveIslandWindow = onSetLiveIslandWindow,
+                                onTestLiveIsland = onTestLiveIsland,
+                                onOpenLiveIslandSettings = onOpenLiveIslandSettings,
+                                onSetBackgroundStyle = onSetBackgroundStyle,
+                                onSetGradientPreset = onSetGradientPreset,
+                                onSetThemePolarity = onSetThemePolarity,
+                                onPickWallpaper = onPickWallpaper,
+                                onClearWallpaper = onClearWallpaper,
+                                onSetWallpaperDimAlpha = onSetWallpaperDimAlpha,
+                                onSetWallpaperUseLightText = onSetWallpaperUseLightText,
+                                onSetBlurQuality = onSetBlurQuality,
+                                onSet24HourClock = onSet24HourClock,
+                                onSetDefaultDelay = onSetDefaultDelay,
+                                updateState = updateState,
+                                onSetAutoCheckUpdates = onSetAutoCheckUpdates,
+                                onCheckForUpdates = onCheckForUpdates,
+                                onDownloadUpdate = onDownloadUpdate,
+                                onRetryUpdateDownload = onRetryUpdateDownload,
+                                onInstallUpdate = onInstallUpdate,
+                                onOpenUpdateDetails = onOpenUpdateDetails,
+                                onOpenReleasesPage = onOpenReleasesPage,
+                                onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+                                onShowMessage = onShowMessage
+                            )
+                        }
                     }
                 }
-                item(key = SettingsCategory.ISLAND.name) {
-                    LiveIslandCard(
-                        state = state,
-                        deviceIslandInfo = deviceIslandInfo,
-                        canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-                        onSetLiveIslandWindow = onSetLiveIslandWindow,
-                        onTestLiveIsland = onTestLiveIsland,
-                        onOpenLiveIslandSettings = onOpenLiveIslandSettings
-                    )
-                }
-                item(key = SettingsCategory.CLOCK.name) {
-                    ClockDefaultsCard(
-                        state = state,
-                        onSet24HourClock = onSet24HourClock,
-                        onSetDefaultDelay = onSetDefaultDelay
-                    )
-                }
-                item(key = SettingsCategory.UPDATES.name) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        AppUpdatesCard(
-                            state = state,
-                            updateState = updateState,
-                            onSetAutoCheckUpdates = onSetAutoCheckUpdates,
-                            onCheckForUpdates = onCheckForUpdates,
-                            onDownloadUpdate = onDownloadUpdate,
-                            onRetryUpdateDownload = onRetryUpdateDownload,
-                            onInstallUpdate = onInstallUpdate,
-                            onOpenUpdateDetails = onOpenUpdateDetails,
-                            onOpenReleasesPage = onOpenReleasesPage
-                        )
-                        AboutCalarmCard()
-                    }
-                }
-            }
             }
         }
     } else {
         val railWidth = when {
-            adaptive.isCompactLandscape -> 200.dp
-            adaptive.contentWidthDp < 780 -> 224.dp
-            else -> 284.dp
+            adaptive.isCompactLandscape -> 212.dp
+            adaptive.contentWidthDp < 780 -> 236.dp
+            else -> 288.dp
         }
         val paneFadeSpec = calarmFastEffectsSpec<Float>()
 
@@ -529,7 +651,7 @@ fun SettingsScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     item(key = "settings_rail_header") {
                         Text(
@@ -544,105 +666,107 @@ fun SettingsScreen(
                         )
                     }
 
-                    items(SettingsCategory.entries, key = { it.name }) { category ->
-                        val haptics = LocalHapticFeedback.current
-                        val railColorSpec = calarmFastEffectsSpec<Color>()
-                        val isSelected = category == selectedCategory
-                        val telemetry = categoryTelemetry(category)
-                        val alertTint = categoryAlertTint(category)
-                        val itemBg by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                accent.copy(alpha = if (isLight) 0.16f else 0.24f)
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = railColorSpec,
-                            label = "settingsRailBg"
-                        )
-                        val itemBorder by animateColorAsState(
-                            targetValue = if (isSelected) adaptedAccent.copy(alpha = 0.55f) else Color.Transparent,
-                            animationSpec = railColorSpec,
-                            label = "settingsRailBorder"
-                        )
-                        val badgeBg by animateColorAsState(
-                            targetValue = if (isSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                            animationSpec = railColorSpec,
-                            label = "settingsRailIconBg"
-                        )
-                        val badgeTint by animateColorAsState(
-                            targetValue = if (isSelected) onAccent else adaptedAccent,
-                            animationSpec = railColorSpec,
-                            label = "settingsRailIconTint"
-                        )
+                    SETTINGS_GROUPS.forEach { group ->
+                        item(key = "rail_hdr_${group.label}") {
+                            Text(
+                                text = group.label,
+                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                        }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 54.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(itemBg)
-                                .border(
-                                    width = 1.dp,
-                                    color = itemBorder,
-                                    shape = RoundedCornerShape(20.dp)
-                                )
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = isSelected
-                                }
-                                .clickable {
-                                    if (!isSelected) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedCategory = category
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
+                        items(group.categories, key = { it.name }) { category ->
+                            val railColorSpec = calarmFastEffectsSpec<Color>()
+                            val isSelected = category == selectedRailCategory
+                            val telemetry = categoryTelemetry(category)
+                            val badge = categoryBadge(category)
+                            val iconColor = categoryIconTint(category)
+                            val itemBg by animateColorAsState(
+                                targetValue = if (isSelected) {
+                                    accent.copy(alpha = if (isLight) 0.14f else 0.22f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                animationSpec = railColorSpec,
+                                label = "settingsRailBg"
+                            )
+                            val badgeBg by animateColorAsState(
+                                targetValue = if (isSelected) accent else iconColor.copy(alpha = if (isLight) 0.12f else 0.18f),
+                                animationSpec = railColorSpec,
+                                label = "settingsRailIconBg"
+                            )
+                            val badgeTint by animateColorAsState(
+                                targetValue = if (isSelected) onAccent else iconColor,
+                                animationSpec = railColorSpec,
+                                label = "settingsRailIconTint"
+                            )
+
+                            Row(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(badgeBg),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .heightIn(min = 54.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(itemBg)
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSelected
+                                    }
+                                    .clickable {
+                                        if (!isSelected) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            stopAllPreviews()
+                                            selectRailCategory(category)
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = category.icon,
-                                    contentDescription = null,
-                                    tint = badgeTint,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (adaptive.isCompactLandscape) category.shortLabel else category.title,
-                                    style = if (isSelected) {
-                                        MaterialTheme.typography.titleSmallEmphasized
-                                    } else {
-                                        MaterialTheme.typography.titleSmall
-                                    },
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = telemetry,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = alertTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (alertTint != null) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(alertTint)
-                                )
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(badgeBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = category.icon,
+                                        contentDescription = null,
+                                        tint = badgeTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (adaptive.isCompactLandscape) category.shortLabel else categoryTitle(category),
+                                        style = if (isSelected) {
+                                            MaterialTheme.typography.titleSmallEmphasized
+                                        } else {
+                                            MaterialTheme.typography.titleSmall
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = telemetry,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badge?.second?.second ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (badge != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(badge.second.second)
+                                    )
+                                }
                             }
                         }
                     }
@@ -657,7 +781,7 @@ fun SettingsScreen(
             ) {
                 val paneSlideSpec = calarmFastSpatialSpec<IntOffset>()
                 AnimatedContent(
-                    targetState = selectedCategory,
+                    targetState = selectedRailCategory,
                     transitionSpec = {
                         if (reducedMotion) {
                             EnterTransition.None togetherWith ExitTransition.None
@@ -682,105 +806,76 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(bottom = bottomClearance),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        when (activeCategory) {
-                            SettingsCategory.HEALTH -> {
-                                item(key = "detail_health") {
-                                    PermissionHealthCard(
-                                        state = state,
-                                        onFixCheck = onFixCheck,
-                                        onRefreshHealth = onRefreshHealth
-                                    )
-                                }
-                            }
-
-                            SettingsCategory.PRIORITIES -> {
-                                item(key = "detail_priorities") {
-                                    PriorityDefaultsCard(
-                                        state = state,
-                                        selectedPriorityTier = selectedPriorityTier,
-                                        onSelectPriorityTier = { selectedPriorityTier = it },
-                                        onUpdateTierDefault = onUpdateTierDefault,
-                                        onUpdateTierDefaultSilent = applySilentTierUpdate,
-                                        onPreviewTierAlert = onPreviewTierAlert,
-                                        onPreviewVibration = onPreviewVibration,
-                                        onRecorderTap = onRecorderTap,
-                                        onStopVibrationPreview = onStopVibrationPreview
-                                    )
-                                }
-                            }
-
-                            SettingsCategory.ANTI_IGNORE -> {
-                                item(key = "detail_anti_ignore") {
-                                    AntiIgnoreCard(
-                                        state = state,
-                                        onUpdateTierDefault = onUpdateTierDefault
-                                    )
-                                }
-                            }
-
-                            SettingsCategory.BACKDROP -> {
-                                item(key = "detail_backdrop") {
-                                    BackdropContrastCard(
-                                        state = state,
-                                        onSetBackgroundStyle = onSetBackgroundStyle,
-                                        onSetGradientPreset = onSetGradientPreset,
-                                        onSetThemePolarity = onSetThemePolarity,
-                                        onPickWallpaper = onPickWallpaper,
-                                        onClearWallpaper = onClearWallpaper,
-                                        onSetWallpaperDimAlpha = onSetWallpaperDimAlpha,
-                                        onSetWallpaperUseLightText = onSetWallpaperUseLightText
-                                    )
-                                }
-                                item(key = "detail_glass_quality") {
-                                    LiquidGlassQualityCard(
-                                        state = state,
-                                        onSetBlurQuality = onSetBlurQuality
-                                    )
-                                }
-                            }
-
-                            SettingsCategory.ISLAND -> {
-                                item(key = "detail_island") {
-                                    LiveIslandCard(
-                                        state = state,
-                                        deviceIslandInfo = deviceIslandInfo,
-                                        canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-                                        onSetLiveIslandWindow = onSetLiveIslandWindow,
-                                        onTestLiveIsland = onTestLiveIsland,
-                                        onOpenLiveIslandSettings = onOpenLiveIslandSettings
-                                    )
-                                }
-                            }
-
-                            SettingsCategory.CLOCK -> {
-                                item(key = "detail_clock") {
-                                    ClockDefaultsCard(
-                                        state = state,
-                                        onSet24HourClock = onSet24HourClock,
-                                        onSetDefaultDelay = onSetDefaultDelay
-                                    )
-                                }
-                            }
-
-                            SettingsCategory.UPDATES -> {
-                                item(key = "detail_updates") {
-                                    AppUpdatesCard(
-                                        state = state,
-                                        updateState = updateState,
-                                        onSetAutoCheckUpdates = onSetAutoCheckUpdates,
-                                        onCheckForUpdates = onCheckForUpdates,
-                                        onDownloadUpdate = onDownloadUpdate,
-                                        onRetryUpdateDownload = onRetryUpdateDownload,
-                                        onInstallUpdate = onInstallUpdate,
-                                        onOpenUpdateDetails = onOpenUpdateDetails,
-                                        onOpenReleasesPage = onOpenReleasesPage
-                                    )
-                                }
-                                item(key = "detail_about") {
-                                    AboutCalarmCard()
+                        item(key = "pane_title_${activeCategory.name}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = categoryTitle(activeCategory),
+                                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                if (activeCategory == SettingsCategory.HEALTH) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onRefreshHealth()
+                                        },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh permission diagnostics",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
+
+                        settingsDetailItems(
+                            category = activeCategory,
+                            state = state,
+                            deviceIslandInfo = deviceIslandInfo,
+                            canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                            selectedPriorityTier = selectedPriorityTier,
+                            onSelectPriorityTier = { selectedPriorityTier = it },
+                            onFixCheck = onFixCheck,
+                            onRefreshHealth = onRefreshHealth,
+                            onUpdateTierDefault = onUpdateTierDefault,
+                            onUpdateTierDefaultSilent = applySilentTierUpdate,
+                            onPreviewTierAlert = previewTierWithCleanup,
+                            onPreviewVibration = onPreviewVibration,
+                            onRecorderTap = onRecorderTap,
+                            onStopVibrationPreview = onStopVibrationPreview,
+                            onSetLiveIslandWindow = onSetLiveIslandWindow,
+                            onTestLiveIsland = onTestLiveIsland,
+                            onOpenLiveIslandSettings = onOpenLiveIslandSettings,
+                            onSetBackgroundStyle = onSetBackgroundStyle,
+                            onSetGradientPreset = onSetGradientPreset,
+                            onSetThemePolarity = onSetThemePolarity,
+                            onPickWallpaper = onPickWallpaper,
+                            onClearWallpaper = onClearWallpaper,
+                            onSetWallpaperDimAlpha = onSetWallpaperDimAlpha,
+                            onSetWallpaperUseLightText = onSetWallpaperUseLightText,
+                            onSetBlurQuality = onSetBlurQuality,
+                            onSet24HourClock = onSet24HourClock,
+                            onSetDefaultDelay = onSetDefaultDelay,
+                            updateState = updateState,
+                            onSetAutoCheckUpdates = onSetAutoCheckUpdates,
+                            onCheckForUpdates = onCheckForUpdates,
+                            onDownloadUpdate = onDownloadUpdate,
+                            onRetryUpdateDownload = onRetryUpdateDownload,
+                            onInstallUpdate = onInstallUpdate,
+                            onOpenUpdateDetails = onOpenUpdateDetails,
+                            onOpenReleasesPage = onOpenReleasesPage,
+                            onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+                            onShowMessage = onShowMessage
+                        )
                     }
                 }
             }
@@ -788,101 +883,527 @@ fun SettingsScreen(
     }
 }
 
+internal fun isHealthEvaluationPending(health: SystemHealthSnapshot): Boolean =
+    health.evaluatedAtEpochMs == 0L && health.overallApplicableCount == 0
+
+internal fun resolveHealthTelemetrySubtitle(health: SystemHealthSnapshot): String = when {
+    isHealthEvaluationPending(health) -> "Checking device permissions…"
+    health.blockingCount > 0 -> "${health.blockingCount} critical fix needed"
+    health.warningCount > 0 -> "${health.overallPassedCount}/${health.overallApplicableCount} ready · ${health.warningCount} recommended"
+    else -> "${health.overallPassedCount}/${health.overallApplicableCount} checks passing"
+}
+
+internal fun fallbackAlarmSoundTitle(uri: String?, storedTitle: String?): String = when {
+    uri.isNullOrBlank() || uri == AlarmSoundTokens.SYSTEM_DEFAULT_URI ->
+        AlarmSoundTokens.SYSTEM_DEFAULT_TITLE
+    uri == AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI ->
+        AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_TITLE
+    !storedTitle.isNullOrBlank() -> storedTitle.trim()
+    else -> "Custom Sound"
+}
+
+internal fun resolveSoundTelemetrySubtitle(
+    isAlarmVolumeMuted: Boolean,
+    highUri: String?,
+    highTitle: String?,
+    veryHighUri: String?,
+    veryHighTitle: String?,
+    resolveTitle: (uri: String?, storedTitle: String?) -> String = ::fallbackAlarmSoundTitle
+): String {
+    if (isAlarmVolumeMuted) return "Alarm volume muted"
+
+    val highIsDefault = highUri.isNullOrBlank() || highUri == AlarmSoundTokens.SYSTEM_DEFAULT_URI
+    val vhIsDefault = veryHighUri.isNullOrBlank() || veryHighUri == AlarmSoundTokens.SYSTEM_DEFAULT_URI
+
+    val resolvedHigh = resolveTitle(highUri, highTitle).trim()
+        .ifBlank { fallbackAlarmSoundTitle(highUri, highTitle) }
+    val resolvedVh = resolveTitle(veryHighUri, veryHighTitle).trim()
+        .ifBlank { fallbackAlarmSoundTitle(veryHighUri, veryHighTitle) }
+
+    return when {
+        resolvedHigh == resolvedVh -> resolvedHigh
+        highIsDefault && !vhIsDefault -> "Very High: $resolvedVh"
+        !highIsDefault && vhIsDefault -> "High: $resolvedHigh"
+        else -> "$resolvedHigh · $resolvedVh"
+    }
+}
+
+internal fun segmentedRowShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(24.dp)
+    index == 0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+    index == count - 1 -> RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+    else -> RoundedCornerShape(8.dp)
+}
+
 @Composable
-private fun PermissionHealthCard(
+private fun ReliabilitySummaryBanner(
+    isPending: Boolean,
+    passedCount: Int,
+    totalCount: Int,
+    blockingCount: Int,
+    warningCount: Int,
+    isAlarmVolumeMuted: Boolean,
+    onClick: () -> Unit
+) {
+    val semanticColors = LocalCalarmColors.current
+    val primary = MaterialTheme.colorScheme.primary
+    val (bg, fg, icon, headline, detail) = when {
+        isPending -> Quintuple(
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            primary,
+            Icons.Rounded.VerifiedUser,
+            "Checking device reliability…",
+            "Verifying exact alarms, notifications & background status"
+        )
+        blockingCount > 0 -> Quintuple(
+            semanticColors.statusDangerContainer,
+            semanticColors.statusDanger,
+            Icons.Rounded.ErrorOutline,
+            "$blockingCount required permission${if (blockingCount == 1) "" else "s"} missing",
+            "$passedCount of $totalCount checks ready · Tap to fix"
+        )
+        warningCount > 0 || isAlarmVolumeMuted -> Quintuple(
+            semanticColors.statusWarningContainer,
+            semanticColors.statusWarning,
+            Icons.Rounded.WarningAmber,
+            if (isAlarmVolumeMuted) "Alarm volume is muted" else "$warningCount reliability improvement${if (warningCount == 1) "" else "s"}",
+            "$passedCount of $totalCount checks ready · Review"
+        )
+        else -> Quintuple(
+            semanticColors.statusSuccessContainer,
+            semanticColors.statusSuccess,
+            Icons.Rounded.VerifiedUser,
+            "All $totalCount reliability checks ready",
+            "Exact alarms, background delivery & lock screen active"
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(bg.copy(alpha = 0.85f))
+            .border(1.dp, fg.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(fg.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+private data class Quintuple<A, B, C, D, E>(
+    val a: A,
+    val b: B,
+    val c: C,
+    val d: D,
+    val e: E
+)
+
+@Composable
+private fun SettingsHubRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    iconTint: Color,
+    badgeLabel: String?,
+    badgeContainerColor: Color?,
+    badgeContentColor: Color?,
+    shape: Shape,
+    onClick: () -> Unit
+) {
+    val isLight = LocalIsLightTheme.current
+    val semanticColors = LocalCalarmColors.current
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = if (isLight) 0.88f else 0.84f
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(shape)
+            .background(surfaceColor)
+            .border(0.75.dp, semanticColors.hairlineBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(iconTint.copy(alpha = if (isLight) 0.13f else 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (badgeLabel != null && badgeContainerColor != null && badgeContentColor != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(badgeContainerColor)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = badgeLabel,
+                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    color = badgeContentColor
+                )
+            }
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsDetailTopBar(
+    title: String,
+    onBack: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back to Settings",
+                tint = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmallEmphasized,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        trailingAction?.invoke()
+    }
+}
+
+@Composable
+private fun SettingsSectionSurface(
+    modifier: Modifier = Modifier,
+    accentRimColor: Color? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    LiquidGlassSurface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        role = GlassSurfaceRole.CARD,
+        borderAlpha = 0.20f,
+        accentRimColor = accentRimColor
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content
+        )
+    }
+}
+
+private fun LazyListScope.settingsDetailItems(
+    category: SettingsCategory,
+    state: CalarmUiState,
+    deviceIslandInfo: DeviceIslandInfo,
+    canPostPromotedLiveUpdates: Boolean,
+    selectedPriorityTier: PriorityTier,
+    onSelectPriorityTier: (PriorityTier) -> Unit,
+    onFixCheck: (DiagnosticCheck) -> Unit,
+    onRefreshHealth: () -> Unit,
+    onUpdateTierDefault: (TierDefaultProfile) -> Unit,
+    onUpdateTierDefaultSilent: (TierDefaultProfile) -> Unit,
+    onPreviewTierAlert: (PriorityTier) -> Unit,
+    onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
+    onRecorderTap: (VariableVibrationProfile) -> Unit,
+    onStopVibrationPreview: () -> Unit,
+    onSetLiveIslandWindow: (LiveIslandWindow) -> Unit,
+    onTestLiveIsland: () -> Unit,
+    onOpenLiveIslandSettings: () -> Unit,
+    onSetBackgroundStyle: (BackgroundStyle) -> Unit,
+    onSetGradientPreset: (GradientPreset) -> Unit,
+    onSetThemePolarity: (ThemePolarity) -> Unit,
+    onPickWallpaper: () -> Unit,
+    onClearWallpaper: () -> Unit,
+    onSetWallpaperDimAlpha: (Float) -> Unit,
+    onSetWallpaperUseLightText: (Boolean) -> Unit,
+    onSetBlurQuality: (BlurQuality) -> Unit,
+    onSet24HourClock: (Boolean) -> Unit,
+    onSetDefaultDelay: (Int) -> Unit,
+    updateState: AppUpdateState,
+    onSetAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (AppReleaseInfo) -> Unit,
+    onRetryUpdateDownload: (() -> Unit)?,
+    onInstallUpdate: (String) -> Unit,
+    onOpenUpdateDetails: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
+    onOpenSystemSoundSettings: () -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    when (category) {
+        SettingsCategory.HEALTH -> healthDetailItems(
+            state = state,
+            onFixCheck = onFixCheck,
+            onRefreshHealth = onRefreshHealth
+        )
+
+        SettingsCategory.PRIORITIES -> prioritiesDetailItems(
+            state = state,
+            selectedPriorityTier = selectedPriorityTier,
+            onSelectPriorityTier = onSelectPriorityTier,
+            onUpdateTierDefault = onUpdateTierDefault,
+            onUpdateTierDefaultSilent = onUpdateTierDefaultSilent,
+            onPreviewTierAlert = onPreviewTierAlert,
+            onPreviewVibration = onPreviewVibration,
+            onRecorderTap = onRecorderTap,
+            onStopVibrationPreview = onStopVibrationPreview,
+            onRefreshHealth = onRefreshHealth,
+            onShowMessage = onShowMessage
+        )
+
+        SettingsCategory.SOUND -> soundDetailItems(
+            state = state,
+            onUpdateTierDefault = onUpdateTierDefault,
+            onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+            onRefreshHealth = onRefreshHealth,
+            onShowMessage = onShowMessage
+        )
+
+        SettingsCategory.ANTI_IGNORE -> antiIgnoreDetailItems(
+            state = state,
+            onUpdateTierDefault = onUpdateTierDefault
+        )
+
+        SettingsCategory.BACKDROP -> backdropDetailItems(
+            state = state,
+            onSetBackgroundStyle = onSetBackgroundStyle,
+            onSetGradientPreset = onSetGradientPreset,
+            onSetThemePolarity = onSetThemePolarity,
+            onPickWallpaper = onPickWallpaper,
+            onClearWallpaper = onClearWallpaper,
+            onSetWallpaperDimAlpha = onSetWallpaperDimAlpha,
+            onSetWallpaperUseLightText = onSetWallpaperUseLightText,
+            onSetBlurQuality = onSetBlurQuality
+        )
+
+        SettingsCategory.ISLAND -> islandDetailItems(
+            state = state,
+            deviceIslandInfo = deviceIslandInfo,
+            canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+            onSetLiveIslandWindow = onSetLiveIslandWindow,
+            onTestLiveIsland = onTestLiveIsland,
+            onOpenLiveIslandSettings = onOpenLiveIslandSettings
+        )
+
+        SettingsCategory.CLOCK -> clockDetailItems(
+            state = state,
+            onSet24HourClock = onSet24HourClock,
+            onSetDefaultDelay = onSetDefaultDelay
+        )
+
+        SettingsCategory.UPDATES -> updatesDetailItems(
+            state = state,
+            updateState = updateState,
+            onSetAutoCheckUpdates = onSetAutoCheckUpdates,
+            onCheckForUpdates = onCheckForUpdates,
+            onDownloadUpdate = onDownloadUpdate,
+            onRetryUpdateDownload = onRetryUpdateDownload,
+            onInstallUpdate = onInstallUpdate,
+            onOpenUpdateDetails = onOpenUpdateDetails,
+            onOpenReleasesPage = onOpenReleasesPage
+        )
+    }
+}
+
+private fun LazyListScope.healthDetailItems(
     state: CalarmUiState,
     onFixCheck: (DiagnosticCheck) -> Unit,
     onRefreshHealth: () -> Unit
 ) {
     val health = state.systemHealth
-    val semanticColors = LocalCalarmColors.current
-    val applicableChecks = health.checks.filter { it.status != DiagnosticCheckStatus.NOT_APPLICABLE }
-    val readyBadgeBg = when {
-        health.blockingCount > 0 -> semanticColors.statusDangerContainer
-        health.warningCount > 0 -> semanticColors.statusWarningContainer
-        else -> semanticColors.statusSuccessContainer
-    }
-    val readyBadgeFg = when {
-        health.blockingCount > 0 -> semanticColors.statusDanger
-        health.warningCount > 0 -> semanticColors.statusWarning
-        else -> semanticColors.statusSuccess
-    }
+    val applicable = health.checks.filter { it.status != DiagnosticCheckStatus.NOT_APPLICABLE }
+    val needsAttention = applicable.filter { it.status != DiagnosticCheckStatus.OK }
+    val passing = applicable.filter { it.status == DiagnosticCheckStatus.OK }
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD,
-        accentRimColor = if (health.blockingCount > 0) semanticColors.statusDanger else null
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    item(key = "health_overview") {
+        val semanticColors = LocalCalarmColors.current
+        val isPending = isHealthEvaluationPending(health)
+        val (bg, fg) = when {
+            isPending -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.primary
+            health.blockingCount > 0 -> semanticColors.statusDangerContainer to semanticColors.statusDanger
+            health.warningCount > 0 -> semanticColors.statusWarningContainer to semanticColors.statusWarning
+            else -> semanticColors.statusSuccessContainer to semanticColors.statusSuccess
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(bg.copy(alpha = 0.80f))
+                .border(1.dp, fg.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = readyBadgeFg
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Permission & Reliability",
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(readyBadgeBg)
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = "${health.overallPassedCount}/${health.overallApplicableCount} Ready",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = readyBadgeFg
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onRefreshHealth,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh permission diagnostics",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            applicableChecks.forEach { check ->
-                DiagnosticCheckRow(
-                    check = check,
-                    onFix = { onFixCheck(check) }
+                Text(
+                    text = if (isPending) {
+                        "Checking device reliability…"
+                    } else {
+                        "${health.overallPassedCount} of ${health.overallApplicableCount} checks ready"
+                    },
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = when {
+                        isPending -> "Verifying exact alarms, notifications & background status."
+                        health.blockingCount > 0 -> "Fix blocking permissions so scheduled alarms fire reliably."
+                        health.warningCount > 0 -> "Core delivery works; optional checks can improve lock-screen behavior."
+                        else -> "Your device is configured for dependable alarm delivery."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            Spacer(Modifier.width(10.dp))
+            FilledTonalButton(
+                onClick = onRefreshHealth,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Recheck", style = MaterialTheme.typography.labelMediumEmphasized)
+            }
+        }
+    }
+
+    if (needsAttention.isNotEmpty()) {
+        item(key = "health_attention_header") {
+            Text(
+                text = "Needs Attention (${needsAttention.size})",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+        }
+        items(needsAttention, key = { "attn_${it.id.name}" }) { check ->
+            DiagnosticCheckRow(
+                check = check,
+                onFix = { onFixCheck(check) }
+            )
+        }
+    }
+
+    if (passing.isNotEmpty()) {
+        item(key = "health_passing_header") {
+            Text(
+                text = "Passing (${passing.size})",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+        items(passing, key = { "pass_${it.id.name}" }) { check ->
+            DiagnosticCheckRow(
+                check = check,
+                onFix = { onFixCheck(check) }
+            )
         }
     }
 }
 
-@Composable
-private fun PriorityDefaultsCard(
+private fun LazyListScope.prioritiesDetailItems(
     state: CalarmUiState,
     selectedPriorityTier: PriorityTier,
     onSelectPriorityTier: (PriorityTier) -> Unit,
@@ -891,38 +1412,28 @@ private fun PriorityDefaultsCard(
     onPreviewTierAlert: (PriorityTier) -> Unit,
     onPreviewVibration: (VibrationPattern, VariableVibrationProfile) -> Unit,
     onRecorderTap: (VariableVibrationProfile) -> Unit,
-    onStopVibrationPreview: () -> Unit
+    onStopVibrationPreview: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
-    val semanticColors = LocalCalarmColors.current
     val selectedProfile = state.prioritySettings.profileFor(selectedPriorityTier)
-    var pendingProfile by remember(selectedProfile) { mutableStateOf(selectedProfile) }
-    val selectedTierColors = semanticColors.forTier(selectedPriorityTier)
     val vhConfig = state.prioritySettings.veryHigh.veryHighConfig
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Tune, contentDescription = null, tint = selectedTierColors.accent)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Priority Defaults & Pre-Reminders",
-                    style = MaterialTheme.typography.titleLargeEmphasized
-                )
-            }
-
+    item(key = "priority_tier_selector") {
+        SettingsSectionSurface {
             PriorityTierSelector(
                 selected = selectedPriorityTier,
                 veryHighDismissalMode = vhConfig.dismissalMode,
-                onSelect = onSelectPriorityTier
+                onSelect = { tier ->
+                    onStopVibrationPreview()
+                    onSelectPriorityTier(tier)
+                }
             )
+        }
+    }
 
+    item(key = "priority_pre_reminders") {
+        SettingsSectionSurface {
             PreReminderSelector(
                 selectedMinutes = selectedProfile.preReminders.leadMinutes,
                 defaultMinutes = selectedProfile.preReminders.leadMinutes,
@@ -947,132 +1458,178 @@ private fun PriorityDefaultsCard(
                 onResetToDefault = {},
                 tier = selectedPriorityTier
             )
+        }
+    }
 
-            if (selectedPriorityTier == PriorityTier.HIGH) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Default alert mode", style = MaterialTheme.typography.labelLargeEmphasized)
-                    ExpressiveConnectedButtonGroup(
-                        options = AlertMode.entries,
-                        selectedOption = selectedProfile.alertMode,
-                        onSelect = { mode ->
-                            onUpdateTierDefault(selectedProfile.copy(alertMode = mode))
-                        },
-                        accentColor = selectedTierColors.accent,
-                        onAccentColor = selectedTierColors.onAccent
-                    ) { mode, isSelected ->
-                        val shortLabel = when (mode) {
-                            AlertMode.SOUND_AND_VIBRATE -> "Sound+Vib"
-                            AlertMode.VIBRATE_ONLY -> "Vibrate"
-                            AlertMode.SOUND_ONLY -> "Sound"
-                        }
-                        Text(
-                            text = shortLabel,
-                            style = if (isSelected) {
-                                MaterialTheme.typography.labelMediumEmphasized
-                            } else {
-                                MaterialTheme.typography.labelMedium
+    if (selectedPriorityTier == PriorityTier.HIGH || selectedPriorityTier == PriorityTier.VERY_HIGH) {
+        item(key = "priority_audio_behavior_${selectedPriorityTier.name}") {
+            val tierColors = LocalCalarmColors.current.forTier(selectedPriorityTier)
+            SettingsSectionSurface {
+                if (selectedPriorityTier == PriorityTier.HIGH) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Default alert mode", style = MaterialTheme.typography.labelLargeEmphasized)
+                        ExpressiveConnectedButtonGroup(
+                            options = AlertMode.entries,
+                            selectedOption = selectedProfile.alertMode,
+                            onSelect = { mode ->
+                                onUpdateTierDefault(selectedProfile.copy(alertMode = mode))
                             },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent
+                        ) { mode, isSelected ->
+                            val shortLabel = when (mode) {
+                                AlertMode.SOUND_AND_VIBRATE -> "Sound+Vib"
+                                AlertMode.VIBRATE_ONLY -> "Vibrate"
+                                AlertMode.SOUND_ONLY -> "Sound"
+                            }
+                            Text(
+                                text = shortLabel,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (selectedProfile.alertMode != AlertMode.VIBRATE_ONLY) {
+                        AlarmSoundSelectorRow(
+                            title = "Default alarm sound",
+                            selectedUri = selectedProfile.ringtoneUri,
+                            selectedTitle = selectedProfile.ringtoneTitle,
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent,
+                            onSelectSound = { uri, title ->
+                                onUpdateTierDefault(
+                                    selectedProfile.copy(ringtoneUri = uri, ringtoneTitle = title)
+                                )
+                            },
+                            onError = onShowMessage,
+                            onVolumeChanged = onRefreshHealth
+                        )
+
+                        SettingsSwitchRow(
+                            title = "Gradual volume crescendo",
+                            subtitle = "Smoothly ramps High alarm volume over 20s",
+                            checked = selectedProfile.crescendoEnabled,
+                            accent = tierColors.accent,
+                            onAccent = tierColors.onAccent,
+                            onCheckedChange = { enabled ->
+                                onUpdateTierDefault(selectedProfile.copy(crescendoEnabled = enabled))
+                            }
                         )
                     }
-                }
 
-                if (selectedProfile.alertMode != AlertMode.VIBRATE_ONLY) {
-                    SettingsSwitchRow(
-                        title = "Gradual volume crescendo",
-                        subtitle = "Smoothly ramps High alarm volume over 20s",
-                        checked = selectedProfile.crescendoEnabled,
-                        accent = selectedTierColors.accent,
-                        onAccent = selectedTierColors.onAccent,
-                        onCheckedChange = { enabled ->
-                            onUpdateTierDefault(selectedProfile.copy(crescendoEnabled = enabled))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Default High dismiss style", style = MaterialTheme.typography.labelLargeEmphasized)
+                        ExpressiveConnectedButtonGroup(
+                            options = DismissChallenge.entries,
+                            selectedOption = selectedProfile.highDismissChallenge,
+                            onSelect = { challenge ->
+                                onUpdateTierDefault(selectedProfile.copy(highDismissChallenge = challenge))
+                            },
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent
+                        ) { challenge, isSelected ->
+                            val shortLabel = when (challenge) {
+                                DismissChallenge.NONE -> "Tap"
+                                DismissChallenge.SLIDE -> "Slide"
+                                DismissChallenge.MATH -> "Math"
+                            }
+                            Text(
+                                text = shortLabel,
+                                style = if (isSelected) {
+                                    MaterialTheme.typography.labelMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
+                                maxLines = 1
+                            )
                         }
+                    }
+                } else {
+                    AlarmSoundSelectorRow(
+                        title = "Default alarm sound",
+                        selectedUri = selectedProfile.ringtoneUri,
+                        selectedTitle = selectedProfile.ringtoneTitle,
+                        accentColor = tierColors.accent,
+                        onAccentColor = tierColors.onAccent,
+                        onSelectSound = { uri, title ->
+                            onUpdateTierDefault(
+                                selectedProfile.copy(ringtoneUri = uri, ringtoneTitle = title)
+                            )
+                        },
+                        onError = onShowMessage,
+                        onVolumeChanged = onRefreshHealth
+                    )
+                }
+            }
+        }
+    }
+
+    if (selectedPriorityTier != PriorityTier.HIGH || selectedProfile.alertMode != AlertMode.SOUND_ONLY) {
+        item(key = "priority_vibration_${selectedPriorityTier.name}") {
+            val tierColors = LocalCalarmColors.current.forTier(selectedPriorityTier)
+            var pendingProfile by remember(selectedProfile) { mutableStateOf(selectedProfile) }
+            SettingsSectionSurface {
+                key(selectedPriorityTier) {
+                    VariableVibrationDesigner(
+                        selectedPattern = selectedProfile.vibrationPattern,
+                        profile = selectedProfile.vibrationProfile,
+                        accentColor = tierColors.accent,
+                        onAccentColor = tierColors.onAccent,
+                        onPatternSelected = { pat ->
+                            val next = pendingProfile.copy(vibrationPattern = pat)
+                            pendingProfile = next
+                            onUpdateTierDefault(next)
+                        },
+                        onProfileChanged = { updatedProfile ->
+                            val next = pendingProfile.copy(vibrationProfile = updatedProfile)
+                            pendingProfile = next
+                            onUpdateTierDefaultSilent(next)
+                        },
+                        onPreviewPattern = onPreviewVibration,
+                        onRecorderTap = onRecorderTap,
+                        title = "Default vibration pattern",
+                        onStopPreview = onStopVibrationPreview
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Default High dismiss style", style = MaterialTheme.typography.labelLargeEmphasized)
-                    ExpressiveConnectedButtonGroup(
-                        options = DismissChallenge.entries,
-                        selectedOption = selectedProfile.highDismissChallenge,
-                        onSelect = { challenge ->
-                            onUpdateTierDefault(selectedProfile.copy(highDismissChallenge = challenge))
-                        },
-                        accentColor = selectedTierColors.accent,
-                        onAccentColor = selectedTierColors.onAccent
-                    ) { challenge, isSelected ->
-                        val shortLabel = when (challenge) {
-                            DismissChallenge.NONE -> "Tap"
-                            DismissChallenge.SLIDE -> "Slide"
-                            DismissChallenge.MATH -> "Math"
-                        }
+                if (selectedPriorityTier == PriorityTier.VERY_HIGH) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tierColors.container.copy(alpha = 0.65f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = tierColors.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
-                            text = shortLabel,
-                            style = if (isSelected) {
-                                MaterialTheme.typography.labelMediumEmphasized
-                            } else {
-                                MaterialTheme.typography.labelMedium
-                            },
-                            maxLines = 1
+                            text = "Stage 2 escalation overrides to maximum urgency pulse",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tierColors.onContainer
                         )
                     }
                 }
             }
+        }
+    }
 
-            if (selectedPriorityTier != PriorityTier.HIGH || selectedProfile.alertMode != AlertMode.SOUND_ONLY) {
+    if (selectedPriorityTier != PriorityTier.LOW) {
+        item(key = "priority_snooze_${selectedPriorityTier.name}") {
+            val tierColors = LocalCalarmColors.current.forTier(selectedPriorityTier)
+            SettingsSectionSurface {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    key(selectedPriorityTier) {
-                        VariableVibrationDesigner(
-                            selectedPattern = selectedProfile.vibrationPattern,
-                            profile = selectedProfile.vibrationProfile,
-                            accentColor = selectedTierColors.accent,
-                            onAccentColor = selectedTierColors.onAccent,
-                            onPatternSelected = { pat ->
-                                val next = pendingProfile.copy(vibrationPattern = pat)
-                                pendingProfile = next
-                                onUpdateTierDefault(next)
-                            },
-                            onProfileChanged = { updatedProfile ->
-                                val next = pendingProfile.copy(vibrationProfile = updatedProfile)
-                                pendingProfile = next
-                                onUpdateTierDefaultSilent(next)
-                            },
-                            onPreviewPattern = onPreviewVibration,
-                            onRecorderTap = onRecorderTap,
-                            title = "Default vibration pattern",
-                            onStopPreview = onStopVibrationPreview
-                        )
-                    }
-
-                    if (selectedPriorityTier == PriorityTier.VERY_HIGH) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(selectedTierColors.container.copy(alpha = 0.65f))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = selectedTierColors.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Stage 2 escalation overrides to maximum urgency pulse",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = selectedTierColors.onContainer
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (selectedPriorityTier != PriorityTier.LOW) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Default snooze duration", style = MaterialTheme.typography.labelLargeEmphasized)
                     ExpressiveConnectedButtonGroup(
                         options = listOf(5, 10, 15, 20, 30),
@@ -1080,8 +1637,8 @@ private fun PriorityDefaultsCard(
                         onSelect = { mins ->
                             onUpdateTierDefault(selectedProfile.copy(snoozeDurationMin = mins))
                         },
-                        accentColor = selectedTierColors.accent,
-                        onAccentColor = selectedTierColors.onAccent,
+                        accentColor = tierColors.accent,
+                        onAccentColor = tierColors.onAccent,
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                     ) { mins, isSelected ->
                         Text(
@@ -1097,7 +1654,7 @@ private fun PriorityDefaultsCard(
                 }
 
                 if (selectedPriorityTier == PriorityTier.MEDIUM || selectedPriorityTier == PriorityTier.HIGH) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Max snoozes allowed", style = MaterialTheme.typography.labelLargeEmphasized)
                         ExpressiveConnectedButtonGroup(
                             options = listOf(0, 1, 2, 3, 5),
@@ -1105,8 +1662,8 @@ private fun PriorityDefaultsCard(
                             onSelect = { maxVal ->
                                 onUpdateTierDefault(selectedProfile.copy(maxSnoozeCount = maxVal))
                             },
-                            accentColor = selectedTierColors.accent,
-                            onAccentColor = selectedTierColors.onAccent,
+                            accentColor = tierColors.accent,
+                            onAccentColor = tierColors.onAccent,
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) { maxVal, isSelected ->
                             Text(
@@ -1122,65 +1679,121 @@ private fun PriorityDefaultsCard(
                     }
                 }
             }
+        }
+    }
 
-            Button(
-                onClick = { onPreviewTierAlert(selectedPriorityTier) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = selectedTierColors.accent,
-                    contentColor = selectedTierColors.onAccent
-                )
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Preview ${selectedPriorityTier.displayName} Alert",
-                    style = MaterialTheme.typography.labelLargeEmphasized
-                )
-            }
+    item(key = "priority_preview_cta") {
+        val tierColors = LocalCalarmColors.current.forTier(selectedPriorityTier)
+        Button(
+            onClick = { onPreviewTierAlert(selectedPriorityTier) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp),
+            shape = RoundedCornerShape(22.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = tierColors.accent,
+                contentColor = tierColors.onAccent
+            )
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Preview ${selectedPriorityTier.displayName} Alert",
+                style = MaterialTheme.typography.titleMediumEmphasized
+            )
+        }
+    }
+}
+
+private fun LazyListScope.soundDetailItems(
+    state: CalarmUiState,
+    onUpdateTierDefault: (TierDefaultProfile) -> Unit,
+    onOpenSystemSoundSettings: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    item(key = "sound_tier_tones") {
+        val semanticColors = LocalCalarmColors.current
+        val highProfile = state.prioritySettings.high
+        val vhProfile = state.prioritySettings.veryHigh
+
+        SettingsSectionSurface {
+            Text(
+                text = "Default alarm tones",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Choose default sounds for audible tiers. Individual alarms can override these inside any template.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            AlarmSoundSelectorRow(
+                title = "High priority sound",
+                selectedUri = highProfile.ringtoneUri,
+                selectedTitle = highProfile.ringtoneTitle,
+                accentColor = semanticColors.high.accent,
+                onAccentColor = semanticColors.high.onAccent,
+                onSelectSound = { uri, title ->
+                    onUpdateTierDefault(highProfile.copy(ringtoneUri = uri, ringtoneTitle = title))
+                },
+                onError = onShowMessage,
+                onVolumeChanged = onRefreshHealth
+            )
+
+            AlarmSoundSelectorRow(
+                title = "Very High priority sound",
+                selectedUri = vhProfile.ringtoneUri,
+                selectedTitle = vhProfile.ringtoneTitle,
+                accentColor = semanticColors.veryHigh.accent,
+                onAccentColor = semanticColors.veryHigh.onAccent,
+                onSelectSound = { uri, title ->
+                    onUpdateTierDefault(vhProfile.copy(ringtoneUri = uri, ringtoneTitle = title))
+                },
+                onError = onShowMessage,
+                onVolumeChanged = onRefreshHealth
+            )
+        }
+    }
+
+    item(key = "sound_alarm_volume") {
+        val accent = MaterialTheme.colorScheme.primary
+        SettingsSectionSurface {
+            AlarmVolumeControlPanel(
+                accentColor = accent,
+                onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+                onVolumeChanged = onRefreshHealth
+            )
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AntiIgnoreCard(
+private fun LazyListScope.antiIgnoreDetailItems(
     state: CalarmUiState,
     onUpdateTierDefault: (TierDefaultProfile) -> Unit
 ) {
     val vhProfile = state.prioritySettings.veryHigh
     val vhConfig = vhProfile.veryHighConfig
-    val vhColors = LocalCalarmColors.current.veryHigh
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD,
-        accentRimColor = vhColors.accent
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = vhColors.accent)
-                Spacer(Modifier.width(8.dp))
+    item(key = "anti_ignore_gate") {
+        val vhColors = LocalCalarmColors.current.veryHigh
+        SettingsSectionSurface(accentRimColor = vhColors.accent.copy(alpha = 0.65f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Very High Anti-Ignore & Dismissal",
-                    style = MaterialTheme.typography.titleLargeEmphasized
+                    text = "Dismissal gate",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Very High alerts require deliberate confirmation to stop and disarm re-triggers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Text(
-                text = "Dismissal gate",
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            val modeRows = VeryHighDismissalMode.entries.chunked(2)
+            val modeRows = remember { VeryHighDismissalMode.entries.chunked(2) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 modeRows.forEach { rowModes ->
                     Row(
@@ -1211,7 +1824,7 @@ private fun AntiIgnoreCard(
 
             when (vhConfig.dismissalMode) {
                 VeryHighDismissalMode.PRESS_AND_HOLD -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Hold duration", style = MaterialTheme.typography.labelLargeEmphasized)
                         ExpressiveConnectedButtonGroup(
                             options = listOf(2, 3, 5),
@@ -1239,7 +1852,7 @@ private fun AntiIgnoreCard(
                 }
 
                 VeryHighDismissalMode.MATH_CHALLENGE -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Math problems to solve", style = MaterialTheme.typography.labelLargeEmphasized)
                         ExpressiveConnectedButtonGroup(
                             options = listOf(1, 2, 3),
@@ -1267,7 +1880,7 @@ private fun AntiIgnoreCard(
                 }
 
                 VeryHighDismissalMode.PATTERN_CHECK -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Pattern nodes to trace", style = MaterialTheme.typography.labelLargeEmphasized)
                         ExpressiveConnectedButtonGroup(
                             options = listOf(4, 5, 6),
@@ -1295,7 +1908,7 @@ private fun AntiIgnoreCard(
                 }
 
                 VeryHighDismissalMode.TYPE_CONFIRMATION -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Wake confirmation phrase", style = MaterialTheme.typography.labelLargeEmphasized)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("ON IT", "AWAKE", "READY", "FOCUS").forEach { phrase ->
@@ -1318,8 +1931,19 @@ private fun AntiIgnoreCard(
 
                 VeryHighDismissalMode.DRAG_TO_UNLOCK -> Unit
             }
+        }
+    }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    item(key = "anti_ignore_escalation") {
+        val vhColors = LocalCalarmColors.current.veryHigh
+        SettingsSectionSurface {
+            Text(
+                text = "Escalation & Safety Net",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Escalation delay before Stage 2", style = MaterialTheme.typography.labelLargeEmphasized)
                 ExpressiveConnectedButtonGroup(
                     options = listOf(15, 30, 60),
@@ -1345,7 +1969,7 @@ private fun AntiIgnoreCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Anti-ignore re-trigger interval", style = MaterialTheme.typography.labelLargeEmphasized)
                 val selectedInterval = if (!vhConfig.safetyNetEnabled) 0 else vhConfig.safetyNetIntervalMinutes
                 ExpressiveConnectedButtonGroup(
@@ -1379,7 +2003,7 @@ private fun AntiIgnoreCard(
             }
 
             if (vhConfig.safetyNetEnabled) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Max safety-net re-triggers", style = MaterialTheme.typography.labelLargeEmphasized)
                     ExpressiveConnectedButtonGroup(
                         options = listOf(3, 6, 0),
@@ -1412,10 +2036,21 @@ private fun AntiIgnoreCard(
                     }
                 }
             }
+        }
+    }
+
+    item(key = "anti_ignore_overrides") {
+        val vhColors = LocalCalarmColors.current.veryHigh
+        SettingsSectionSurface {
+            Text(
+                text = "System overrides",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
             SettingsSwitchRow(
                 title = "Boost alarm volume during escalation",
-                subtitle = "Temporarily raises low system alarm stream volume and restores it afterward",
+                subtitle = "Temporarily raises low system alarm volume and restores it afterward",
                 checked = vhConfig.boostSystemAlarmStream,
                 accent = vhColors.accent,
                 onAccent = vhColors.onAccent,
@@ -1429,8 +2064,8 @@ private fun AntiIgnoreCard(
             )
 
             SettingsSwitchRow(
-                title = "Bypass DND when permitted",
-                subtitle = "Breaks through Do Not Disturb when Android policy access is granted",
+                title = "Bypass Do Not Disturb when permitted",
+                subtitle = "Breaks through DND when Android policy access is granted",
                 checked = vhConfig.bypassDndWhenPermitted,
                 accent = vhColors.accent,
                 onAccent = vhColors.onAccent,
@@ -1446,8 +2081,7 @@ private fun AntiIgnoreCard(
     }
 }
 
-@Composable
-private fun BackdropContrastCard(
+private fun LazyListScope.backdropDetailItems(
     state: CalarmUiState,
     onSetBackgroundStyle: (BackgroundStyle) -> Unit,
     onSetGradientPreset: (GradientPreset) -> Unit,
@@ -1455,44 +2089,40 @@ private fun BackdropContrastCard(
     onPickWallpaper: () -> Unit,
     onClearWallpaper: () -> Unit,
     onSetWallpaperDimAlpha: (Float) -> Unit,
-    onSetWallpaperUseLightText: (Boolean) -> Unit
+    onSetWallpaperUseLightText: (Boolean) -> Unit,
+    onSetBlurQuality: (BlurQuality) -> Unit
 ) {
-    val prefs = state.preferences
-    val semanticColors = LocalCalarmColors.current
-    val isLight = LocalIsLightTheme.current
-    val accent = MaterialTheme.colorScheme.primary
-    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
-    val onAccent = accent.accessibleInkColor()
+    item(key = "backdrop_style") {
+        val prefs = state.preferences
+        val semanticColors = LocalCalarmColors.current
+        val accent = MaterialTheme.colorScheme.primary
+        val onAccent = accent.accessibleInkColor()
 
-    var localWallpaperDim by remember(prefs.wallpaperDimAlpha) {
-        mutableFloatStateOf(prefs.wallpaperDimAlpha)
-    }
+        var localWallpaperDim by remember(prefs.wallpaperDimAlpha) {
+            mutableFloatStateOf(prefs.wallpaperDimAlpha)
+        }
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Palette, contentDescription = null, tint = adaptedAccent)
-                Spacer(Modifier.width(8.dp))
-                Text("Backdrop & Contrast", style = MaterialTheme.typography.titleLargeEmphasized)
+        SettingsSectionSurface {
+            Text(
+                text = "Backdrop & Contrast",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            val topStyles = remember {
+                listOf(
+                    BackgroundStyle.MATERIAL_DYNAMIC,
+                    BackgroundStyle.PURE_BLACK,
+                    BackgroundStyle.PURE_WHITE
+                )
             }
-
-            val topStyles = listOf(
-                BackgroundStyle.MATERIAL_DYNAMIC,
-                BackgroundStyle.PURE_BLACK,
-                BackgroundStyle.PURE_WHITE
-            )
-            val bottomStyles = listOf(
-                BackgroundStyle.GRADIENT,
-                BackgroundStyle.TEMPLATE_TONAL,
-                BackgroundStyle.CUSTOM_WALLPAPER
-            )
+            val bottomStyles = remember {
+                listOf(
+                    BackgroundStyle.GRADIENT,
+                    BackgroundStyle.TEMPLATE_TONAL,
+                    BackgroundStyle.CUSTOM_WALLPAPER
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExpressiveConnectedButtonGroup(
@@ -1551,7 +2181,7 @@ private fun BackdropContrastCard(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Studio gradient preset", style = MaterialTheme.typography.labelLargeEmphasized)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(GradientPreset.entries) { preset ->
+                            items(GradientPreset.entries, key = { it.name }) { preset ->
                                 val isSelected = prefs.gradientPreset == preset
                                 Column(
                                     modifier = Modifier
@@ -1705,84 +2335,19 @@ private fun BackdropContrastCard(
             }
         }
     }
-}
 
-@Composable
-private fun BackdropStyleSegmentContent(
-    style: BackgroundStyle,
-    isSelected: Boolean,
-    accent: Color
-) {
-    val swatchColor = when (style) {
-        BackgroundStyle.MATERIAL_DYNAMIC -> MaterialTheme.colorScheme.primaryContainer
-        BackgroundStyle.PURE_BLACK -> Color(0xFF0A0A0D)
-        BackgroundStyle.PURE_WHITE -> Color(0xFFF6F8FC)
-        BackgroundStyle.GRADIENT -> Color(0xFF1E324B)
-        BackgroundStyle.TEMPLATE_TONAL -> accent
-        BackgroundStyle.CUSTOM_WALLPAPER -> Color(0xFF526D82)
-    }
-    val shortLabel = when (style) {
-        BackgroundStyle.MATERIAL_DYNAMIC -> "Material"
-        BackgroundStyle.PURE_BLACK -> "AMOLED"
-        BackgroundStyle.PURE_WHITE -> "Paper"
-        BackgroundStyle.GRADIENT -> "Gradient"
-        BackgroundStyle.TEMPLATE_TONAL -> "Tonal"
-        BackgroundStyle.CUSTOM_WALLPAPER -> "Photo"
-    }
-    val onAccent = accent.accessibleInkColor()
-    val swatchBorderColor = if (isSelected) {
-        onAccent.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(swatchColor)
-                .border(0.75.dp, swatchBorderColor, CircleShape)
-        )
-        Text(
-            text = shortLabel,
-            style = if (isSelected) {
-                MaterialTheme.typography.labelMediumEmphasized
-            } else {
-                MaterialTheme.typography.labelMedium
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
+    item(key = "backdrop_glass_quality") {
+        val prefs = state.preferences
+        val isLight = LocalIsLightTheme.current
+        val accent = MaterialTheme.colorScheme.primary
+        val adaptedAccent = accent.adaptForTextOnSurface(isLight)
+        val onAccent = accent.accessibleInkColor()
 
-@Composable
-private fun LiquidGlassQualityCard(
-    state: CalarmUiState,
-    onSetBlurQuality: (BlurQuality) -> Unit
-) {
-    val prefs = state.preferences
-    val isLight = LocalIsLightTheme.current
-    val accent = MaterialTheme.colorScheme.primary
-    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
-    val onAccent = accent.accessibleInkColor()
-
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        SettingsSectionSurface {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = adaptedAccent)
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = adaptedAccent, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Liquid Glass Surface", style = MaterialTheme.typography.titleLargeEmphasized)
+                Text("Glass & Blur Quality", style = MaterialTheme.typography.titleMediumEmphasized)
             }
 
             ExpressiveConnectedButtonGroup(
@@ -1818,8 +2383,7 @@ private fun LiquidGlassQualityCard(
     }
 }
 
-@Composable
-private fun LiveIslandCard(
+private fun LazyListScope.islandDetailItems(
     state: CalarmUiState,
     deviceIslandInfo: DeviceIslandInfo,
     canPostPromotedLiveUpdates: Boolean,
@@ -1827,41 +2391,24 @@ private fun LiveIslandCard(
     onTestLiveIsland: () -> Unit,
     onOpenLiveIslandSettings: () -> Unit
 ) {
-    val prefs = state.preferences
-    val semanticColors = LocalCalarmColors.current
-    val isLight = LocalIsLightTheme.current
-    val accent = MaterialTheme.colorScheme.primary
-    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
-    val onAccent = accent.accessibleInkColor()
+    item(key = "island_status") {
+        val semanticColors = LocalCalarmColors.current
+        val isLight = LocalIsLightTheme.current
+        val adaptedAccent = MaterialTheme.colorScheme.primary.adaptForTextOnSurface(isLight)
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        SettingsSectionSurface {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.SmartButton, contentDescription = null, tint = adaptedAccent)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(deviceIslandInfo.featureName, style = MaterialTheme.typography.titleLargeEmphasized)
-                        Text(
-                            deviceIslandInfo.osName,
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = adaptedAccent
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(deviceIslandInfo.featureName, style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        text = deviceIslandInfo.osName,
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        color = adaptedAccent
+                    )
                 }
 
                 Box(
@@ -1896,8 +2443,16 @@ private fun LiveIslandCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
             )
+        }
+    }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    item(key = "island_controls") {
+        val prefs = state.preferences
+        val accent = MaterialTheme.colorScheme.primary
+        val onAccent = accent.accessibleInkColor()
+
+        SettingsSectionSurface {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("When to show live countdown capsule", style = MaterialTheme.typography.labelLargeEmphasized)
                 ExpressiveConnectedButtonGroup(
                     options = LiveIslandWindow.entries,
@@ -1962,33 +2517,17 @@ private fun LiveIslandCard(
     }
 }
 
-@Composable
-private fun ClockDefaultsCard(
+private fun LazyListScope.clockDetailItems(
     state: CalarmUiState,
     onSet24HourClock: (Boolean) -> Unit,
     onSetDefaultDelay: (Int) -> Unit
 ) {
-    val prefs = state.preferences
-    val isLight = LocalIsLightTheme.current
-    val accent = MaterialTheme.colorScheme.primary
-    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
-    val onAccent = accent.accessibleInkColor()
+    item(key = "clock_defaults") {
+        val prefs = state.preferences
+        val accent = MaterialTheme.colorScheme.primary
+        val onAccent = accent.accessibleInkColor()
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = adaptedAccent)
-                Spacer(Modifier.width(8.dp))
-                Text("Clock & Quick Delay Defaults", style = MaterialTheme.typography.titleLargeEmphasized)
-            }
-
+        SettingsSectionSurface {
             SettingsSwitchRow(
                 title = "24-hour clock",
                 subtitle = "Format all alarm times, timelines, and ringing dials in 24-hour time",
@@ -2022,8 +2561,7 @@ private fun ClockDefaultsCard(
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun AppUpdatesCard(
+private fun LazyListScope.updatesDetailItems(
     state: CalarmUiState,
     updateState: AppUpdateState,
     onSetAutoCheckUpdates: (Boolean) -> Unit,
@@ -2034,99 +2572,86 @@ private fun AppUpdatesCard(
     onOpenUpdateDetails: () -> Unit,
     onOpenReleasesPage: () -> Unit
 ) {
-    val prefs = state.preferences
-    val semanticColors = LocalCalarmColors.current
-    val isLight = LocalIsLightTheme.current
-    val reducedMotion = LocalReducedMotion.current
-    val accent = MaterialTheme.colorScheme.primary
-    val adaptedAccent = accent.adaptForTextOnSurface(isLight)
-    val onAccent = accent.accessibleInkColor()
+    item(key = "updates_panel") {
+        val prefs = state.preferences
+        val semanticColors = LocalCalarmColors.current
+        val isLight = LocalIsLightTheme.current
+        val reducedMotion = LocalReducedMotion.current
+        val accent = MaterialTheme.colorScheme.primary
+        val adaptedAccent = accent.adaptForTextOnSurface(isLight)
+        val onAccent = accent.accessibleInkColor()
 
-    val badgeBg: Color
-    val badgeFg: Color
-    val badgeLabel: String
-    when (updateState) {
-        is AppUpdateState.Checking -> {
-            badgeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-            badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
-            badgeLabel = "Checking…"
+        val badgeBg: Color
+        val badgeFg: Color
+        val badgeLabel: String
+        when (updateState) {
+            is AppUpdateState.Checking -> {
+                badgeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
+                badgeLabel = "Checking…"
+            }
+            is AppUpdateState.UpdateAvailable -> {
+                badgeBg = accent.copy(alpha = 0.18f)
+                badgeFg = adaptedAccent
+                badgeLabel = "v${updateState.release.versionName} New"
+            }
+            is AppUpdateState.Downloading -> {
+                badgeBg = accent.copy(alpha = 0.18f)
+                badgeFg = adaptedAccent
+                badgeLabel = "${(updateState.progress * 100f).roundToInt()}%"
+            }
+            is AppUpdateState.ReadyToInstall -> {
+                badgeBg = semanticColors.statusSuccessContainer
+                badgeFg = semanticColors.statusSuccess
+                badgeLabel = "Ready"
+            }
+            is AppUpdateState.UpToDate -> {
+                badgeBg = semanticColors.statusSuccessContainer
+                badgeFg = semanticColors.statusSuccess
+                badgeLabel = "Up to date"
+            }
+            is AppUpdateState.Error -> {
+                badgeBg = semanticColors.statusWarningContainer
+                badgeFg = semanticColors.statusWarning
+                badgeLabel = "Retry"
+            }
+            AppUpdateState.Idle -> {
+                badgeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
+                badgeLabel = "v${BuildConfig.VERSION_NAME}"
+            }
         }
-        is AppUpdateState.UpdateAvailable -> {
-            badgeBg = accent.copy(alpha = 0.18f)
-            badgeFg = adaptedAccent
-            badgeLabel = "v${updateState.release.versionName} New"
-        }
-        is AppUpdateState.Downloading -> {
-            badgeBg = accent.copy(alpha = 0.18f)
-            badgeFg = adaptedAccent
-            badgeLabel = "${(updateState.progress * 100f).roundToInt()}%"
-        }
-        is AppUpdateState.ReadyToInstall -> {
-            badgeBg = semanticColors.statusSuccessContainer
-            badgeFg = semanticColors.statusSuccess
-            badgeLabel = "Ready"
-        }
-        is AppUpdateState.UpToDate -> {
-            badgeBg = semanticColors.statusSuccessContainer
-            badgeFg = semanticColors.statusSuccess
-            badgeLabel = "Up to date"
-        }
-        is AppUpdateState.Error -> {
-            badgeBg = semanticColors.statusWarningContainer
-            badgeFg = semanticColors.statusWarning
-            badgeLabel = "Retry"
-        }
-        AppUpdateState.Idle -> {
-            badgeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-            badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
-            badgeLabel = "v${BuildConfig.VERSION_NAME}"
-        }
-    }
 
-    val lastCheckedLabel = remember(prefs.lastUpdateCheckEpochMs) {
-        if (prefs.lastUpdateCheckEpochMs <= 0L) {
-            "Checks GitHub Releases (LoLyeah/Calarm)"
-        } else {
-            val dt = Instant.ofEpochMilli(prefs.lastUpdateCheckEpochMs)
-                .atZone(ZoneId.systemDefault())
-                .toLocalDateTime()
-            "Last checked ${dt.format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))}"
+        val lastCheckedLabel = remember(prefs.lastUpdateCheckEpochMs) {
+            if (prefs.lastUpdateCheckEpochMs <= 0L) {
+                "Checks GitHub Releases (LoLyeah/Calarm)"
+            } else {
+                val dt = Instant.ofEpochMilli(prefs.lastUpdateCheckEpochMs)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDateTime()
+                "Last checked ${dt.format(SETTINGS_LAST_CHECKED_FMT)}"
+            }
         }
-    }
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        role = GlassSurfaceRole.CARD,
-        accentRimColor = if (updateState is AppUpdateState.UpdateAvailable || updateState is AppUpdateState.ReadyToInstall) {
-            accent
-        } else {
-            null
-        }
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        SettingsSectionSurface(
+            accentRimColor = if (updateState is AppUpdateState.UpdateAvailable || updateState is AppUpdateState.ReadyToInstall) {
+                accent
+            } else {
+                null
+            }
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = adaptedAccent)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("App Updates", style = MaterialTheme.typography.titleLargeEmphasized)
-                        Text(
-                            text = lastCheckedLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("GitHub Releases", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        text = lastCheckedLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -2375,12 +2900,68 @@ private fun AppUpdatesCard(
                         .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(18.dp)
                 ) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Releases")
                 }
             }
         }
+    }
+
+    item(key = "updates_about") {
+        AboutCalarmCard()
+    }
+}
+
+@Composable
+private fun BackdropStyleSegmentContent(
+    style: BackgroundStyle,
+    isSelected: Boolean,
+    accent: Color
+) {
+    val swatchColor = when (style) {
+        BackgroundStyle.MATERIAL_DYNAMIC -> MaterialTheme.colorScheme.primaryContainer
+        BackgroundStyle.PURE_BLACK -> Color(0xFF0A0A0D)
+        BackgroundStyle.PURE_WHITE -> Color(0xFFF6F8FC)
+        BackgroundStyle.GRADIENT -> Color(0xFF1E324B)
+        BackgroundStyle.TEMPLATE_TONAL -> accent
+        BackgroundStyle.CUSTOM_WALLPAPER -> Color(0xFF526D82)
+    }
+    val shortLabel = when (style) {
+        BackgroundStyle.MATERIAL_DYNAMIC -> "Material"
+        BackgroundStyle.PURE_BLACK -> "AMOLED"
+        BackgroundStyle.PURE_WHITE -> "Paper"
+        BackgroundStyle.GRADIENT -> "Gradient"
+        BackgroundStyle.TEMPLATE_TONAL -> "Tonal"
+        BackgroundStyle.CUSTOM_WALLPAPER -> "Photo"
+    }
+    val onAccent = accent.accessibleInkColor()
+    val swatchBorderColor = if (isSelected) {
+        onAccent.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(swatchColor)
+                .border(0.75.dp, swatchBorderColor, CircleShape)
+        )
+        Text(
+            text = shortLabel,
+            style = if (isSelected) {
+                MaterialTheme.typography.labelMediumEmphasized
+            } else {
+                MaterialTheme.typography.labelMedium
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -2392,8 +2973,9 @@ private fun AboutCalarmCard() {
 
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        role = GlassSurfaceRole.SUBTLE
+        shape = RoundedCornerShape(24.dp),
+        role = GlassSurfaceRole.SUBTLE,
+        borderAlpha = 0.16f
     ) {
         Row(
             modifier = Modifier
@@ -2403,9 +2985,9 @@ private fun AboutCalarmCard() {
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.16f)),
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.Code, contentDescription = null, tint = adaptedAccent)
@@ -2417,8 +2999,8 @@ private fun AboutCalarmCard() {
                     style = MaterialTheme.typography.titleMediumEmphasized
                 )
                 Text(
-                    text = "Free & Open Source · GNU GPL v3.0 · Liquid Glass × Material 3 Expressive",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Free & Open Source · GNU GPL v3.0 · Material 3 Expressive",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -2433,26 +3015,27 @@ private fun DiagnosticCheckRow(
     onFix: () -> Unit
 ) {
     val semanticColors = LocalCalarmColors.current
+    val isLight = LocalIsLightTheme.current
     val (statusIcon, statusTint, rowContainer) = when (check.status) {
         DiagnosticCheckStatus.OK -> Triple(
             Icons.Rounded.CheckCircle,
             semanticColors.statusSuccess,
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isLight) 0.86f else 0.78f)
         )
         DiagnosticCheckStatus.WARNING -> Triple(
             Icons.Rounded.WarningAmber,
             semanticColors.statusWarning,
-            semanticColors.statusWarningContainer.copy(alpha = 0.55f)
+            semanticColors.statusWarningContainer.copy(alpha = 0.65f)
         )
         DiagnosticCheckStatus.BLOCKING -> Triple(
             Icons.Rounded.ErrorOutline,
             semanticColors.statusDanger,
-            semanticColors.statusDangerContainer.copy(alpha = 0.65f)
+            semanticColors.statusDangerContainer.copy(alpha = 0.72f)
         )
         DiagnosticCheckStatus.NOT_APPLICABLE -> Triple(
             Icons.Rounded.CheckCircle,
             semanticColors.inkMuted,
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.03f)
+            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.50f)
         )
     }
 
@@ -2460,7 +3043,7 @@ private fun DiagnosticCheckRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 58.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(rowContainer)
             .border(
                 width = 1.dp,
@@ -2469,10 +3052,10 @@ private fun DiagnosticCheckRow(
                 } else {
                     statusTint.copy(alpha = 0.35f)
                 },
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(20.dp)
             )
             .clickable(enabled = check.status != DiagnosticCheckStatus.OK, onClick = onFix)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -2493,7 +3076,7 @@ private fun DiagnosticCheckRow(
             ) {
                 Text(
                     text = check.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2509,12 +3092,12 @@ private fun DiagnosticCheckRow(
             if (check.status != DiagnosticCheckStatus.OK) {
                 Text(
                     text = check.detail,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            if (check.affectedTiers.isNotEmpty()) {
+            if (check.affectedTiers.isNotEmpty() && check.status != DiagnosticCheckStatus.OK) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2656,7 +3239,7 @@ private fun SettingsSwitchRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(10.dp))
         Switch(

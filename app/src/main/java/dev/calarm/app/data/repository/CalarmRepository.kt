@@ -142,18 +142,29 @@ class CalarmRepository @Inject constructor(
         overrides: ItemPriorityOverrides? = null,
         alertMode: AlertMode? = null,
         vibrationPattern: VibrationPattern? = null,
-        snoozeDurationMin: Int? = null
+        snoozeDurationMin: Int? = null,
+        ringtoneUri: String? = null,
+        ringtoneTitle: String? = null
     ): TemplateItem {
         val settings = prefsRepo.getPrioritySettings()
+        val resolvedRingtoneUri = (ringtoneUri ?: overrides?.ringtoneUri)?.takeIf { it.isNotBlank() }
+        val resolvedRingtoneTitle = if (resolvedRingtoneUri != null) {
+            (ringtoneTitle ?: overrides?.ringtoneTitle)?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val effectiveOverrides = if (
             overrides != null ||
             alertMode != null ||
             vibrationPattern != null ||
-            snoozeDurationMin != null
+            snoozeDurationMin != null ||
+            resolvedRingtoneUri != null
         ) {
             (overrides ?: ItemPriorityOverrides()).copy(
                 alertMode = alertMode ?: overrides?.alertMode,
                 vibrationPattern = vibrationPattern ?: overrides?.vibrationPattern,
+                ringtoneUri = resolvedRingtoneUri,
+                ringtoneTitle = resolvedRingtoneTitle,
                 snoozeDurationMin = snoozeDurationMin ?: overrides?.snoozeDurationMin
             )
         } else {
@@ -171,6 +182,8 @@ class CalarmRepository @Inject constructor(
                     note = note.trim(),
                     hour = hour.coerceIn(0, 23),
                     minute = minute.coerceIn(0, 59),
+                    ringtoneUri = resolvedRingtoneUri,
+                    ringtoneTitle = resolvedRingtoneTitle,
                     priorityTier = priorityTier,
                     useGlobalTierDefaults = finalUseGlobal,
                     overrides = effectiveOverrides
@@ -190,6 +203,8 @@ class CalarmRepository @Inject constructor(
             note = note.trim(),
             hour = hour.coerceIn(0, 23),
             minute = minute.coerceIn(0, 59),
+            ringtoneUri = resolvedRingtoneUri,
+            ringtoneTitle = resolvedRingtoneTitle,
             priorityTier = priorityTier,
             useGlobalTierDefaults = finalUseGlobal,
             overrides = effectiveOverrides

@@ -31,6 +31,16 @@ object EffectiveAlertPolicyResolver {
         val snoozeMin = (overrides?.snoozeDurationMin ?: profile.snoozeDurationMin).coerceIn(1, 60)
         val maxSnooze = (overrides?.maxSnoozeCount ?: profile.maxSnoozeCount).coerceIn(0, 10)
 
+        val resolvedRingtoneUri = overrides?.ringtoneUri?.takeIf { it.isNotBlank() }
+            ?: item.ringtoneUri?.takeIf { it.isNotBlank() }
+            ?: profile.ringtoneUri?.takeIf { it.isNotBlank() }
+        val resolvedRingtoneTitle = when {
+            overrides?.ringtoneUri?.isNotBlank() == true -> overrides.ringtoneTitle?.takeIf { it.isNotBlank() }
+            item.ringtoneUri?.isNotBlank() == true -> item.ringtoneTitle?.takeIf { it.isNotBlank() }
+            profile.ringtoneUri?.isNotBlank() == true -> profile.ringtoneTitle?.takeIf { it.isNotBlank() }
+            else -> null
+        }
+
         return when (tier) {
             PriorityTier.LOW -> {
                 val preReminders = sanitizePreReminders(
@@ -92,6 +102,7 @@ object EffectiveAlertPolicyResolver {
                 val resolvedAlertMode = overrides?.alertMode ?: profile.alertMode
                 val resolvedChallenge = overrides?.highDismissChallenge ?: profile.highDismissChallenge
                 val crescendo = overrides?.crescendoEnabled ?: profile.crescendoEnabled
+                val playsAudio = resolvedAlertMode != AlertMode.VIBRATE_ONLY
                 val preReminders = sanitizePreReminders(
                     config = rawPreReminders,
                     allowLiveCountdown = true
@@ -99,7 +110,7 @@ object EffectiveAlertPolicyResolver {
                 EffectiveAlertPolicy(
                     tier = PriorityTier.HIGH,
                     usesForegroundService = true,
-                    playAlarmAudio = resolvedAlertMode != AlertMode.VIBRATE_ONLY,
+                    playAlarmAudio = playsAudio,
                     persistentVibration = resolvedAlertMode != AlertMode.SOUND_ONLY,
                     fullScreenTakeover = true,
                     bypassDndWhenPermitted = false,
@@ -107,7 +118,9 @@ object EffectiveAlertPolicyResolver {
                     alertMode = resolvedAlertMode,
                     vibrationPattern = vibrationPattern,
                     vibrationProfile = vibrationProfile,
-                    crescendoEnabled = crescendo && resolvedAlertMode != AlertMode.VIBRATE_ONLY,
+                    ringtoneUri = if (playsAudio) resolvedRingtoneUri else null,
+                    ringtoneTitle = if (playsAudio) resolvedRingtoneTitle else null,
+                    crescendoEnabled = crescendo && playsAudio,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
                     highDismissChallenge = resolvedChallenge,
@@ -136,6 +149,8 @@ object EffectiveAlertPolicyResolver {
                     alertMode = AlertMode.SOUND_AND_VIBRATE,
                     vibrationPattern = vibrationPattern,
                     vibrationProfile = vibrationProfile,
+                    ringtoneUri = resolvedRingtoneUri,
+                    ringtoneTitle = resolvedRingtoneTitle,
                     crescendoEnabled = true,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,

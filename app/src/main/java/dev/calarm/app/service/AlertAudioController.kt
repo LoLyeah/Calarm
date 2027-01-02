@@ -8,10 +8,12 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.UserManager
+import androidx.core.net.toUri
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.calarm.app.R
 import dev.calarm.app.data.prefs.UserPreferencesRepository
+import dev.calarm.app.domain.model.AlarmSoundTokens
 import dev.calarm.app.domain.policy.AlertEscalationCurve
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,10 +70,16 @@ class AlertAudioController @Inject constructor(
             .build()
 
         val effectiveGain = clampGainForCallState(initialGain)
+        if (customUri == AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI) {
+            val started = startPlayerWithBundledFallback(attrs, effectiveGain)
+            isPlaying = started
+            return started
+        }
+
         val candidateUris = buildList {
-            customUri?.takeIf { it.isNotBlank() }?.let { raw ->
-                runCatching { Uri.parse(raw) }.getOrNull()?.let { add(it) }
-            }
+            customUri
+                ?.takeIf { it.isNotBlank() && it != AlarmSoundTokens.SYSTEM_DEFAULT_URI }
+                ?.let { raw -> runCatching { raw.toUri() }.getOrNull()?.let { add(it) } }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { add(it) }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { add(it) }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { add(it) }
@@ -211,7 +219,11 @@ class AlertAudioController @Inject constructor(
         return runCatching {
             player = MediaPlayer().apply {
                 setAudioAttributes(attrs)
-                setDataSource(context, uri)
+                if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    setDataSource(uri.path)
+                } else {
+                    setDataSource(context, uri)
+                }
                 isLooping = true
                 prepare()
                 setVolume(gain, gain)

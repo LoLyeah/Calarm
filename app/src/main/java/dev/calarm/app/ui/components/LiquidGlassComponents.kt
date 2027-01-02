@@ -74,7 +74,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -203,6 +202,8 @@ fun LiquidGlassSurface(
         ?: tintColor?.accessibleInkColor()
         ?: colorScheme.onSurface
 
+    val useRealtimeBackdrop = role == GlassSurfaceRole.CHROME && blurQuality != BlurQuality.SOLID_MATERIAL
+
     val glassStyle = remember(shape, clearGlass) {
         val base = if (clearGlass) GlassStyle.clear else GlassStyle.regular
         base.then { shape(shape) }
@@ -211,35 +212,55 @@ fun LiquidGlassSurface(
         HazeBlurStyle { blurRadius(blurRadius) }
     }
 
-    val overlayBrush = when {
-        isLight && hasCustomTint -> Brush.verticalGradient(
-            colors = listOf(
-                resolvedTint.copy(alpha = (effectiveAlpha + 0.08f).coerceIn(0.60f, 0.95f)),
-                resolvedTint.copy(alpha = effectiveAlpha.coerceIn(0.54f, 0.92f))
-            )
-        )
+    val cardGlassAlpha = remember(effectiveAlpha, blurQuality, isLight, hasCustomTint, isAmoled) {
+        when (blurQuality) {
+            BlurQuality.LIQUID_GLASS -> when {
+                hasCustomTint -> (effectiveAlpha + 0.08f).coerceIn(0.62f, 0.94f)
+                isLight -> (effectiveAlpha + 0.16f).coerceIn(0.76f, 0.94f)
+                isAmoled -> (effectiveAlpha + 0.10f).coerceIn(0.78f, 0.94f)
+                else -> (effectiveAlpha + 0.14f).coerceIn(0.72f, 0.92f)
+            }
+            BlurQuality.SOFT_BLUR -> when {
+                hasCustomTint -> (effectiveAlpha + 0.12f).coerceIn(0.66f, 0.95f)
+                isLight -> (effectiveAlpha + 0.22f).coerceIn(0.82f, 0.95f)
+                else -> (effectiveAlpha + 0.18f).coerceIn(0.78f, 0.94f)
+            }
+            BlurQuality.SOLID_MATERIAL -> 1f
+        }
+    }
 
-        isLight -> Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = (effectiveAlpha + 0.22f).coerceIn(0.68f, 0.92f)),
-                resolvedTint.copy(alpha = (effectiveAlpha + 0.14f).coerceIn(0.62f, 0.86f))
+    val overlayBrush = remember(isLight, hasCustomTint, resolvedTint, effectiveAlpha, cardGlassAlpha, useRealtimeBackdrop) {
+        val baseAlpha = if (useRealtimeBackdrop) effectiveAlpha else cardGlassAlpha
+        when {
+            isLight && hasCustomTint -> Brush.verticalGradient(
+                colors = listOf(
+                    resolvedTint.copy(alpha = (baseAlpha + 0.06f).coerceIn(0.62f, 0.96f)),
+                    resolvedTint.copy(alpha = baseAlpha.coerceIn(0.56f, 0.94f))
+                )
             )
-        )
 
-        hasCustomTint -> Brush.verticalGradient(
-            colors = listOf(
-                lerp(resolvedTint, Color.White, 0.04f).copy(alpha = (effectiveAlpha * 0.90f).coerceIn(0.54f, 0.94f)),
-                resolvedTint.copy(alpha = effectiveAlpha.coerceIn(0.58f, 0.96f))
+            isLight -> Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = (baseAlpha + 0.16f).coerceIn(0.76f, 0.96f)),
+                    resolvedTint.copy(alpha = (baseAlpha + 0.08f).coerceIn(0.68f, 0.92f))
+                )
             )
-        )
 
-        else -> Brush.verticalGradient(
-            colors = listOf(
-                lerp(resolvedTint, Color.White, 0.05f).copy(alpha = (effectiveAlpha * 0.88f).coerceIn(0.56f, 0.94f)),
-                resolvedTint.copy(alpha = (effectiveAlpha * 0.94f).coerceIn(0.60f, 0.96f)),
-                lerp(resolvedTint, Color.Black, 0.06f).copy(alpha = (effectiveAlpha * 0.98f).coerceIn(0.64f, 0.98f))
+            hasCustomTint -> Brush.verticalGradient(
+                colors = listOf(
+                    lerp(resolvedTint, Color.White, 0.05f).copy(alpha = (baseAlpha * 0.92f).coerceIn(0.58f, 0.95f)),
+                    resolvedTint.copy(alpha = baseAlpha.coerceIn(0.62f, 0.96f))
+                )
             )
-        )
+
+            else -> Brush.verticalGradient(
+                colors = listOf(
+                    lerp(resolvedTint, Color.White, 0.06f).copy(alpha = (baseAlpha * 0.90f).coerceIn(0.62f, 0.95f)),
+                    resolvedTint.copy(alpha = (baseAlpha * 0.95f).coerceIn(0.66f, 0.97f)),
+                    lerp(resolvedTint, Color.Black, 0.05f).copy(alpha = (baseAlpha * 0.98f).coerceIn(0.70f, 0.98f))
+                )
+            )
+        }
     }
 
     val solidFallbackColor = when {
@@ -250,8 +271,16 @@ fun LiquidGlassSurface(
         else -> colorScheme.surfaceContainerLow
     }
 
-    val effectModifier = when (blurQuality) {
-        BlurQuality.LIQUID_GLASS -> Modifier
+    val effectModifier = when {
+        blurQuality == BlurQuality.SOLID_MATERIAL -> Modifier
+            .clip(shape)
+            .background(solidFallbackColor)
+
+        !useRealtimeBackdrop -> Modifier
+            .clip(shape)
+            .background(overlayBrush)
+
+        blurQuality == BlurQuality.LIQUID_GLASS -> Modifier
             .clip(shape)
             .hazeGlass(
                 input = HazeInput.Sources(hazeState),
@@ -259,7 +288,7 @@ fun LiquidGlassSurface(
             )
             .background(overlayBrush)
 
-        BlurQuality.SOFT_BLUR -> Modifier
+        else -> Modifier
             .clip(shape)
             .hazeBlur(
                 input = HazeInput.Sources(hazeState),
@@ -272,10 +301,6 @@ fun LiquidGlassSurface(
                     else -> resolvedTint.copy(alpha = (effectiveAlpha + 0.14f).coerceIn(0.64f, 0.92f))
                 }
             )
-
-        BlurQuality.SOLID_MATERIAL -> Modifier
-            .clip(shape)
-            .background(solidFallbackColor)
     }
 
     val borderWidth = when {
@@ -283,30 +308,32 @@ fun LiquidGlassSurface(
         role == GlassSurfaceRole.CHROME -> 1.25.dp
         else -> 1.dp
     }
-    val specularRim = when {
-        accentRimColor != null -> Brush.linearGradient(
-            colors = listOf(
-                accentRimColor.copy(alpha = if (isLight) 0.62f else 0.76f),
-                accentRimColor.copy(alpha = if (isLight) 0.24f else 0.28f),
-                accentRimColor.copy(alpha = if (isLight) 0.44f else 0.54f)
+    val specularRim = remember(accentRimColor, isLight, semanticColors.hairlineBorder, borderAlpha) {
+        when {
+            accentRimColor != null -> Brush.linearGradient(
+                colors = listOf(
+                    accentRimColor.copy(alpha = if (isLight) 0.62f else 0.76f),
+                    accentRimColor.copy(alpha = if (isLight) 0.24f else 0.28f),
+                    accentRimColor.copy(alpha = if (isLight) 0.44f else 0.54f)
+                )
             )
-        )
 
-        isLight -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.92f),
-                semanticColors.hairlineBorder,
-                semanticColors.hairlineBorder.copy(alpha = (semanticColors.hairlineBorder.alpha + 0.05f).coerceAtMost(0.24f))
+            isLight -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.92f),
+                    semanticColors.hairlineBorder,
+                    semanticColors.hairlineBorder.copy(alpha = (semanticColors.hairlineBorder.alpha + 0.05f).coerceAtMost(0.24f))
+                )
             )
-        )
 
-        else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = (borderAlpha * 1.20f).coerceAtMost(0.48f)),
-                Color.White.copy(alpha = borderAlpha * 0.22f),
-                Color.White.copy(alpha = borderAlpha * 0.52f)
+            else -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = (borderAlpha * 1.20f).coerceAtMost(0.48f)),
+                    Color.White.copy(alpha = borderAlpha * 0.22f),
+                    Color.White.copy(alpha = borderAlpha * 0.52f)
+                )
             )
-        )
+        }
     }
 
     Box(
@@ -531,7 +558,7 @@ fun FloatingGlassDock(
             ) {
                 val tabs = CalarmTab.entries
                 val slotWidth = maxWidth / tabs.size
-                val indicatorOffset by animateDpAsState(
+                val indicatorOffsetState = animateDpAsState(
                     targetValue = slotWidth * selectedTab.ordinal,
                     animationSpec = spatialDpSpec,
                     label = "navIndicatorOffset"
@@ -539,7 +566,7 @@ fun FloatingGlassDock(
 
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
+                        .graphicsLayer { translationX = indicatorOffsetState.value.toPx() }
                         .width(slotWidth)
                         .height(slotHeight)
                         .clip(RoundedCornerShape(26.dp))
@@ -1308,11 +1335,11 @@ fun NextUpMiniBar(
     onQuickDelay: () -> Unit,
     onOpenDelaySheet: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    surfaceRole: GlassSurfaceRole = GlassSurfaceRole.CHROME
 ) {
     val haptics = LocalHapticFeedback.current
     val isLight = LocalIsLightTheme.current
-    val reducedMotion = LocalReducedMotion.current
     val tier = nextInstance.effectivePolicy.tier
     val tierColors = LocalCalarmColors.current.forTier(tier)
     val accent = Color(nextInstance.template.accentColorArgb)
@@ -1327,7 +1354,7 @@ fun NextUpMiniBar(
                 onOpenDelaySheet()
             },
         shape = RoundedCornerShape(if (compact) 22.dp else 26.dp),
-        role = GlassSurfaceRole.CHROME,
+        role = surfaceRole,
         borderAlpha = 0.34f,
         accentRimColor = if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) tierColors.accent else null
     ) {
@@ -1423,26 +1450,15 @@ fun NextUpMiniBar(
                 }
             }
 
-            if (reducedMotion || tier == PriorityTier.LOW || tier == PriorityTier.MEDIUM) {
-                LinearProgressIndicator(
-                    progress = { countdownProgress.coerceIn(0.04f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(50)),
-                    color = if (tier == PriorityTier.LOW) adaptedAccent else tierColors.accent,
-                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                )
-            } else {
-                LinearWavyProgressIndicator(
-                    progress = { countdownProgress.coerceIn(0.05f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp),
-                    color = tierColors.accent,
-                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                )
-            }
+            LinearProgressIndicator(
+                progress = { countdownProgress.coerceIn(0.04f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) 6.dp else 5.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = if (tier == PriorityTier.LOW) adaptedAccent else tierColors.accent,
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+            )
         }
     }
 }

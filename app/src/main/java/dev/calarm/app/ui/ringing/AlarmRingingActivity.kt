@@ -33,6 +33,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -76,7 +78,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -93,6 +97,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -146,6 +151,62 @@ import kotlinx.coroutines.flow.flowOf
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
+
+private val ALERT_TIME_24H_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val ALERT_TIME_12H_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm")
+
+internal data class AlertClockDialMetrics(
+    val outerSizeDp: Float,
+    val ringSizeDp: Float,
+    val coreSizeDp: Float,
+    val timeFontSp: Float,
+    val timeLineHeightSp: Float,
+    val amPmFontSp: Float
+)
+
+internal fun resolveAlertClockDialMetrics(
+    compact: Boolean,
+    narrow: Boolean,
+    fontScale: Float
+): AlertClockDialMetrics {
+    val outer = when {
+        compact -> 236f
+        narrow -> 280f
+        else -> 304f
+    }
+    val ring = when {
+        compact -> 204f
+        narrow -> 244f
+        else -> 264f
+    }
+    val core = when {
+        compact -> 176f
+        narrow -> 212f
+        else -> 228f
+    }
+    val baseTimeSp = when {
+        compact -> 36f
+        narrow -> 44f
+        else -> 48f
+    }
+    val baseAmPmSp = if (compact) 13f else 15f
+    val safeScale = if (fontScale.isFinite() && fontScale > 0f) {
+        fontScale.coerceIn(0.85f, 1.12f) / fontScale
+    } else {
+        1f
+    }
+    return AlertClockDialMetrics(
+        outerSizeDp = outer,
+        ringSizeDp = ring,
+        coreSizeDp = core,
+        timeFontSp = baseTimeSp * safeScale,
+        timeLineHeightSp = (baseTimeSp + 4f) * safeScale,
+        amPmFontSp = baseAmPmSp * safeScale
+    )
+}
+
+internal fun computeMillisToNextMinute(now: LocalTime): Long =
+    ((60L - now.second) * 1_000L - now.nano / 1_000_000L).coerceIn(250L, 60_000L)
 
 @AndroidEntryPoint
 class AlarmRingingActivity : ComponentActivity() {
@@ -420,10 +481,18 @@ private fun AlarmRingingScreen(
 
     val completionFadeSpec = calarmFastEffectsSpec<Float>()
     val completionScaleSpec = calarmSlowSpatialSpec<Float>()
-    val nightstandColorScheme = remember(tierColors.accent, tierColors.onAccent) {
+    val nightstandSemanticColors = remember {
+        resolveCalarmSemanticColors(
+            isLight = false,
+            backgroundStyle = BackgroundStyle.PURE_BLACK,
+            surfaceContainer = Color(0xFF14151B)
+        )
+    }
+    val nightstandTierColors = nightstandSemanticColors.forTier(tier)
+    val nightstandColorScheme = remember(nightstandTierColors.accent, nightstandTierColors.onAccent) {
         darkColorScheme(
-            primary = tierColors.accent,
-            onPrimary = tierColors.onAccent,
+            primary = nightstandTierColors.accent,
+            onPrimary = nightstandTierColors.onAccent,
             background = Color.Black,
             onBackground = Color(0xFFE2D9CE),
             surface = Color(0xFF101014),
@@ -439,13 +508,10 @@ private fun AlarmRingingScreen(
             outlineVariant = Color(0xFF2C2C33)
         )
     }
-    val nightstandSemanticColors = remember {
-        resolveCalarmSemanticColors(
-            isLight = false,
-            backgroundStyle = BackgroundStyle.PURE_BLACK,
-            surfaceContainer = Color(0xFF14151B)
-        )
-    }
+    val baseColorScheme = MaterialTheme.colorScheme
+    val baseIsLight = LocalIsLightTheme.current
+    val baseContentColor = LocalContentColor.current
+    val foregroundTierColors = if (isNightstandDim) nightstandTierColors else tierColors
 
     Box(modifier = Modifier.fillMaxSize()) {
         DynamicAmbientBackground(
@@ -480,29 +546,41 @@ private fun AlarmRingingScreen(
             )
         }
 
-        AnimatedContent(
-            targetState = completionMessage,
-            transitionSpec = {
-                if (reducedMotion) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    (fadeIn(completionFadeSpec) + scaleIn(completionScaleSpec, initialScale = 0.92f)) togetherWith
-                        fadeOut(completionFadeSpec)
-                }
-            },
-            label = "alertCompletionBeat"
-        ) { doneLabel ->
+        MaterialTheme(
+            colorScheme = if (isNightstandDim) nightstandColorScheme else baseColorScheme,
+            typography = MaterialTheme.typography,
+            shapes = MaterialTheme.shapes
+        ) {
+            CompositionLocalProvider(
+                LocalIsLightTheme provides if (isNightstandDim) false else baseIsLight,
+                LocalCalarmColors provides if (isNightstandDim) nightstandSemanticColors else semanticColors,
+                LocalContentColor provides if (isNightstandDim) Color(0xFFE2D9CE) else baseContentColor
+            ) {
+                AnimatedContent(
+                    targetState = completionMessage,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(completionFadeSpec) + scaleIn(completionScaleSpec, initialScale = 0.92f)) togetherWith
+                                fadeOut(completionFadeSpec)
+                        }
+                    },
+                    label = "alertCompletionBeat"
+                ) { doneLabel ->
             if (doneLabel != null) {
                 CompletionBeatOverlay(
                     message = doneLabel,
                     title = payload.title
                 )
             } else {
-                val heroColumn: @Composable (Modifier) -> Unit = { colModifier ->
-                    Column(
-                        modifier = colModifier,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                val topHeaderBar: @Composable (Modifier) -> Unit = { barModifier ->
+                    Row(
+                        modifier = barModifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = if (isVeryHigh) Alignment.Top else Alignment.CenterVertically
                     ) {
                         if (isVeryHigh) {
                             VeryHighTelemetryStrip(
@@ -514,17 +592,40 @@ private fun AlarmRingingScreen(
                                 isRetrigger = isRetrigger,
                                 isServiceActive = activeState != null,
                                 nightstandDim = isNightstandDim,
-                                modifier = Modifier.padding(end = if (canUseNightstandDim && !isLandscape) 56.dp else 0.dp)
+                                modifier = Modifier.weight(1f)
                             )
                         } else {
-                            AlertContextBadge(
-                                tier = tier,
-                                templateName = payload.templateName,
-                                nightstandDim = isNightstandDim,
-                                modifier = Modifier.padding(horizontal = if (canUseNightstandDim && !isLandscape) 56.dp else 0.dp)
-                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                AlertContextBadge(
+                                    tier = tier,
+                                    templateName = payload.templateName,
+                                    nightstandDim = isNightstandDim
+                                )
+                            }
                         }
 
+                        if (canUseNightstandDim) {
+                            NightstandDimToggleButton(
+                                active = isNightstandDim,
+                                accentColor = foregroundTierColors.accent,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    nightstandDimRequested = !nightstandDimRequested
+                                }
+                            )
+                        }
+                    }
+                }
+
+                val heroCenterContent: @Composable (Modifier) -> Unit = { colModifier ->
+                    Column(
+                        modifier = colModifier,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 20.dp)
+                    ) {
                         AlertClockWithBeacon(
                             tier = tier,
                             escalationStage = escalationStage,
@@ -534,10 +635,14 @@ private fun AlarmRingingScreen(
                             clockInk = clockInk,
                             subtleInk = subtleInk,
                             compact = isLandscape,
+                            narrow = adaptive.isNarrowCompact,
                             nightstandDim = isNightstandDim
                         )
 
                         Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -584,330 +689,329 @@ private fun AlarmRingingScreen(
                 }
 
                 val controlsColumn: @Composable (Modifier) -> Unit = { ctrlModifier ->
-                    val renderControls: @Composable () -> Unit = {
-                        Column(
-                            modifier = ctrlModifier.widthIn(max = 460.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (canSnooze) {
-                                SnoozePanel(
-                                    tier = tier,
-                                    policy = policy,
-                                    snoozeCountUsed = snoozeCountUsed,
-                                    nightstandDim = isNightstandDim,
-                                    onSnooze = { mins ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSnooze(mins)
-                                    }
-                                )
-                            }
-
-                            when (tier) {
-                                PriorityTier.MEDIUM, PriorityTier.LOW -> {
-                                    Button(
-                                        onClick = {
-                                            CalarmHaptics.confirm(context)
-                                            triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(64.dp),
-                                        shape = RoundedCornerShape(32.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = tierColors.accent,
-                                            contentColor = tierColors.onAccent
-                                        )
-                                    ) {
-                                        Icon(
-                                            imageVector = if (tier == PriorityTier.MEDIUM) {
-                                                Icons.Rounded.Vibration
-                                            } else {
-                                                Icons.Rounded.AlarmOff
-                                            },
-                                            contentDescription = null
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = if (tier == PriorityTier.MEDIUM) {
-                                                "Turn Off Vibration"
-                                            } else {
-                                                "I'm on it"
-                                            },
-                                            style = MaterialTheme.typography.titleMediumEmphasized
-                                        )
-                                    }
+                    Column(
+                        modifier = ctrlModifier.widthIn(max = 460.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (canSnooze) {
+                            SnoozePanel(
+                                tier = tier,
+                                policy = policy,
+                                snoozeCountUsed = snoozeCountUsed,
+                                nightstandDim = isNightstandDim,
+                                onSnooze = { mins ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSnooze(mins)
                                 }
+                            )
+                        }
 
-                                PriorityTier.HIGH -> {
-                                    when (policy.highDismissChallenge) {
-                                        DismissChallenge.NONE -> {
-                                            Button(
-                                                onClick = {
-                                                    CalarmHaptics.confirm(context)
-                                                    triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                                },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(64.dp),
-                                                shape = RoundedCornerShape(32.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = tierColors.accent,
-                                                    contentColor = tierColors.onAccent
-                                                )
-                                            ) {
-                                                Icon(Icons.Rounded.AlarmOff, contentDescription = null)
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(
-                                                    text = "I'm on it · Dismiss",
-                                                    style = MaterialTheme.typography.titleMediumEmphasized
-                                                )
-                                            }
-                                        }
-
-                                        DismissChallenge.SLIDE -> {
-                                            DragToUnlockGate(
-                                                label = "Slide to dismiss",
-                                                releaseLabel = "Release to dismiss",
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                                }
-                                            )
-                                        }
-
-                                        DismissChallenge.MATH -> {
-                                            QuickMathKeypadGate(
-                                                problemCount = 1,
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                PriorityTier.VERY_HIGH -> {
-                                    val vhConfig = policy.veryHighConfig
-                                    val gateMode = policy.veryHighDismissalMode
-                                        ?: vhConfig?.dismissalMode
-                                        ?: VeryHighDismissalMode.PRESS_AND_HOLD
-
-                                    ExpressiveConnectedButtonGroup(
-                                        options = listOf(
-                                            SafetyNetStateMachine.ACTION_IM_ON_IT,
-                                            SafetyNetStateMachine.ACTION_COMPLETED
-                                        ),
-                                        selectedOption = selectedVeryHighIntent,
-                                        onSelect = { selectedVeryHighIntent = it },
-                                        accentColor = tierColors.accent,
-                                        onAccentColor = tierColors.onAccent,
-                                        unselectedContainerColor = if (isNightstandDim) {
-                                            Color(0xFF1A1B22)
+                        when (tier) {
+                            PriorityTier.MEDIUM, PriorityTier.LOW -> {
+                                Button(
+                                    onClick = {
+                                        CalarmHaptics.confirm(context)
+                                        triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp),
+                                    shape = RoundedCornerShape(32.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = foregroundTierColors.accent,
+                                        contentColor = foregroundTierColors.onAccent
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (tier == PriorityTier.MEDIUM) {
+                                            Icons.Rounded.Vibration
                                         } else {
-                                            tierColors.container.copy(alpha = 0.72f)
+                                            Icons.Rounded.AlarmOff
                                         },
-                                        unselectedContentColor = if (isNightstandDim) {
-                                            Color(0xFFE2D9CE)
-                                        } else {
-                                            tierColors.onContainer
-                                        },
-                                        minHeight = 48.dp
-                                    ) { actionKey, isSelected ->
-                                        val label = if (actionKey == SafetyNetStateMachine.ACTION_COMPLETED) {
-                                            "Completed"
+                                        contentDescription = null
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = if (tier == PriorityTier.MEDIUM) {
+                                            "Turn Off Vibration"
                                         } else {
                                             "I'm on it"
+                                        },
+                                        style = MaterialTheme.typography.titleMediumEmphasized
+                                    )
+                                }
+                            }
+
+                            PriorityTier.HIGH -> {
+                                when (policy.highDismissChallenge) {
+                                    DismissChallenge.NONE -> {
+                                        Button(
+                                            onClick = {
+                                                CalarmHaptics.confirm(context)
+                                                triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(64.dp),
+                                            shape = RoundedCornerShape(32.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = foregroundTierColors.accent,
+                                                contentColor = foregroundTierColors.onAccent
+                                            )
+                                        ) {
+                                            Icon(Icons.Rounded.AlarmOff, contentDescription = null)
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = "I'm on it · Dismiss",
+                                                style = MaterialTheme.typography.titleMediumEmphasized
+                                            )
                                         }
-                                        Text(
-                                            text = label,
-                                            style = if (isSelected) {
-                                                MaterialTheme.typography.labelLargeEmphasized
-                                            } else {
-                                                MaterialTheme.typography.labelLarge
+                                    }
+
+                                    DismissChallenge.SLIDE -> {
+                                        DragToUnlockGate(
+                                            label = "Slide to dismiss",
+                                            releaseLabel = "Release to dismiss",
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
                                             }
                                         )
                                     }
 
-                                    val intentLabel = if (selectedVeryHighIntent == SafetyNetStateMachine.ACTION_COMPLETED) {
+                                    DismissChallenge.MATH -> {
+                                        QuickMathKeypadGate(
+                                            problemCount = 1,
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(SafetyNetStateMachine.ACTION_IM_ON_IT)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            PriorityTier.VERY_HIGH -> {
+                                val vhConfig = policy.veryHighConfig
+                                val gateMode = policy.veryHighDismissalMode
+                                    ?: vhConfig?.dismissalMode
+                                    ?: VeryHighDismissalMode.PRESS_AND_HOLD
+
+                                ExpressiveConnectedButtonGroup(
+                                    options = listOf(
+                                        SafetyNetStateMachine.ACTION_IM_ON_IT,
+                                        SafetyNetStateMachine.ACTION_COMPLETED
+                                    ),
+                                    selectedOption = selectedVeryHighIntent,
+                                    onSelect = { selectedVeryHighIntent = it },
+                                    accentColor = foregroundTierColors.accent,
+                                    onAccentColor = foregroundTierColors.onAccent,
+                                    unselectedContainerColor = if (isNightstandDim) {
+                                        Color(0xFF1A1B22)
+                                    } else {
+                                        foregroundTierColors.container.copy(alpha = 0.72f)
+                                    },
+                                    unselectedContentColor = if (isNightstandDim) {
+                                        Color(0xFFE2D9CE)
+                                    } else {
+                                        foregroundTierColors.onContainer
+                                    },
+                                    minHeight = 48.dp
+                                ) { actionKey, isSelected ->
+                                    val label = if (actionKey == SafetyNetStateMachine.ACTION_COMPLETED) {
                                         "Completed"
                                     } else {
                                         "I'm on it"
                                     }
-
-                                    when (gateMode) {
-                                        VeryHighDismissalMode.PRESS_AND_HOLD -> {
-                                            HoldToConfirmGate(
-                                                holdDurationSeconds = vhConfig?.holdDurationSeconds ?: 3,
-                                                actionLabel = intentLabel,
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(selectedVeryHighIntent)
-                                                }
-                                            )
+                                    Text(
+                                        text = label,
+                                        style = if (isSelected) {
+                                            MaterialTheme.typography.labelLargeEmphasized
+                                        } else {
+                                            MaterialTheme.typography.labelLarge
                                         }
+                                    )
+                                }
 
-                                        VeryHighDismissalMode.DRAG_TO_UNLOCK -> {
-                                            DragToUnlockGate(
-                                                label = "Drag to confirm · $intentLabel",
-                                                releaseLabel = "Release · $intentLabel",
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(selectedVeryHighIntent)
-                                                }
-                                            )
-                                        }
+                                val intentLabel = if (selectedVeryHighIntent == SafetyNetStateMachine.ACTION_COMPLETED) {
+                                    "Completed"
+                                } else {
+                                    "I'm on it"
+                                }
 
-                                        VeryHighDismissalMode.MATH_CHALLENGE -> {
-                                            QuickMathKeypadGate(
-                                                problemCount = vhConfig?.mathProblemCount ?: 1,
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(selectedVeryHighIntent)
-                                                }
-                                            )
-                                        }
+                                when (gateMode) {
+                                    VeryHighDismissalMode.PRESS_AND_HOLD -> {
+                                        HoldToConfirmGate(
+                                            holdDurationSeconds = vhConfig?.holdDurationSeconds ?: 3,
+                                            actionLabel = intentLabel,
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(selectedVeryHighIntent)
+                                            }
+                                        )
+                                    }
 
-                                        VeryHighDismissalMode.PATTERN_CHECK -> {
-                                            PatternTraceGate(
-                                                nodeCount = vhConfig?.patternNodeCount ?: 4,
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(selectedVeryHighIntent)
-                                                }
-                                            )
-                                        }
+                                    VeryHighDismissalMode.DRAG_TO_UNLOCK -> {
+                                        DragToUnlockGate(
+                                            label = "Drag to confirm · $intentLabel",
+                                            releaseLabel = "Release · $intentLabel",
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(selectedVeryHighIntent)
+                                            }
+                                        )
+                                    }
 
-                                        VeryHighDismissalMode.TYPE_CONFIRMATION -> {
-                                            TypingConfirmGate(
-                                                targetPhrase = vhConfig?.confirmationPhrase ?: "ON IT",
-                                                accentColor = tierColors.accent,
-                                                onAccentColor = tierColors.onAccent,
-                                                onGestureEngagedChanged = { engaged ->
-                                                    AlarmRingingService.setGestureVibrationDucking(engaged)
-                                                },
-                                                onGatePassed = {
-                                                    triggerCompletionBeat(selectedVeryHighIntent)
-                                                }
-                                            )
-                                        }
+                                    VeryHighDismissalMode.MATH_CHALLENGE -> {
+                                        QuickMathKeypadGate(
+                                            problemCount = vhConfig?.mathProblemCount ?: 1,
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(selectedVeryHighIntent)
+                                            }
+                                        )
+                                    }
+
+                                    VeryHighDismissalMode.PATTERN_CHECK -> {
+                                        PatternTraceGate(
+                                            nodeCount = vhConfig?.patternNodeCount ?: 4,
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(selectedVeryHighIntent)
+                                            }
+                                        )
+                                    }
+
+                                    VeryHighDismissalMode.TYPE_CONFIRMATION -> {
+                                        TypingConfirmGate(
+                                            targetPhrase = vhConfig?.confirmationPhrase ?: "ON IT",
+                                            accentColor = foregroundTierColors.accent,
+                                            onAccentColor = foregroundTierColors.onAccent,
+                                            onGestureEngagedChanged = { engaged ->
+                                                AlarmRingingService.setGestureVibrationDucking(engaged)
+                                            },
+                                            onGatePassed = {
+                                                triggerCompletionBeat(selectedVeryHighIntent)
+                                            }
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-
-                    if (isNightstandDim) {
-                        MaterialTheme(
-                            colorScheme = nightstandColorScheme,
-                            typography = MaterialTheme.typography,
-                            shapes = MaterialTheme.shapes
-                        ) {
-                            CompositionLocalProvider(
-                                LocalIsLightTheme provides false,
-                                LocalCalarmColors provides nightstandSemanticColors,
-                                LocalContentColor provides Color(0xFFE2D9CE)
-                            ) {
-                                renderControls()
-                            }
-                        }
-                    } else {
-                        renderControls()
-                    }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (isLandscape) {
+                if (isLandscape) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .safeDrawingPadding()
+                            .imePadding()
+                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        topHeaderBar(Modifier.fillMaxWidth())
+
                         Row(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .safeDrawingPadding()
-                                .imePadding()
-                                .padding(horizontal = 24.dp, vertical = 16.dp),
+                                .weight(1f)
+                                .fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            heroColumn(
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState())
-                            )
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .padding(top = if (canUseNightstandDim) 52.dp else 0.dp),
+                                    .verticalScroll(rememberScrollState()),
                                 contentAlignment = Alignment.Center
                             ) {
+                                heroCenterContent(Modifier.fillMaxWidth())
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                controlsColumn(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .safeDrawingPadding()
+                            .imePadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        topHeaderBar(Modifier.widthIn(max = 520.dp))
+
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                        ) {
+                            val viewportHeight = maxHeight
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .heightIn(min = viewportHeight),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Spacer(Modifier.height(8.dp))
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    heroCenterContent(Modifier.fillMaxWidth())
+                                }
+
                                 controlsColumn(
                                     Modifier
                                         .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState())
+                                        .padding(top = 12.dp, bottom = 4.dp)
                                 )
                             }
                         }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .safeDrawingPadding()
-                                .imePadding()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            heroColumn(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 520.dp)
-                            )
-                            Spacer(Modifier.height(20.dp))
-                            controlsColumn(Modifier.fillMaxWidth())
-                        }
-                    }
-
-                    if (canUseNightstandDim) {
-                        NightstandDimToggleButton(
-                            active = isNightstandDim,
-                            accentColor = tierColors.accent,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                nightstandDimRequested = !nightstandDimRequested
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .safeDrawingPadding()
-                                .padding(top = 12.dp, end = 16.dp)
-                        )
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -977,27 +1081,27 @@ private fun AlertContextBadge(
     nightstandDim: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val badgeAlpha = if (nightstandDim) 0.42f else 1f
+    val badgeAlpha = if (nightstandDim) 0.48f else 1f
     LiquidGlassSurface(
-        modifier = modifier.graphicsLayer { alpha = badgeAlpha },
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .graphicsLayer { alpha = badgeAlpha },
         shape = RoundedCornerShape(50),
+        role = if (nightstandDim) GlassSurfaceRole.CARD else GlassSurfaceRole.CHROME,
         tintColor = if (nightstandDim) Color(0xFF121216) else null,
         tintAlpha = if (nightstandDim) 0.88f else 0.56f,
         contentColor = if (nightstandDim) Color(0xFFBCB4AA) else null,
         clearGlass = !nightstandDim
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PriorityBadge(tier = tier, compact = true)
             Text(
-                text = buildString {
-                    append(templateName.ifBlank { "Calarm" })
-                    if (tier == PriorityTier.MEDIUM) append(" · Persistent Vibration")
-                },
-                style = MaterialTheme.typography.labelLarge,
+                text = templateName.ifBlank { "Calarm" },
+                style = MaterialTheme.typography.labelLargeEmphasized,
                 color = if (nightstandDim) Color(0xFFC6BEB4) else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1114,15 +1218,19 @@ private fun AlertClockWithBeacon(
     clockInk: Color,
     subtleInk: Color,
     compact: Boolean,
+    narrow: Boolean,
     nightstandDim: Boolean
 ) {
     val tierColors = LocalCalarmColors.current.forTier(tier)
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
 
-    val outerSize = if (compact) 224.dp else 280.dp
-    val ringSize = if (compact) 186.dp else 232.dp
-    val coreSize = if (compact) 152.dp else 188.dp
+    val dialMetrics = remember(compact, narrow, density.fontScale) {
+        resolveAlertClockDialMetrics(compact = compact, narrow = narrow, fontScale = density.fontScale)
+    }
+    val outerSize = dialMetrics.outerSizeDp.dp
+    val ringSize = dialMetrics.ringSizeDp.dp
+    val coreSize = dialMetrics.coreSizeDp.dp
 
     val dialShape = when (tier) {
         PriorityTier.LOW, PriorityTier.MEDIUM -> MaterialShapes.Cookie12Sided.toShape()
@@ -1141,14 +1249,16 @@ private fun AlertClockWithBeacon(
         label = "escalationRingProgress"
     )
 
-    val dialRotation: Float
-    val dialBreathingScale: Float
+    val staticZero = remember { mutableFloatStateOf(0f) }
+    val staticOne = remember { mutableFloatStateOf(1f) }
+    val dialRotationState: State<Float>
+    val dialBreathingScaleState: State<Float>
     if (reducedMotion || nightstandDim) {
-        dialRotation = 0f
-        dialBreathingScale = 1f
+        dialRotationState = staticZero
+        dialBreathingScaleState = staticOne
     } else {
         val dialTransition = rememberInfiniteTransition(label = "expressiveClockDial")
-        dialRotation = if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) {
+        dialRotationState = if (tier == PriorityTier.HIGH || tier == PriorityTier.VERY_HIGH) {
             dialTransition.animateFloat(
                 initialValue = 0f,
                 targetValue = 360f,
@@ -1160,19 +1270,19 @@ private fun AlertClockWithBeacon(
                     repeatMode = RepeatMode.Restart
                 ),
                 label = "dialSpin"
-            ).value
+            )
         } else {
-            0f
+            staticZero
         }
-        dialBreathingScale = dialTransition.animateFloat(
-            initialValue = 0.98f,
-            targetValue = 1.03f,
+        dialBreathingScaleState = dialTransition.animateFloat(
+            initialValue = 0.985f,
+            targetValue = 1.02f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2_200, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 2_400, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "dialBreath"
-        ).value
+        )
     }
 
     val dialAccent = if (nightstandDim) tierColors.accent.copy(alpha = 0.45f) else tierColors.accent
@@ -1197,14 +1307,17 @@ private fun AlertClockWithBeacon(
             when (tier) {
                 PriorityTier.MEDIUM -> MediumPulseHalo(
                     color = tierColors.accent,
+                    coreSize = coreSize,
                     modifier = Modifier.fillMaxSize()
                 )
                 PriorityTier.HIGH -> HighDualBeatRing(
                     color = tierColors.accent,
+                    coreSize = coreSize,
                     modifier = Modifier.fillMaxSize()
                 )
                 PriorityTier.VERY_HIGH -> VeryHighRadarBeacon(
                     color = tierColors.accent,
+                    coreSize = coreSize,
                     escalationStage = escalationStage,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1237,16 +1350,17 @@ private fun AlertClockWithBeacon(
             modifier = Modifier
                 .size(coreSize)
                 .graphicsLayer {
-                    scaleX = dialBreathingScale
-                    scaleY = dialBreathingScale
-                    rotationZ = dialRotation
+                    val s = dialBreathingScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    rotationZ = dialRotationState.value
                 }
                 .clip(dialShape)
                 .background(
                     when {
                         nightstandDim -> Color.Black
                         tier == PriorityTier.VERY_HIGH -> LocalCalarmColors.current.takeoverCanvas.copy(alpha = 0.94f)
-                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                     }
                 )
                 .border(
@@ -1260,7 +1374,7 @@ private fun AlertClockWithBeacon(
             use24HourClock = use24HourClock,
             clockInk = clockInk,
             subtleInk = subtleInk,
-            compact = compact
+            dialMetrics = dialMetrics
         )
     }
 }
@@ -1270,30 +1384,37 @@ private fun AlertClockDisplay(
     use24HourClock: Boolean,
     clockInk: Color,
     subtleInk: Color,
-    compact: Boolean
+    dialMetrics: AlertClockDialMetrics
 ) {
     var currentTime by remember { mutableStateOf(LocalTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
-            currentTime = LocalTime.now()
-            delay(1_000L)
+            val now = LocalTime.now()
+            currentTime = now
+            delay(computeMillisToNextMinute(now))
         }
     }
 
-    val timeText = remember(currentTime, use24HourClock) {
-        val pattern = if (use24HourClock) "HH:mm" else "h:mm"
-        currentTime.format(DateTimeFormatter.ofPattern(pattern))
+    val locale = LocalLocale.current.platformLocale
+    val amPmFormatter = remember(locale) { DateTimeFormatter.ofPattern("a", locale) }
+    val timeText = remember(currentTime.hour, currentTime.minute, use24HourClock) {
+        currentTime.format(if (use24HourClock) ALERT_TIME_24H_FMT else ALERT_TIME_12H_FMT)
     }
-    val amPmText = remember(currentTime, use24HourClock) {
-        if (use24HourClock) null else currentTime.format(DateTimeFormatter.ofPattern("a"))
+    val amPmText = remember(currentTime.hour, use24HourClock, amPmFormatter, locale) {
+        if (use24HourClock) null else currentTime.format(amPmFormatter).uppercase(locale)
     }
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = Modifier.widthIn(max = (dialMetrics.coreSizeDp * 0.78f).dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         Text(
             text = timeText,
             style = MaterialTheme.typography.alertClockHero.copy(
-                fontSize = if (compact) 54.sp else 68.sp,
-                lineHeight = if (compact) 58.sp else 72.sp
+                fontSize = dialMetrics.timeFontSp.sp,
+                lineHeight = dialMetrics.timeLineHeightSp.sp,
+                letterSpacing = (-1.6).sp
             ),
             color = clockInk,
             maxLines = 1,
@@ -1302,8 +1423,13 @@ private fun AlertClockDisplay(
         if (amPmText != null) {
             Text(
                 text = amPmText,
-                style = MaterialTheme.typography.titleLargeEmphasized,
-                color = subtleInk
+                style = MaterialTheme.typography.titleMediumEmphasized.copy(
+                    fontSize = dialMetrics.amPmFontSp.sp,
+                    letterSpacing = 1.6.sp
+                ),
+                color = subtleInk,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -1318,20 +1444,23 @@ private fun StaticUrgencyFrame(
     Box(
         modifier = modifier.drawBehind {
             val coreRadius = coreSize.toPx() / 2f
-            val ring1Radius = coreRadius + 14.dp.toPx()
-            val ring2Radius = coreRadius + 28.dp.toPx()
+            val maxR = size.minDimension / 2f - 4.dp.toPx()
+            val ring1Radius = (coreRadius + 12.dp.toPx()).coerceAtMost(maxR)
+            val ring2Radius = (coreRadius + 24.dp.toPx()).coerceAtMost(maxR)
             drawCircle(
                 color = color.copy(alpha = 0.42f),
                 radius = ring1Radius,
                 center = center,
-                style = Stroke(width = 2.5.dp.toPx())
+                style = Stroke(width = 2.dp.toPx())
             )
-            drawCircle(
-                color = color.copy(alpha = 0.22f),
-                radius = ring2Radius,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
+            if (ring2Radius > ring1Radius + 4.dp.toPx()) {
+                drawCircle(
+                    color = color.copy(alpha = 0.20f),
+                    radius = ring2Radius,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+            }
         }
     )
 }
@@ -1339,6 +1468,7 @@ private fun StaticUrgencyFrame(
 @Composable
 private fun MediumPulseHalo(
     color: Color,
+    coreSize: Dp,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "mediumHalo")
@@ -1355,14 +1485,14 @@ private fun MediumPulseHalo(
     Box(
         modifier = modifier.drawBehind {
             val p = pulse.value
-            val minR = size.minDimension * 0.39f
-            val maxR = size.minDimension * 0.49f
+            val minR = coreSize.toPx() / 2f + 10.dp.toPx()
+            val maxR = (size.minDimension / 2f - 4.dp.toPx()).coerceAtLeast(minR + 6.dp.toPx())
             val radius = minR + (maxR - minR) * p
             drawCircle(
-                color = color.copy(alpha = 0.14f + 0.22f * (1f - p)),
+                color = color.copy(alpha = 0.14f + 0.24f * (1f - p)),
                 radius = radius,
                 center = center,
-                style = Stroke(width = 3.dp.toPx())
+                style = Stroke(width = 2.5.dp.toPx())
             )
         }
     )
@@ -1371,6 +1501,7 @@ private fun MediumPulseHalo(
 @Composable
 private fun HighDualBeatRing(
     color: Color,
+    coreSize: Dp,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "highBeat")
@@ -1395,13 +1526,16 @@ private fun HighDualBeatRing(
     Box(
         modifier = modifier.drawBehind {
             val b = beat.value
-            val r1 = size.minDimension * (0.41f + 0.05f * b)
-            val r2 = size.minDimension * (0.45f + 0.04f * b)
+            val baseR = coreSize.toPx() / 2f + 10.dp.toPx()
+            val maxR = (size.minDimension / 2f - 4.dp.toPx()).coerceAtLeast(baseR + 10.dp.toPx())
+            val span = (maxR - baseR)
+            val r1 = baseR + span * 0.45f * b
+            val r2 = (baseR + span * 0.45f + span * 0.55f * b).coerceAtMost(maxR)
             drawCircle(
                 color = color.copy(alpha = 0.20f + 0.45f * b),
                 radius = r1,
                 center = center,
-                style = Stroke(width = 3.dp.toPx())
+                style = Stroke(width = 2.75.dp.toPx())
             )
             drawCircle(
                 color = color.copy(alpha = 0.10f + 0.24f * b),
@@ -1416,6 +1550,7 @@ private fun HighDualBeatRing(
 @Composable
 private fun VeryHighRadarBeacon(
     color: Color,
+    coreSize: Dp,
     escalationStage: Int,
     modifier: Modifier = Modifier
 ) {
@@ -1439,20 +1574,21 @@ private fun VeryHighRadarBeacon(
         modifier = modifier.drawBehind {
             val p1 = phaseA.value
             val p2 = (p1 + 0.5f) % 1f
-            val baseR = size.minDimension * 0.39f
-            val span = size.minDimension * 0.11f
+            val baseR = coreSize.toPx() / 2f + 10.dp.toPx()
+            val maxR = (size.minDimension / 2f - 4.dp.toPx()).coerceAtLeast(baseR + 10.dp.toPx())
+            val span = maxR - baseR
 
             drawCircle(
                 color = color.copy(alpha = (1f - p1) * 0.65f),
                 radius = baseR + span * p1,
                 center = center,
-                style = Stroke(width = (3.5.dp.toPx() * (1f - p1 * 0.4f)))
+                style = Stroke(width = (3.dp.toPx() * (1f - p1 * 0.4f)))
             )
             drawCircle(
                 color = color.copy(alpha = (1f - p2) * 0.65f),
                 radius = baseR + span * p2,
                 center = center,
-                style = Stroke(width = (3.5.dp.toPx() * (1f - p2 * 0.4f)))
+                style = Stroke(width = (3.dp.toPx() * (1f - p2 * 0.4f)))
             )
         }
     )
@@ -1478,14 +1614,22 @@ private fun SnoozePanel(
         }
     }
 
+    val statusPillText = when {
+        isVeryHigh -> "Re-alerts"
+        policy.maxSnoozeCount > 0 -> "${(policy.maxSnoozeCount - snoozeCountUsed).coerceAtLeast(1)} left"
+        else -> null
+    }
+
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(26.dp),
+        role = GlassSurfaceRole.CARD,
         tintColor = if (nightstandDim) Color(0xFF101014) else null,
-        tintAlpha = if (nightstandDim) 0.90f else 0.68f,
+        tintAlpha = if (nightstandDim) 0.90f else 0.72f,
+        borderAlpha = 0.20f,
         accentRimColor = when {
-            nightstandDim -> tierColors.border.copy(alpha = 0.40f)
-            isVeryHigh -> tierColors.border
+            nightstandDim -> tierColors.border.copy(alpha = 0.35f)
+            isVeryHigh -> tierColors.border.copy(alpha = 0.85f)
             else -> null
         },
         contentColor = if (nightstandDim) Color(0xFFD2C9BE) else null
@@ -1497,27 +1641,44 @@ private fun SnoozePanel(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = if (isVeryHigh) Icons.Rounded.Shield else Icons.Rounded.Snooze,
-                    contentDescription = null,
-                    tint = if (nightstandDim) tierColors.accent.copy(alpha = 0.72f) else tierColors.accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = if (isVeryHigh) {
-                        "Safety Net Snooze · Re-alerts until confirmed"
-                    } else if (policy.maxSnoozeCount > 0) {
-                        val remaining = (policy.maxSnoozeCount - snoozeCountUsed).coerceAtLeast(1)
-                        "Snooze ($remaining left)"
-                    } else {
-                        "Snooze"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (nightstandDim) Color(0xFFC8BFB4) else MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isVeryHigh) Icons.Rounded.Shield else Icons.Rounded.Snooze,
+                        contentDescription = null,
+                        tint = if (nightstandDim) tierColors.accent.copy(alpha = 0.72f) else tierColors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (isVeryHigh) "Safety Net Snooze" else "Snooze",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = if (nightstandDim) Color(0xFFC8BFB4) else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (statusPillText != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (nightstandDim) Color(0xFF1D1E26)
+                                else tierColors.container.copy(alpha = 0.75f)
+                            )
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = statusPillText,
+                            style = MaterialTheme.typography.labelSmallEmphasized,
+                            color = if (nightstandDim) Color(0xFFB5ACA1) else tierColors.onContainer
+                        )
+                    }
+                }
             }
 
             ExpressiveConnectedButtonGroup(
@@ -1529,19 +1690,18 @@ private fun SnoozePanel(
                 unselectedContainerColor = if (nightstandDim) {
                     Color(0xFF1A1B22)
                 } else {
-                    tierColors.container.copy(alpha = 0.78f)
+                    tierColors.container.copy(alpha = 0.82f)
                 },
                 unselectedContentColor = if (nightstandDim) {
                     Color(0xFFE2D9CE)
                 } else {
                     tierColors.onContainer
                 },
-                minHeight = 56.dp,
-                borderForOption = { mins, _ ->
-                    val isDefaultOption = mins == policy.snoozeDurationMin
+                minHeight = 52.dp,
+                borderForOption = { _, _ ->
                     BorderStroke(
-                        width = if (isDefaultOption) 1.5.dp else 0.75.dp,
-                        color = tierColors.border.copy(alpha = if (isDefaultOption) 0.85f else 0.45f)
+                        width = 1.dp,
+                        color = tierColors.border.copy(alpha = if (nightstandDim) 0.35f else 0.45f)
                     )
                 }
             ) { mins, _ ->
