@@ -174,11 +174,7 @@ class NotificationHelper @Inject constructor(
             .setAutoCancel(false)
             .setContentIntent(fullScreenPending)
 
-        val canSnooze = if (policy.tier == PriorityTier.VERY_HIGH) {
-            policy.safetyNetEnabled
-        } else {
-            policy.maxSnoozeCount == 0 || payload.snoozeCountUsed < policy.maxSnoozeCount
-        }
+        val canSnooze = policy.canSnooze(payload.snoozeCountUsed)
 
         when {
             policy.tier == PriorityTier.VERY_HIGH -> {

@@ -115,6 +115,7 @@ object AiTemplatePromptGenerator {
             appendLine("  - vibrationPattern: $vibrationPatterns")
             appendLine("  - Optional variable vibration (when useGlobalTierDefaults is false): vibrationIntensity (0.25..1.0), vibrationTempo (0.60..1.60), vibrationSharpness (0.0..1.0 for linear motors), vibrationPrecisionMode ($hapticPrecisionModes)")
             appendLine("  - crescendo (boolean, default true)")
+            appendLine("  - allowSnooze (boolean, optional override; defaults to false for VERY_HIGH and true for other tiers)")
             appendLine("  - snoozeMinutes (integer 1..60, default 10)")
             appendLine("  - maxSnoozes (integer 0..10, default 3)")
             appendLine("  - dismissChallenge (for HIGH): $dismissChallenges")

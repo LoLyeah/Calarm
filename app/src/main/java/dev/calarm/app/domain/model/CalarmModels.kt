@@ -419,6 +419,7 @@ data class TierDefaultProfile(
     val ringtoneUri: String? = null,
     val ringtoneTitle: String? = null,
     val crescendoEnabled: Boolean,
+    val allowSnooze: Boolean = tier != PriorityTier.VERY_HIGH,
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,
     val highDismissChallenge: DismissChallenge = DismissChallenge.SLIDE,
@@ -434,6 +435,7 @@ data class PrioritySettings(
         vibrationPattern = VibrationPattern.DOUBLE_TAP,
         vibrationProfile = VariableVibrationProfile(intensityScale = 0.65f, tempoScale = 1.0f),
         crescendoEnabled = false,
+        allowSnooze = true,
         snoozeDurationMin = 10,
         maxSnoozeCount = 3,
         highDismissChallenge = DismissChallenge.NONE
@@ -445,6 +447,7 @@ data class PrioritySettings(
         vibrationPattern = VibrationPattern.DOT_DASH,
         vibrationProfile = VariableVibrationProfile(intensityScale = 0.85f, tempoScale = 1.0f),
         crescendoEnabled = false,
+        allowSnooze = true,
         snoozeDurationMin = 10,
         maxSnoozeCount = 3,
         highDismissChallenge = DismissChallenge.NONE
@@ -455,6 +458,7 @@ data class PrioritySettings(
         alertMode = AlertMode.SOUND_AND_VIBRATE,
         vibrationPattern = VibrationPattern.ESCALATING,
         crescendoEnabled = true,
+        allowSnooze = true,
         snoozeDurationMin = 10,
         maxSnoozeCount = 3,
         highDismissChallenge = DismissChallenge.SLIDE
@@ -469,6 +473,7 @@ data class PrioritySettings(
         alertMode = AlertMode.SOUND_AND_VIBRATE,
         vibrationPattern = VibrationPattern.SOS,
         crescendoEnabled = true,
+        allowSnooze = false,
         snoozeDurationMin = 5,
         maxSnoozeCount = 0,
         highDismissChallenge = DismissChallenge.SLIDE,
@@ -499,6 +504,7 @@ data class ItemPriorityOverrides(
     val ringtoneUri: String? = null,
     val ringtoneTitle: String? = null,
     val crescendoEnabled: Boolean? = null,
+    val allowSnooze: Boolean? = null,
     val snoozeDurationMin: Int? = null,
     val maxSnoozeCount: Int? = null,
     val highDismissChallenge: DismissChallenge? = null,
@@ -520,6 +526,7 @@ data class EffectiveAlertPolicy(
     val ringtoneUri: String? = null,
     val ringtoneTitle: String? = null,
     val crescendoEnabled: Boolean,
+    val allowSnooze: Boolean = tier != PriorityTier.VERY_HIGH,
     val snoozeDurationMin: Int,
     val maxSnoozeCount: Int,
     val highDismissChallenge: DismissChallenge,
@@ -528,7 +535,16 @@ data class EffectiveAlertPolicy(
     val veryHighConfig: VeryHighEscalationConfig?,
     val safetyNetEnabled: Boolean,
     val ringCycleTimeoutMinutes: Int
-)
+) {
+    fun canSnooze(snoozeCountUsed: Int): Boolean {
+        if (!allowSnooze) return false
+        return if (tier == PriorityTier.VERY_HIGH && safetyNetEnabled) {
+            true
+        } else {
+            maxSnoozeCount == 0 || snoozeCountUsed < maxSnoozeCount
+        }
+    }
+}
 
 @Serializable
 enum class SafetyNetPhase {

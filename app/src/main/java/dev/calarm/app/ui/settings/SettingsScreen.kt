@@ -2070,45 +2070,36 @@ private fun LazyListScope.alertsAndHapticsDetailItems(
             }
 
             if (selectedPriorityTier != PriorityTier.LOW) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Default snooze duration", style = MaterialTheme.typography.labelLargeEmphasized)
-                    ExpressiveConnectedButtonGroup(
-                        options = listOf(5, 10, 15, 20, 30),
-                        selectedOption = selectedProfile.snoozeDurationMin,
-                        onSelect = { mins ->
-                            onUpdateTierDefault(selectedProfile.copy(snoozeDurationMin = mins))
-                        },
-                        accentColor = tierColors.accent,
-                        onAccentColor = tierColors.onAccent,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                    ) { mins, isSelected ->
-                        Text(
-                            text = "${mins}m",
-                            style = if (isSelected) {
-                                MaterialTheme.typography.labelMediumEmphasized
-                            } else {
-                                MaterialTheme.typography.labelMedium
-                            },
-                            maxLines = 1
-                        )
+                SettingsSwitchRow(
+                    title = "Allow snooze",
+                    subtitle = if (selectedPriorityTier == PriorityTier.VERY_HIGH) {
+                        "When off, dismissal gate is required; anti-ignore re-triggers still run if missed"
+                    } else {
+                        "Show snooze options while ringing and in alarm notifications"
+                    },
+                    checked = selectedProfile.allowSnooze,
+                    accent = tierColors.accent,
+                    onAccent = tierColors.onAccent,
+                    onCheckedChange = { enabled ->
+                        onUpdateTierDefault(selectedProfile.copy(allowSnooze = enabled))
                     }
-                }
+                )
 
-                if (selectedPriorityTier == PriorityTier.MEDIUM || selectedPriorityTier == PriorityTier.HIGH) {
+                if (selectedProfile.allowSnooze) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Max snoozes allowed", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text("Default snooze duration", style = MaterialTheme.typography.labelLargeEmphasized)
                         ExpressiveConnectedButtonGroup(
-                            options = listOf(0, 1, 2, 3, 5),
-                            selectedOption = selectedProfile.maxSnoozeCount,
-                            onSelect = { maxVal ->
-                                onUpdateTierDefault(selectedProfile.copy(maxSnoozeCount = maxVal))
+                            options = listOf(5, 10, 15, 20, 30),
+                            selectedOption = selectedProfile.snoozeDurationMin,
+                            onSelect = { mins ->
+                                onUpdateTierDefault(selectedProfile.copy(snoozeDurationMin = mins))
                             },
                             accentColor = tierColors.accent,
                             onAccentColor = tierColors.onAccent,
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                        ) { maxVal, isSelected ->
+                        ) { mins, isSelected ->
                             Text(
-                                text = if (maxVal == 0) "∞" else "${maxVal}x",
+                                text = "${mins}m",
                                 style = if (isSelected) {
                                     MaterialTheme.typography.labelMediumEmphasized
                                 } else {
@@ -2116,6 +2107,32 @@ private fun LazyListScope.alertsAndHapticsDetailItems(
                                 },
                                 maxLines = 1
                             )
+                        }
+                    }
+
+                    if (selectedPriorityTier == PriorityTier.MEDIUM || selectedPriorityTier == PriorityTier.HIGH) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Max snoozes allowed", style = MaterialTheme.typography.labelLargeEmphasized)
+                            ExpressiveConnectedButtonGroup(
+                                options = listOf(0, 1, 2, 3, 5),
+                                selectedOption = selectedProfile.maxSnoozeCount,
+                                onSelect = { maxVal ->
+                                    onUpdateTierDefault(selectedProfile.copy(maxSnoozeCount = maxVal))
+                                },
+                                accentColor = tierColors.accent,
+                                onAccentColor = tierColors.onAccent,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                            ) { maxVal, isSelected ->
+                                Text(
+                                    text = if (maxVal == 0) "∞" else "${maxVal}x",
+                                    style = if (isSelected) {
+                                        MaterialTheme.typography.labelMediumEmphasized
+                                    } else {
+                                        MaterialTheme.typography.labelMedium
+                                    },
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

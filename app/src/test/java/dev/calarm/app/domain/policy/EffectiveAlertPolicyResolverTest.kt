@@ -80,6 +80,11 @@ class EffectiveAlertPolicyResolverTest {
         assertTrue(veryHigh.bypassDndWhenPermitted)
         assertFalse(veryHigh.allowDirectNotificationDismiss)
         assertTrue(veryHigh.safetyNetEnabled)
+        assertFalse(veryHigh.allowSnooze)
+        assertFalse(veryHigh.canSnooze(0))
+        assertTrue(low.allowSnooze)
+        assertTrue(medium.allowSnooze)
+        assertTrue(high.allowSnooze)
         assertNotNull(veryHigh.veryHighDismissalMode)
         assertEquals(VeryHighDismissalMode.PRESS_AND_HOLD, veryHigh.veryHighDismissalMode)
         assertEquals(listOf(60, 15, 5), veryHigh.preReminders.leadMinutes)
@@ -337,5 +342,87 @@ class EffectiveAlertPolicyResolverTest {
             formattedTime = "08:00"
         )
         assertEquals(AlarmSoundTokens.BUILTIN_CALARM_CLASSIC_URI, vhPreview.ringtoneUri)
+    }
+
+    @Test
+    fun `allowSnooze is independent of very high safety net and supports tier and per-item overrides`() {
+        val defaultSettings = PrioritySettings()
+
+        val vhDefault = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Flight", hour = 5, minute = 0, priorityTier = PriorityTier.VERY_HIGH),
+            defaultSettings
+        )
+        assertTrue(vhDefault.safetyNetEnabled)
+        assertFalse(vhDefault.allowSnooze)
+        assertFalse(vhDefault.canSnooze(0))
+
+        val vhPerItemAllowed = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(
+                templateId = "t",
+                title = "Flexible Critical",
+                hour = 6,
+                minute = 0,
+                priorityTier = PriorityTier.VERY_HIGH,
+                useGlobalTierDefaults = false,
+                overrides = ItemPriorityOverrides(allowSnooze = true)
+            ),
+            defaultSettings
+        )
+        assertTrue(vhPerItemAllowed.safetyNetEnabled)
+        assertTrue(vhPerItemAllowed.allowSnooze)
+        assertTrue(vhPerItemAllowed.canSnooze(0))
+
+        val vhNoSafetyNetWithSnooze = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(
+                templateId = "t",
+                title = "VH Manual Snooze",
+                hour = 6,
+                minute = 30,
+                priorityTier = PriorityTier.VERY_HIGH,
+                useGlobalTierDefaults = false,
+                overrides = ItemPriorityOverrides(
+                    allowSnooze = true,
+                    maxSnoozeCount = 2,
+                    veryHighConfig = VeryHighEscalationConfig(safetyNetEnabled = false)
+                )
+            ),
+            defaultSettings
+        )
+        assertFalse(vhNoSafetyNetWithSnooze.safetyNetEnabled)
+        assertTrue(vhNoSafetyNetWithSnooze.canSnooze(0))
+        assertTrue(vhNoSafetyNetWithSnooze.canSnooze(1))
+        assertFalse(vhNoSafetyNetWithSnooze.canSnooze(2))
+
+        val highDisabledSnooze = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(
+                templateId = "t",
+                title = "Strict Wake",
+                hour = 7,
+                minute = 0,
+                priorityTier = PriorityTier.HIGH,
+                useGlobalTierDefaults = false,
+                overrides = ItemPriorityOverrides(allowSnooze = false, maxSnoozeCount = 0)
+            ),
+            defaultSettings
+        )
+        assertFalse(highDisabledSnooze.allowSnooze)
+        assertFalse(highDisabledSnooze.canSnooze(0))
+
+        val customTierSettings = defaultSettings.copy(
+            high = defaultSettings.high.copy(allowSnooze = false),
+            veryHigh = defaultSettings.veryHigh.copy(allowSnooze = true)
+        )
+        val inheritedHigh = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Strict High", hour = 7, minute = 15, priorityTier = PriorityTier.HIGH),
+            customTierSettings
+        )
+        val inheritedVh = EffectiveAlertPolicyResolver.resolve(
+            TemplateItem(templateId = "t", title = "Snoozable VH", hour = 7, minute = 30, priorityTier = PriorityTier.VERY_HIGH),
+            customTierSettings
+        )
+        assertFalse(inheritedHigh.allowSnooze)
+        assertFalse(inheritedHigh.canSnooze(0))
+        assertTrue(inheritedVh.allowSnooze)
+        assertTrue(inheritedVh.canSnooze(0))
     }
 }

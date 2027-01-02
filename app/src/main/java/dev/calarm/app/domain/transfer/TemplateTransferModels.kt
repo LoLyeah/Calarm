@@ -109,6 +109,7 @@ data class ExportedItem(
     val customVibrationAmplitudes: List<Int>? = null,
     val ringtoneTitle: String? = null,
     val crescendo: Boolean = true,
+    val allowSnooze: Boolean? = null,
     val snoozeMinutes: Int = 10,
     val maxSnoozes: Int = 3,
     val dismissChallenge: String = DismissChallenge.SLIDE.name,
@@ -182,6 +183,7 @@ object TemplateTransferMapper {
                         customVibrationAmplitudes = overrideVibProfile?.customAmplitudes?.takeIf { it.isNotEmpty() },
                         ringtoneTitle = overrides?.ringtoneTitle ?: item.ringtoneTitle,
                         crescendo = item.crescendoEnabled,
+                        allowSnooze = overrides?.allowSnooze,
                         snoozeMinutes = item.snoozeDurationMin,
                         maxSnoozes = item.maxSnoozeCount,
                         dismissChallenge = item.dismissChallenge.name,
@@ -318,6 +320,7 @@ object TemplateTransferMapper {
                     val hasExplicitV2CustomData = expItem.preReminderMinutes != null ||
                         expItem.liveCountdown != null ||
                         expItem.liveCountdownLeadMinutes != null ||
+                        expItem.allowSnooze != null ||
                         expItem.veryHighConfig != null ||
                         hasCustomVibProfile
                     resolvedUseGlobalDefaults = expItem.useGlobalTierDefaults && !hasExplicitV2CustomData
@@ -363,6 +366,7 @@ object TemplateTransferMapper {
                             vibrationPattern = vibrationPattern,
                             vibrationProfile = vibProfile,
                             crescendoEnabled = expItem.crescendo,
+                            allowSnooze = expItem.allowSnooze,
                             snoozeDurationMin = snoozeMin,
                             maxSnoozeCount = maxSnooze,
                             highDismissChallenge = if (resolvedTier == PriorityTier.HIGH) dismissChallenge else null,

@@ -28,6 +28,7 @@ object EffectiveAlertPolicyResolver {
         val rawPreReminders = overrides?.preReminders ?: profile.preReminders
         val vibrationPattern = overrides?.vibrationPattern ?: profile.vibrationPattern
         val vibrationProfile = (overrides?.vibrationProfile ?: profile.vibrationProfile).sanitized()
+        val allowSnooze = overrides?.allowSnooze ?: profile.allowSnooze
         val snoozeMin = (overrides?.snoozeDurationMin ?: profile.snoozeDurationMin).coerceIn(1, 60)
         val maxSnooze = (overrides?.maxSnoozeCount ?: profile.maxSnoozeCount).coerceIn(0, 10)
 
@@ -59,6 +60,7 @@ object EffectiveAlertPolicyResolver {
                     vibrationPattern = vibrationPattern,
                     vibrationProfile = vibrationProfile,
                     crescendoEnabled = false,
+                    allowSnooze = allowSnooze,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
                     highDismissChallenge = DismissChallenge.NONE,
@@ -87,6 +89,7 @@ object EffectiveAlertPolicyResolver {
                     vibrationPattern = vibrationPattern,
                     vibrationProfile = vibrationProfile,
                     crescendoEnabled = false,
+                    allowSnooze = allowSnooze,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
                     highDismissChallenge = DismissChallenge.NONE,
@@ -121,6 +124,7 @@ object EffectiveAlertPolicyResolver {
                     ringtoneUri = if (playsAudio) resolvedRingtoneUri else null,
                     ringtoneTitle = if (playsAudio) resolvedRingtoneTitle else null,
                     crescendoEnabled = crescendo && playsAudio,
+                    allowSnooze = allowSnooze,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
                     highDismissChallenge = resolvedChallenge,
@@ -152,6 +156,7 @@ object EffectiveAlertPolicyResolver {
                     ringtoneUri = resolvedRingtoneUri,
                     ringtoneTitle = resolvedRingtoneTitle,
                     crescendoEnabled = true,
+                    allowSnooze = allowSnooze,
                     snoozeDurationMin = snoozeMin,
                     maxSnoozeCount = maxSnooze,
                     highDismissChallenge = DismissChallenge.SLIDE,

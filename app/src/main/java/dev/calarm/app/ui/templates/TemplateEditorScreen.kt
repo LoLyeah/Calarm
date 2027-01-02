@@ -1081,7 +1081,11 @@ private fun LazyListScope.templateItemsSection(
                     Text(
                         text = buildString {
                             if (preSummary != "Off") append("Pre: $preSummary · ")
-                            append("Snooze ${resolvedPolicy.snoozeDurationMin}m")
+                            when {
+                                resolvedPolicy.tier == PriorityTier.LOW -> append("Quiet reminder")
+                                resolvedPolicy.allowSnooze -> append("Snooze ${resolvedPolicy.snoozeDurationMin}m")
+                                else -> append("No snooze")
+                            }
                             if (resolvedPolicy.veryHighDismissalMode != null) {
                                 append(" · ${resolvedPolicy.veryHighDismissalMode.displayName}")
                             }
@@ -1178,6 +1182,7 @@ private fun TemplateItemEditorSheet(
         )
     }
     var crescendo by remember(item) { mutableStateOf(initialPolicy.crescendoEnabled) }
+    var allowSnooze by remember(item) { mutableStateOf(initialPolicy.allowSnooze) }
     var snoozeMin by remember(item) { mutableIntStateOf(initialPolicy.snoozeDurationMin) }
     var dismissChallenge by remember(item) { mutableStateOf(initialPolicy.highDismissChallenge) }
     var veryHighDismissalOverride by remember(item) {
@@ -1280,6 +1285,7 @@ private fun TemplateItemEditorSheet(
                                 vibrationPattern = nextProfile.vibrationPattern
                                 vibrationProfile = nextProfile.vibrationProfile
                                 crescendo = nextProfile.crescendoEnabled
+                                allowSnooze = nextProfile.allowSnooze
                                 snoozeMin = nextProfile.snoozeDurationMin
                                 dismissChallenge = nextProfile.highDismissChallenge
                                 veryHighDismissalOverride = null
@@ -1433,30 +1439,69 @@ private fun TemplateItemEditorSheet(
                     }
                 }
 
-                item(key = "snooze") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Snooze duration",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        ExpressiveConnectedButtonGroup(
-                            options = listOf(5, 10, 15, 20, 30),
-                            selectedOption = snoozeMin,
-                            onSelect = { snoozeMin = it },
-                            accentColor = tierColors.accent,
-                            onAccentColor = tierColors.onAccent,
-                            minHeight = 44.dp,
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                        ) { mins, isSelected ->
-                            Text(
-                                text = "${mins}m",
-                                style = if (isSelected) {
-                                    MaterialTheme.typography.labelMediumEmphasized
-                                } else {
-                                    MaterialTheme.typography.labelMedium
+                if (priorityTier != PriorityTier.LOW) {
+                    item(key = "snooze") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                    .clickable { allowSnooze = !allowSnooze }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Allow snooze", style = MaterialTheme.typography.titleMediumEmphasized)
+                                    Text(
+                                        text = if (priorityTier == PriorityTier.VERY_HIGH) {
+                                            "When off, dismissal gate is required; anti-ignore still re-triggers if missed"
+                                        } else {
+                                            "Show snooze options while this alarm rings"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            )
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = allowSnooze,
+                                    onCheckedChange = { allowSnooze = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = tierColors.onAccent,
+                                        checkedTrackColor = tierColors.accent
+                                    )
+                                )
+                            }
+
+                            if (allowSnooze) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Snooze duration",
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    ExpressiveConnectedButtonGroup(
+                                        options = listOf(5, 10, 15, 20, 30),
+                                        selectedOption = snoozeMin,
+                                        onSelect = { snoozeMin = it },
+                                        accentColor = tierColors.accent,
+                                        onAccentColor = tierColors.onAccent,
+                                        minHeight = 44.dp,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                    ) { mins, isSelected ->
+                                        Text(
+                                            text = "${mins}m",
+                                            style = if (isSelected) {
+                                                MaterialTheme.typography.labelMediumEmphasized
+                                            } else {
+                                                MaterialTheme.typography.labelMedium
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1577,7 +1622,16 @@ private fun TemplateItemEditorSheet(
                         } else {
                             null
                         }
-                        val customSnooze = if (snoozeMin != activeProfile.snoozeDurationMin) snoozeMin else null
+                        val customAllowSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze != activeProfile.allowSnooze) {
+                            allowSnooze
+                        } else {
+                            null
+                        }
+                        val customSnooze = if (priorityTier != PriorityTier.LOW && allowSnooze && snoozeMin != activeProfile.snoozeDurationMin) {
+                            snoozeMin
+                        } else {
+                            null
+                        }
                         val preservedMaxSnooze = item.overrides?.maxSnoozeCount
                         val customChallenge = if (
                             priorityTier == PriorityTier.HIGH &&
@@ -1612,6 +1666,7 @@ private fun TemplateItemEditorSheet(
                             customVibProfile != null ||
                             customRingtoneUri != null ||
                             customCresc != null ||
+                            customAllowSnooze != null ||
                             customSnooze != null ||
                             preservedMaxSnooze != null ||
                             customChallenge != null ||
@@ -1626,6 +1681,7 @@ private fun TemplateItemEditorSheet(
                                 ringtoneUri = customRingtoneUri,
                                 ringtoneTitle = customRingtoneTitle,
                                 crescendoEnabled = customCresc,
+                                allowSnooze = customAllowSnooze,
                                 snoozeDurationMin = customSnooze,
                                 maxSnoozeCount = preservedMaxSnooze,
                                 highDismissChallenge = customChallenge,

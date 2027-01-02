@@ -164,6 +164,7 @@ class TemplateTransferCodecTest {
             priorityTier = PriorityTier.VERY_HIGH,
             useGlobalTierDefaults = false,
             overrides = ItemPriorityOverrides(
+                allowSnooze = true,
                 preReminders = PreReminderConfig(
                     leadMinutes = listOf(60, 20, 5),
                     enableLiveCountdown = true,
@@ -198,6 +199,7 @@ class TemplateTransferCodecTest {
 
             assertEquals(PriorityTier.VERY_HIGH, importedItem.priorityTier)
             assertFalse(importedItem.useGlobalTierDefaults)
+            assertEquals(true, importedItem.overrides?.allowSnooze)
             assertEquals(listOf(60, 20, 5), importedItem.overrides?.preReminders?.leadMinutes)
             assertEquals(true, importedItem.overrides?.preReminders?.enableLiveCountdown)
             assertEquals(45, importedItem.overrides?.preReminders?.liveCountdownLeadMinutes)
@@ -305,12 +307,14 @@ class TemplateTransferCodecTest {
             ),
             high = base.high.copy(
                 alertMode = AlertMode.SOUND_ONLY,
+                allowSnooze = false,
                 snoozeDurationMin = 20,
                 maxSnoozeCount = 5,
                 highDismissChallenge = DismissChallenge.MATH,
                 preReminders = PreReminderConfig(leadMinutes = emptyList(), enableLiveCountdown = true, liveCountdownLeadMinutes = 90)
             ),
             veryHigh = base.veryHigh.copy(
+                allowSnooze = true,
                 snoozeDurationMin = 5,
                 veryHighConfig = VeryHighEscalationConfig(
                     escalationDelaySeconds = 45,
@@ -339,12 +343,14 @@ class TemplateTransferCodecTest {
             assertEquals(2, defaults.medium.maxSnoozeCount)
             assertEquals(VibrationPattern.HEARTBEAT, defaults.medium.vibrationPattern)
             assertEquals(AlertMode.SOUND_ONLY, defaults.high.alertMode)
+            assertFalse(defaults.high.allowSnooze)
             assertEquals(20, defaults.high.snoozeDurationMin)
             assertEquals(5, defaults.high.maxSnoozeCount)
             assertEquals(DismissChallenge.MATH, defaults.high.highDismissChallenge)
             assertEquals(emptyList<Int>(), defaults.high.preReminders.leadMinutes)
             assertTrue(defaults.high.preReminders.enableLiveCountdown)
             assertEquals(90, defaults.high.preReminders.liveCountdownLeadMinutes)
+            assertTrue(defaults.veryHigh.allowSnooze)
             assertEquals(VeryHighDismissalMode.PATTERN_CHECK, defaults.veryHigh.veryHighConfig.dismissalMode)
             assertEquals(6, defaults.veryHigh.veryHighConfig.patternNodeCount)
             assertEquals("AWAKE", defaults.veryHigh.veryHighConfig.confirmationPhrase)

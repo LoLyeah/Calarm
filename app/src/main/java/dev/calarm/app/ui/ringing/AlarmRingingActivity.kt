@@ -437,11 +437,7 @@ private fun AlarmRingingScreen(
         label = "nightstandOledAlpha"
     )
 
-    val canSnooze = if (isVeryHigh) {
-        policy.safetyNetEnabled
-    } else {
-        policy.maxSnoozeCount == 0 || snoozeCountUsed < policy.maxSnoozeCount
-    }
+    val canSnooze = policy.canSnooze(snoozeCountUsed)
 
     fun triggerCompletionBeat(confirmationAction: String) {
         if (completionMessage != null) return
@@ -1604,6 +1600,7 @@ private fun SnoozePanel(
 ) {
     val tierColors = LocalCalarmColors.current.forTier(tier)
     val isVeryHigh = tier == PriorityTier.VERY_HIGH
+    val isSafetyNetSnooze = isVeryHigh && policy.safetyNetEnabled
     val chips = remember(policy.snoozeDurationMin, isVeryHigh) {
         if (isVeryHigh) {
             listOf(policy.snoozeDurationMin, 10, 15).distinct().sorted()
@@ -1615,7 +1612,7 @@ private fun SnoozePanel(
     }
 
     val statusPillText = when {
-        isVeryHigh -> "Re-alerts"
+        isSafetyNetSnooze -> "Re-alerts"
         policy.maxSnoozeCount > 0 -> "${(policy.maxSnoozeCount - snoozeCountUsed).coerceAtLeast(1)} left"
         else -> null
     }
@@ -1650,13 +1647,13 @@ private fun SnoozePanel(
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Icon(
-                        imageVector = if (isVeryHigh) Icons.Rounded.Shield else Icons.Rounded.Snooze,
+                        imageVector = if (isSafetyNetSnooze) Icons.Rounded.Shield else Icons.Rounded.Snooze,
                         contentDescription = null,
                         tint = if (nightstandDim) tierColors.accent.copy(alpha = 0.72f) else tierColors.accent,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (isVeryHigh) "Safety Net Snooze" else "Snooze",
+                        text = if (isSafetyNetSnooze) "Safety Net Snooze" else "Snooze",
                         style = MaterialTheme.typography.labelLargeEmphasized,
                         color = if (nightstandDim) Color(0xFFC8BFB4) else MaterialTheme.colorScheme.onSurface
                     )

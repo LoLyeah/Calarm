@@ -919,7 +919,11 @@ private fun TemplateInspectorPane(
                                 Text(
                                     text = buildString {
                                         if (preSummary != "Off") append("Pre: $preSummary · ")
-                                        append("Snooze ${resolved.snoozeDurationMin}m")
+                                        when {
+                                            resolved.tier == PriorityTier.LOW -> append("Quiet reminder")
+                                            resolved.allowSnooze -> append("Snooze ${resolved.snoozeDurationMin}m")
+                                            else -> append("No snooze")
+                                        }
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

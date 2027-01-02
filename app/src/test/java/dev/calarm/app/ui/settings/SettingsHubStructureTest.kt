@@ -68,6 +68,10 @@ class SettingsHubStructureTest {
         assertEquals("crescendo", fadeHits.first().id)
         assertEquals(SettingsCategory.SOUND_AND_TIMING, fadeHits.first().category)
         assertEquals(SettingsExpandSection.AUDIO_ADVANCED, fadeHits.first().expandSection)
+
+        val disableSnoozeHits = searchSettingsEntries("disable snooze")
+        assertEquals("snooze_defaults", disableSnoozeHits.first().id)
+        assertEquals(SettingsCategory.ALERTS_AND_HAPTICS, disableSnoozeHits.first().category)
     }
 
     @Test

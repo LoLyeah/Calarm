@@ -196,6 +196,7 @@ object TemplateTransferCodec {
                     }
                 }
                 append("""crescendo="${profile.crescendoEnabled}" """)
+                append("""allowSnooze="${profile.allowSnooze}" """)
                 append("""snoozeMinutes="${profile.snoozeDurationMin}" """)
                 append("""maxSnoozes="${profile.maxSnoozeCount}" """)
                 append("""highDismissChallenge="${xmlEsc(profile.highDismissChallenge.name)}" """)
@@ -256,6 +257,7 @@ object TemplateTransferCodec {
                 }
                 item.ringtoneTitle?.let { append("""ringtoneTitle="${xmlEsc(it)}" """) }
                 append("""crescendo="${item.crescendo}" """)
+                item.allowSnooze?.let { append("""allowSnooze="$it" """) }
                 append("""snoozeMinutes="${item.snoozeMinutes}" """)
                 append("""maxSnoozes="${item.maxSnoozes}" """)
                 append("""dismissChallenge="${xmlEsc(item.dismissChallenge)}" """)
@@ -416,6 +418,7 @@ object TemplateTransferCodec {
                     customVibrationAmplitudes = customVibrationAmplitudes,
                     ringtoneTitle = iEl.attrStringOrNull("ringtoneTitle"),
                     crescendo = iEl.attrBool("crescendo", true),
+                    allowSnooze = iEl.attrBoolOrNull("allowSnooze"),
                     snoozeMinutes = iEl.attrInt("snoozeMinutes", 10),
                     maxSnoozes = iEl.attrInt("maxSnoozes", 3),
                     dismissChallenge = iEl.attrString("dismissChallenge", "SLIDE"),
@@ -564,6 +567,7 @@ object TemplateTransferCodec {
                 ),
                 vibrationProfile = tierVibProfile,
                 crescendoEnabled = tpEl.attrBool("crescendo", fallback.crescendoEnabled),
+                allowSnooze = tpEl.attrBool("allowSnooze", fallback.allowSnooze),
                 snoozeDurationMin = tpEl.attrInt("snoozeMinutes", fallback.snoozeDurationMin).coerceIn(1, 60),
                 maxSnoozeCount = tpEl.attrInt("maxSnoozes", fallback.maxSnoozeCount).coerceIn(0, 10),
                 highDismissChallenge = parseEnumOrDefault(

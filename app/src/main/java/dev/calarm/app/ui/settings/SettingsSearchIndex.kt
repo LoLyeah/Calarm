@@ -134,11 +134,11 @@ internal fun buildSettingsSearchCatalog(
         ),
         SettingsSearchEntry(
             id = "snooze_defaults",
-            title = "Snooze duration & limits",
-            subtitle = "Set default snooze length and max snooze count",
+            title = "Allow snooze, duration & limits",
+            subtitle = "Enable or disable snooze and set default length and max count",
             category = SettingsCategory.ALERTS_AND_HAPTICS,
             targetTier = PriorityTier.HIGH,
-            keywords = listOf("snooze", "repeat", "limit", "max", "sleep", "minutes")
+            keywords = listOf("snooze", "disable snooze", "no snooze", "allow snooze", "repeat", "limit", "max", "sleep", "minutes")
         ),
         SettingsSearchEntry(
             id = "high_dismiss_style",

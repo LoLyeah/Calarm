@@ -286,11 +286,7 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         val policy = payload.resolvedPolicy
-        val canSnooze = if (policy.tier == PriorityTier.VERY_HIGH) {
-            policy.safetyNetEnabled
-        } else {
-            policy.maxSnoozeCount == 0 || payload.snoozeCountUsed < policy.maxSnoozeCount
-        }
+        val canSnooze = policy.canSnooze(payload.snoozeCountUsed)
         if (!canSnooze) return
 
         AlarmRingingService.stopIfMatching(context, payload.instanceKey)

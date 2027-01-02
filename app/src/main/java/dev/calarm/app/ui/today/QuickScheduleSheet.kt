@@ -48,6 +48,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -201,6 +203,7 @@ fun QuickScheduleSheet(
     var customVibrationProfile by remember { mutableStateOf<VariableVibrationProfile?>(null) }
     var customRingtoneUri by remember { mutableStateOf<String?>(null) }
     var customRingtoneTitle by remember { mutableStateOf<String?>(null) }
+    var customAllowSnooze by remember { mutableStateOf<Boolean?>(null) }
     var customSnoozeMin by remember { mutableStateOf<Int?>(null) }
     var customVeryHighDismissal by remember { mutableStateOf<VeryHighDismissalMode?>(null) }
 
@@ -437,6 +440,7 @@ fun QuickScheduleSheet(
                                 customVibrationProfile = null
                                 customRingtoneUri = null
                                 customRingtoneTitle = null
+                                customAllowSnooze = null
                                 customSnoozeMin = null
                                 customVeryHighDismissal = null
                             }
@@ -739,30 +743,79 @@ fun QuickScheduleSheet(
                                     }
                                 }
 
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = "Snooze duration",
-                                        style = MaterialTheme.typography.labelLargeEmphasized,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    val currentSnooze = customSnoozeMin ?: activeProfile.snoozeDurationMin
-                                    ExpressiveConnectedButtonGroup(
-                                        options = listOf(5, 10, 15, 20, 30),
-                                        selectedOption = currentSnooze,
-                                        onSelect = { customSnoozeMin = it },
-                                        accentColor = tierColors.accent,
-                                        onAccentColor = tierColors.onAccent,
-                                        minHeight = 44.dp,
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                                    ) { mins, isSelected ->
-                                        Text(
-                                            text = "${mins}m",
-                                            style = if (isSelected) {
-                                                MaterialTheme.typography.labelMediumEmphasized
-                                            } else {
-                                                MaterialTheme.typography.labelMedium
+                                if (selectedTier != PriorityTier.LOW) {
+                                    val currentAllowSnooze = customAllowSnooze ?: activeProfile.allowSnooze
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                                .clickable {
+                                                    val next = !currentAllowSnooze
+                                                    customAllowSnooze = if (next == activeProfile.allowSnooze) null else next
+                                                }
+                                                .padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Allow snooze",
+                                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = if (selectedTier == PriorityTier.VERY_HIGH) {
+                                                        "When off, dismissal gate is required; anti-ignore still re-triggers if missed"
+                                                    } else {
+                                                        "Show snooze options while this alarm rings"
+                                                    },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
-                                        )
+                                            Spacer(Modifier.width(8.dp))
+                                            Switch(
+                                                checked = currentAllowSnooze,
+                                                onCheckedChange = { enabled ->
+                                                    customAllowSnooze = if (enabled == activeProfile.allowSnooze) null else enabled
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = tierColors.onAccent,
+                                                    checkedTrackColor = tierColors.accent
+                                                )
+                                            )
+                                        }
+
+                                        if (currentAllowSnooze) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Snooze duration",
+                                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                val currentSnooze = customSnoozeMin ?: activeProfile.snoozeDurationMin
+                                                ExpressiveConnectedButtonGroup(
+                                                    options = listOf(5, 10, 15, 20, 30),
+                                                    selectedOption = currentSnooze,
+                                                    onSelect = { customSnoozeMin = it },
+                                                    accentColor = tierColors.accent,
+                                                    onAccentColor = tierColors.onAccent,
+                                                    minHeight = 44.dp,
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                                ) { mins, isSelected ->
+                                                    Text(
+                                                        text = "${mins}m",
+                                                        style = if (isSelected) {
+                                                            MaterialTheme.typography.labelMediumEmphasized
+                                                        } else {
+                                                            MaterialTheme.typography.labelMedium
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -839,13 +892,27 @@ fun QuickScheduleSheet(
                         } else {
                             null
                         }
+                        val effectiveAllowSnoozeOverride = if (selectedTier != PriorityTier.LOW) {
+                            customAllowSnooze?.takeIf { it != activeProfile.allowSnooze }
+                        } else {
+                            null
+                        }
+                        val effectiveCustomSnoozeMin = if (
+                            selectedTier != PriorityTier.LOW &&
+                            (customAllowSnooze ?: activeProfile.allowSnooze)
+                        ) {
+                            customSnoozeMin
+                        } else {
+                            null
+                        }
                         val itemOverrides = if (
                             preOverride != null ||
                             customAlertMode != null ||
                             customVibration != null ||
                             cleanCustomVibProfile != null ||
                             effectiveCustomRingtoneUri != null ||
-                            customSnoozeMin != null ||
+                            effectiveAllowSnoozeOverride != null ||
+                            effectiveCustomSnoozeMin != null ||
                             vhOverride != null
                         ) {
                             ItemPriorityOverrides(
@@ -855,7 +922,8 @@ fun QuickScheduleSheet(
                                 vibrationProfile = cleanCustomVibProfile,
                                 ringtoneUri = effectiveCustomRingtoneUri,
                                 ringtoneTitle = effectiveCustomRingtoneTitle,
-                                snoozeDurationMin = customSnoozeMin,
+                                allowSnooze = effectiveAllowSnoozeOverride,
+                                snoozeDurationMin = effectiveCustomSnoozeMin,
                                 veryHighConfig = vhOverride
                             )
                         } else {
@@ -874,7 +942,7 @@ fun QuickScheduleSheet(
                             itemOverrides,
                             customAlertMode,
                             customVibration,
-                            customSnoozeMin,
+                            effectiveCustomSnoozeMin,
                             effectiveCustomRingtoneUri,
                             effectiveCustomRingtoneTitle
                         )
