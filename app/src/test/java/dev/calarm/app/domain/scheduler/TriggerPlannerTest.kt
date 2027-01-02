@@ -1,6 +1,7 @@
 package dev.calarm.app.domain.scheduler
 
 import dev.calarm.app.domain.model.AlarmTemplate
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.SafetyNetPhase
@@ -300,5 +301,57 @@ class TriggerPlannerTest {
         )
         val planned = TriggerPlanner.plan(nowMs, utc, emptyList(), listOf(ringingState))
         assertTrue(planned.any { it.kind == TriggerKind.SAFETY_NET_RETRIGGER && it.instanceKey == "vh_2026-12-29" })
+    }
+
+    @Test
+    fun `plans 5 minute live pill trigger when liveIslandWindow is WITHIN_5_MINUTES`() {
+        val now = LocalDateTime.of(2026, 12, 29, 6, 0)
+        val nowMs = now.atZone(utc).toInstant().toEpochMilli()
+        val tpl = AlarmTemplate(
+            id = "t5",
+            name = "Morning",
+            scheduleType = ScheduleType.DAILY,
+            items = listOf(
+                TemplateItem(
+                    id = "high_alarm",
+                    templateId = "t5",
+                    title = "Wake Up",
+                    hour = 7,
+                    minute = 0,
+                    priorityTier = PriorityTier.HIGH,
+                    useGlobalTierDefaults = true
+                ),
+                TemplateItem(
+                    id = "vh_alarm",
+                    templateId = "t5",
+                    title = "Critical Meds",
+                    hour = 8,
+                    minute = 0,
+                    priorityTier = PriorityTier.VERY_HIGH,
+                    useGlobalTierDefaults = true
+                )
+            )
+        )
+        val upcoming = ScheduleResolver.resolveForDate(LocalDate.of(2026, 12, 29), listOf(tpl), emptyList(), utc)
+        val planned = TriggerPlanner.plan(
+            nowEpochMs = nowMs,
+            zoneId = utc,
+            upcomingInstances = upcoming,
+            activeSafetyNets = emptyList(),
+            liveIslandWindow = LiveIslandWindow.WITHIN_5_MINUTES
+        )
+
+        val highLive = planned.first {
+            it.instanceKey == "high_alarm_2026-12-29" && it.kind == TriggerKind.LIVE_COUNTDOWN_START
+        }
+        val expectedHighTriggerMs = LocalDateTime.of(2026, 12, 29, 6, 55).atZone(utc).toInstant().toEpochMilli()
+        assertEquals(5, highLive.preReminderLeadMinutes)
+        assertEquals(expectedHighTriggerMs, highLive.triggerEpochMs)
+
+        // Very High has a 60m priority live countdown enabled by default, which stays wider than 5m.
+        val vhLive = planned.first {
+            it.instanceKey == "vh_alarm_2026-12-29" && it.kind == TriggerKind.LIVE_COUNTDOWN_START
+        }
+        assertEquals(60, vhLive.preReminderLeadMinutes)
     }
 }

@@ -16,6 +16,7 @@ import dev.calarm.app.domain.model.DismissChallenge
 import dev.calarm.app.domain.model.EffectiveAlertPolicy
 import dev.calarm.app.domain.model.EntryType
 import dev.calarm.app.domain.model.ItemPriorityOverrides
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
@@ -344,7 +345,8 @@ class AlarmScheduler @Inject constructor(
         activeSafetyNets: List<SafetyNetState>,
         nowEpochMs: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-        forceReRegisterAll: Boolean = false
+        forceReRegisterAll: Boolean = false,
+        liveIslandWindow: LiveIslandWindow = LiveIslandWindow.OFF
     ) {
         syncMutex.withLock {
         val exactAllowed = canScheduleExactAlarms()
@@ -359,7 +361,8 @@ class AlarmScheduler @Inject constructor(
             zoneId = zoneId,
             upcomingInstances = upcoming,
             activeSafetyNets = activeSafetyNets,
-            existingTriggers = existingRecords
+            existingTriggers = existingRecords,
+            liveIslandWindow = liveIslandWindow
         )
         val diff = TriggerPlanner.diff(
             existing = existingRecords,

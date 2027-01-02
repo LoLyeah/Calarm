@@ -1,5 +1,6 @@
 package dev.calarm.app.service
 
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.PriorityTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -113,5 +114,70 @@ class LiveIslandManagerTest {
             shortChip = LiveIslandFormatter.safetyNetPendingChipText(4)
         )
         assertTrue(escalatedHyperJson.toByteArray(Charsets.UTF_8).size < 3072)
+    }
+
+    @Test
+    fun `within 5 minutes window shows live pill only within 5 minutes or when snoozed`() {
+        assertEquals(5L, LiveIslandWindow.WITHIN_5_MINUTES.maxMinutesAhead)
+        assertEquals("5m before", LiveIslandWindow.WITHIN_5_MINUTES.displayName)
+
+        assertTrue(
+            LiveIslandFormatter.shouldShowUpcoming(
+                window = LiveIslandWindow.WITHIN_5_MINUTES,
+                enabled = true,
+                isSnoozed = false,
+                remainingMs = 5L * 60_000L,
+                preReminderLeadMinutes = emptyList(),
+                priorityLiveCountdownEnabled = false,
+                priorityLiveCountdownLeadMinutes = 60
+            )
+        )
+        assertTrue(
+            LiveIslandFormatter.shouldShowUpcoming(
+                window = LiveIslandWindow.WITHIN_5_MINUTES,
+                enabled = true,
+                isSnoozed = false,
+                remainingMs = 2L * 60_000L,
+                preReminderLeadMinutes = emptyList(),
+                priorityLiveCountdownEnabled = false,
+                priorityLiveCountdownLeadMinutes = 60
+            )
+        )
+        assertFalse(
+            LiveIslandFormatter.shouldShowUpcoming(
+                window = LiveIslandWindow.WITHIN_5_MINUTES,
+                enabled = true,
+                isSnoozed = false,
+                remainingMs = 5L * 60_000L + 1_000L,
+                preReminderLeadMinutes = emptyList(),
+                priorityLiveCountdownEnabled = false,
+                priorityLiveCountdownLeadMinutes = 60
+            )
+        )
+        assertTrue(
+            LiveIslandFormatter.shouldShowUpcoming(
+                window = LiveIslandWindow.WITHIN_5_MINUTES,
+                enabled = true,
+                isSnoozed = true,
+                remainingMs = 10L * 60_000L,
+                preReminderLeadMinutes = emptyList(),
+                priorityLiveCountdownEnabled = false,
+                priorityLiveCountdownLeadMinutes = 60
+            )
+        )
+        assertFalse(
+            LiveIslandFormatter.shouldShowUpcoming(
+                window = LiveIslandWindow.WITHIN_5_MINUTES,
+                enabled = false,
+                isSnoozed = false,
+                remainingMs = 2L * 60_000L,
+                preReminderLeadMinutes = emptyList(),
+                priorityLiveCountdownEnabled = false,
+                priorityLiveCountdownLeadMinutes = 60
+            )
+        )
+        assertEquals(4, LiveIslandFormatter.computeProgressPercent(minutesRemaining = 5L, windowMinutes = 5L))
+        assertEquals(60, LiveIslandFormatter.computeProgressPercent(minutesRemaining = 2L, windowMinutes = 5L))
+        assertEquals(100, LiveIslandFormatter.computeProgressPercent(minutesRemaining = 0L, windowMinutes = 5L))
     }
 }

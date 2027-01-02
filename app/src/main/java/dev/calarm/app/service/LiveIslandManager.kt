@@ -164,6 +164,33 @@ object LiveIslandFormatter {
         else -> "! 1h+"
     }
 
+    fun shouldShowUpcoming(
+        window: LiveIslandWindow,
+        enabled: Boolean,
+        isSnoozed: Boolean,
+        remainingMs: Long,
+        preReminderLeadMinutes: List<Int>,
+        priorityLiveCountdownEnabled: Boolean,
+        priorityLiveCountdownLeadMinutes: Int
+    ): Boolean {
+        val safeRemainingMs = remainingMs.coerceAtLeast(0L)
+        val inPriorityLiveWindow = priorityLiveCountdownEnabled &&
+            safeRemainingMs <= priorityLiveCountdownLeadMinutes.coerceAtLeast(1).toLong() * 60_000L
+        if (inPriorityLiveWindow) return true
+        if (!enabled || window == LiveIslandWindow.OFF) return false
+
+        return when (window) {
+            LiveIslandWindow.OFF -> false
+            LiveIslandWindow.WITHIN_5_MINUTES -> isSnoozed || safeRemainingMs <= 5L * 60_000L
+            LiveIslandWindow.ALWAYS_NEXT -> true
+            LiveIslandWindow.WITHIN_2_HOURS -> isSnoozed || safeRemainingMs <= 120L * 60_000L
+            LiveIslandWindow.PRE_RING_AND_SNOOZE -> {
+                val preMin = (preReminderLeadMinutes.maxOrNull() ?: 15).coerceAtLeast(15).toLong()
+                isSnoozed || safeRemainingMs <= preMin * 60_000L
+            }
+        }
+    }
+
     fun computeProgressPercent(minutesRemaining: Long, windowMinutes: Long): Int {
         if (windowMinutes <= 0L) return 50
         val clamped = minutesRemaining.coerceIn(0L, windowMinutes)
@@ -254,25 +281,20 @@ class LiveIslandManager @Inject constructor(
         }
 
         val policy = nextUpcoming.effectivePolicy
-        val minutesUntil = ((nextUpcoming.effectiveEpochMs - nowEpochMs) / 60_000L).coerceAtLeast(0L)
+        val remainingMs = (nextUpcoming.effectiveEpochMs - nowEpochMs).coerceAtLeast(0L)
+        val minutesUntil = remainingMs / 60_000L
         val inPriorityLiveWindow = policy.preReminders.enableLiveCountdown &&
-            minutesUntil <= policy.preReminders.liveCountdownLeadMinutes.toLong()
+            remainingMs <= policy.preReminders.liveCountdownLeadMinutes.coerceAtLeast(1).toLong() * 60_000L
 
-        val shouldShow = if (inPriorityLiveWindow) {
-            true
-        } else if (!enabled || window == LiveIslandWindow.OFF) {
-            false
-        } else {
-            when (window) {
-                LiveIslandWindow.OFF -> false
-                LiveIslandWindow.ALWAYS_NEXT -> true
-                LiveIslandWindow.WITHIN_2_HOURS -> nextUpcoming.isSnoozed || minutesUntil <= 120L
-                LiveIslandWindow.PRE_RING_AND_SNOOZE -> {
-                    val preMin = (policy.preReminders.leadMinutes.maxOrNull() ?: 15).coerceAtLeast(15).toLong()
-                    nextUpcoming.isSnoozed || minutesUntil <= preMin
-                }
-            }
-        }
+        val shouldShow = LiveIslandFormatter.shouldShowUpcoming(
+            window = window,
+            enabled = enabled,
+            isSnoozed = nextUpcoming.isSnoozed,
+            remainingMs = remainingMs,
+            preReminderLeadMinutes = policy.preReminders.leadMinutes,
+            priorityLiveCountdownEnabled = policy.preReminders.enableLiveCountdown,
+            priorityLiveCountdownLeadMinutes = policy.preReminders.liveCountdownLeadMinutes
+        )
 
         if (!shouldShow) {
             clearCapsule()

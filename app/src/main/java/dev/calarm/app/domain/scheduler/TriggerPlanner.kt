@@ -1,5 +1,6 @@
 package dev.calarm.app.domain.scheduler
 
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.PriorityTier
 import dev.calarm.app.domain.model.ResolvedAlarmInstance
 import dev.calarm.app.domain.model.SafetyNetState
@@ -110,7 +111,8 @@ object TriggerPlanner {
         activeSafetyNets: List<SafetyNetState>,
         existingTriggers: List<ExistingTriggerRecord> = emptyList(),
         maxSlots: Int = MAX_TRIGGER_SLOTS,
-        horizonHours: Long = HORIZON_HOURS
+        horizonHours: Long = HORIZON_HOURS,
+        liveIslandWindow: LiveIslandWindow = LiveIslandWindow.OFF
     ): List<PlannedTrigger> {
         val safeMaxSlots = maxSlots.coerceAtLeast(2)
         val horizonEndMs = nowEpochMs + horizonHours.coerceAtLeast(1L) * 3_600_000L
@@ -175,9 +177,21 @@ object TriggerPlanner {
                     }
                 }
 
-                if (policy.preReminders.enableLiveCountdown) {
-                    val liveTriggerMs = instance.effectiveEpochMs -
-                        policy.preReminders.liveCountdownLeadMinutes * 60_000L
+                val priorityLeadMin = if (policy.preReminders.enableLiveCountdown) {
+                    policy.preReminders.liveCountdownLeadMinutes.coerceAtLeast(1)
+                } else {
+                    null
+                }
+                val windowLeadMin = when (liveIslandWindow) {
+                    LiveIslandWindow.OFF, LiveIslandWindow.ALWAYS_NEXT -> null
+                    LiveIslandWindow.WITHIN_5_MINUTES -> 5
+                    LiveIslandWindow.PRE_RING_AND_SNOOZE ->
+                        (policy.preReminders.leadMinutes.maxOrNull() ?: 15).coerceAtLeast(15)
+                    LiveIslandWindow.WITHIN_2_HOURS -> 120
+                }
+                val effectiveLiveLeadMin = listOfNotNull(priorityLeadMin, windowLeadMin).maxOrNull()
+                if (effectiveLiveLeadMin != null) {
+                    val liveTriggerMs = instance.effectiveEpochMs - effectiveLiveLeadMin * 60_000L
                     if (liveTriggerMs > nowEpochMs + MIN_PRE_REMINDER_LEAD_GUARD_MS && liveTriggerMs <= horizonEndMs) {
                         instanceCandidates += CandidateTrigger(
                             triggerId = triggerIdFor(instance.instanceKey, TriggerKind.LIVE_COUNTDOWN_START, 0),
@@ -188,7 +202,7 @@ object TriggerPlanner {
                             priorityTier = tier,
                             action = TriggerActions.ACTION_LIVE_COUNTDOWN_START,
                             useAlarmClock = false,
-                            preReminderLeadMinutes = policy.preReminders.liveCountdownLeadMinutes,
+                            preReminderLeadMinutes = effectiveLiveLeadMin,
                             instance = instance
                         )
                     }

@@ -10,6 +10,7 @@ import dev.calarm.app.domain.model.AlarmTemplate
 import dev.calarm.app.domain.model.AlertMode
 import dev.calarm.app.domain.model.InstanceOverride
 import dev.calarm.app.domain.model.ItemPriorityOverrides
+import dev.calarm.app.domain.model.LiveIslandWindow
 import dev.calarm.app.domain.model.OverrideType
 import dev.calarm.app.domain.model.PrioritySettings
 import dev.calarm.app.domain.model.PriorityTier
@@ -518,7 +519,12 @@ class CalarmRepository @Inject constructor(
             upcoming = upcoming,
             activeSafetyNets = safetyNets,
             nowEpochMs = nowEpochMs,
-            forceReRegisterAll = forceReRegisterAll
+            forceReRegisterAll = forceReRegisterAll,
+            liveIslandWindow = if (prefs.liveIslandEnabled) {
+                prefs.liveIslandWindow
+            } else {
+                LiveIslandWindow.OFF
+            }
         )
 
         syncLiveIslandIfIdle(

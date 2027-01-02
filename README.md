@@ -55,7 +55,7 @@
     - **Xiaomi / Redmi / POCO** — *Hyper Island / Super Island* (Android 16 Live Updates + HyperOS `miui.focus.param` payload)
     - **OPPO / OnePlus / Realme** — *Live Alerts / Fluid Cloud* (ColorOS / OxygenOS / Realme UI)
     - **Honor** — *Magic Capsule* (MagicOS) & **Pixel / AOSP** — *Android 16 Live Updates*
-  - Configurable visibility window (*Off*, *Pre-ring & Snooze*, *2h before*, *Always next*) plus a 1-tap **Test Capsule** preview in Settings.
+  - Configurable visibility window (*Off*, *5m before*, *Pre-ring & Snooze*, *2h before*, *Always next*) plus a 1-tap **Test Capsule** preview in Settings.
 - **Adaptive Liquid Glass × Material 3 Expressive UI & Custom Backdrops**:
   - Adapts across **phone portrait** (floating glass bottom dock), **phone landscape** (compact side dock), **foldables** (tabletop & vertical hinge posture awareness), and **medium / expanded tablets** (collapsible wide navigation rail with embedded *Next Up* bar, two-pane *Today* timeline, side-by-side *Template Inspector*, and categorized two-pane *Settings*).
   - Built with Jetpack Compose, **Material 3 Expressive** (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `MaterialShapes`, `SplitButtonLayout`, `ToggleButton`, `LinearWavyProgressIndicator`), **Material 3 Adaptive (`1.3.0`)**, **`androidx.graphics:graphics-shapes` (`1.1.0`)** priority emblems, and **Haze (`2.3.0` `haze-glass` + `hazeGlassContainer`)** with subtle animated ambient refraction glow overlays.

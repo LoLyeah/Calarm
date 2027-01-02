@@ -2754,10 +2754,11 @@ private fun LazyListScope.appearanceAndStatusDetailItems(
                     onSelect = onSetLiveIslandWindow,
                     accentColor = accent,
                     onAccentColor = onAccent,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
                 ) { window, isSelected ->
                     val shortLabel = when (window) {
                         LiveIslandWindow.OFF -> "Off"
+                        LiveIslandWindow.WITHIN_5_MINUTES -> "5m"
                         LiveIslandWindow.PRE_RING_AND_SNOOZE -> "30m"
                         LiveIslandWindow.WITHIN_2_HOURS -> "2h"
                         LiveIslandWindow.ALWAYS_NEXT -> "Always"
@@ -2769,7 +2770,9 @@ private fun LazyListScope.appearanceAndStatusDetailItems(
                         } else {
                             MaterialTheme.typography.labelMedium
                         },
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(

@@ -636,6 +636,7 @@ enum class ThemePolarity(val displayName: String) {
 
 enum class LiveIslandWindow(val displayName: String, val maxMinutesAhead: Long?) {
     OFF("Off", 0L),
+    WITHIN_5_MINUTES("5m before", 5L),
     PRE_RING_AND_SNOOZE("Pre-ring & Snooze", 30L),
     WITHIN_2_HOURS("2h before", 120L),
     ALWAYS_NEXT("Always next", null)

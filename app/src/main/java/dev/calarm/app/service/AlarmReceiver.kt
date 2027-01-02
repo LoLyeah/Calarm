@@ -168,15 +168,18 @@ class AlarmReceiver : BroadcastReceiver() {
     private fun handleLiveCountdownStart(context: Context, payload: AlarmTriggerPayload?) {
         if (payload == null) return
         val preConfig = payload.resolvedPolicy.preReminders
+        val leadMinutes = payload.preReminderLeadMinutes
+            .takeIf { it > 0 }
+            ?: preConfig.liveCountdownLeadMinutes
         val targetMs = if (payload.targetTriggerEpochMs > System.currentTimeMillis()) {
             payload.targetTriggerEpochMs
         } else {
-            System.currentTimeMillis() + preConfig.liveCountdownLeadMinutes * 60_000L
+            System.currentTimeMillis() + leadMinutes * 60_000L
         }
         liveIslandManager.showPriorityCountdown(
             payload = payload,
             triggerEpochMs = targetMs,
-            leadWindowMinutes = preConfig.liveCountdownLeadMinutes
+            leadWindowMinutes = leadMinutes
         )
         runAsyncReschedule(context)
     }
